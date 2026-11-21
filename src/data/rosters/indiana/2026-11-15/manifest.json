@@ -1,0 +1,48 @@
+{
+  "SchemaVersion": 1,
+  "Jurisdiction": "Indiana",
+  "CaptureDate": "2026-11-15",
+  "CaptureDateMeaning": "Most recent capture or reconciliation date; review-held observations are not current licenses.",
+  "Approval": "Local source staging only; database import and approval are separate.",
+  "LegacySourceRoot": "src\\docs",
+  "Files": [
+    {
+      "Path": "prepared\\roster-archive\\20261115-review\\indiana-candidates.csv",
+      "Role": "prepared",
+      "LegacyRelativePath": "INDIANA\\roster-archive\\20261115-review\\indiana-candidates.csv",
+      "Sha256": "5864167FBC01A43815DC47B0C85C0F9B9A420DBB816266C8A571EECCE2B95055",
+      "Bytes": 4560725,
+      "OfficialSourceUrl": "https://mylicense.in.gov/EVerification/Search.aspx",
+      "Coverage": "Active broker and instructor capture; one unavailable detail and two previously seen brokers not observed on reconciliation are held; completeness not independently established.",
+      "Rows": 24752
+    },
+    {
+      "Path": "prepared\\roster-archive\\20261115-review\\indiana-holds.csv",
+      "Role": "prepared",
+      "LegacyRelativePath": "INDIANA\\roster-archive\\20261115-review\\indiana-holds.csv",
+      "Sha256": "0686972B2EDB5BADE1B7CEDB2629A004706023F8F81B81A2995075A577874025",
+      "Bytes": 819,
+      "OfficialSourceUrl": "https://mylicense.in.gov/EVerification/Search.aspx",
+      "Coverage": "Active broker and instructor capture; one unavailable detail and two previously seen brokers not observed on reconciliation are held; completeness not independently established.",
+      "Rows": 3
+    }
+  ],
+  "SourceEvidence": [
+    {
+      "Path": "INDIANA\\roster-archive\\20261112-active-brokers-with-details\\capture-manifest.json",
+      "Sha256": "A7DE6C089C612DEB4001D9FC2DAFCE3CF0C615CC3CBA0EF18CC8E23DD915FD40"
+    },
+    {
+      "Path": "INDIANA\\roster-archive\\20261112-active-associate-brokers-with-details\\capture-manifest.json",
+      "Sha256": "C3582FEF0FB82A3CD73817DE404235201D2C1F0C8260F608AF197D3F7A28B3AB"
+    },
+    {
+      "Path": "INDIANA\\roster-archive\\20261112-active-salespersons-with-details\\capture-manifest.json",
+      "Sha256": "0A12FC12D35068452919BF44644D40D30FD99EE7B49F72CF4428F7E9BC3651F9"
+    },
+    {
+      "Path": "INDIANA\\roster-archive\\20261112-active-instructors-with-details\\capture-manifest.json",
+      "Sha256": "6C145BA7712E6F964501752324D4C103BCCA6BF88D31CA3A123C624942D37C93"
+    }
+  ]
+}

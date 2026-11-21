@@ -1,0 +1,73 @@
+{
+  "SchemaVersion": 1,
+  "Jurisdiction": "New Mexico",
+  "CaptureDate": "2026-11-12",
+  "CaptureDateMeaning": "Official source responses captured on 2026-11-12.",
+  "Approval": "Local source storage only; database import and approval are separate.",
+  "LegacySourceRoot": "src\\docs",
+  "Files": [
+    {
+      "Path": "raw\\roster-archive\\20261112-individuals\\capture-manifest.json",
+      "Role": "raw",
+      "LegacyRelativePath": "NEW_MEXICO\\roster-archive\\20261112-individuals\\capture-manifest.json",
+      "Sha256": "CF533711BD1346C936B5631A4CA19DCAB884EDD95E48AD04FA6A386F43F60C0D",
+      "Bytes": 2606,
+      "OfficialSourceUrl": "https://nmrldlpi.my.site.com/bcd/s/rld-public-search",
+      "Coverage": "Reconciled candidates and explicit review holds; unproven statewide completeness; original source retained."
+    },
+    {
+      "Path": "raw\\roster-archive\\20261112-individuals\\associate-broker-raw.json",
+      "Role": "raw",
+      "LegacyRelativePath": "NEW_MEXICO\\roster-archive\\20261112-individuals\\associate-broker-raw.json",
+      "Sha256": "3BB67AE59C576D0FCAF3BA9175DB7B623E6C35176380595F7E1E1D7F482623E5",
+      "Bytes": 27180200,
+      "OfficialSourceUrl": "https://nmrldlpi.my.site.com/bcd/s/rld-public-search",
+      "Coverage": "Reconciled candidates and explicit review holds; unproven statewide completeness; original source retained."
+    },
+    {
+      "Path": "raw\\roster-archive\\20261112-individuals\\qualifying-broker-raw.json",
+      "Role": "raw",
+      "LegacyRelativePath": "NEW_MEXICO\\roster-archive\\20261112-individuals\\qualifying-broker-raw.json",
+      "Sha256": "C1ADF1FC25FA98B1A37DA7FC060E4F67EDC2E666981781F3E4B821FF9B5F95F3",
+      "Bytes": 14227465,
+      "OfficialSourceUrl": "https://nmrldlpi.my.site.com/bcd/s/rld-public-search",
+      "Coverage": "Reconciled candidates and explicit review holds; unproven statewide completeness; original source retained."
+    },
+    {
+      "Path": "raw\\roster-archive\\20261112-individuals\\continuing-education-instructor-raw.json",
+      "Role": "raw",
+      "LegacyRelativePath": "NEW_MEXICO\\roster-archive\\20261112-individuals\\continuing-education-instructor-raw.json",
+      "Sha256": "AAB54B1B388587DF6C021025ECCC3BF416FD3FA5687F9C77F1A7A853F0C7B914",
+      "Bytes": 4196,
+      "OfficialSourceUrl": "https://nmrldlpi.my.site.com/bcd/s/rld-public-search",
+      "Coverage": "Reconciled candidates and explicit review holds; unproven statewide completeness; original source retained."
+    },
+    {
+      "Path": "prepared\\roster-archive\\20261112-individuals\\prepared\\New_Mexico_Individual_Licenses_Import_Candidates_20261112.csv",
+      "Role": "prepared",
+      "LegacyRelativePath": "NEW_MEXICO\\roster-archive\\20261112-individuals\\prepared\\New_Mexico_Individual_Licenses_Import_Candidates_20261112.csv",
+      "Sha256": "89EEC7DCA4B81E8F96CC590FA9AA5AC2C4F040F1DB76E852C291BC599635C063",
+      "Bytes": 4799188,
+      "OfficialSourceUrl": "https://nmrldlpi.my.site.com/bcd/s/rld-public-search",
+      "Coverage": "Reconciled candidates and explicit review holds; unproven statewide completeness; original source retained."
+    },
+    {
+      "Path": "prepared\\roster-archive\\20261112-individuals\\prepared\\New_Mexico_Individual_Licenses_Review_Holds_20261112.csv",
+      "Role": "prepared",
+      "LegacyRelativePath": "NEW_MEXICO\\roster-archive\\20261112-individuals\\prepared\\New_Mexico_Individual_Licenses_Review_Holds_20261112.csv",
+      "Sha256": "CCB0985B2BA8A8C48C3437EB770A325BBAAB4133729B743879E089278D49B495",
+      "Bytes": 833645,
+      "OfficialSourceUrl": "https://nmrldlpi.my.site.com/bcd/s/rld-public-search",
+      "Coverage": "Reconciled candidates and explicit review holds; unproven statewide completeness; original source retained."
+    },
+    {
+      "Path": "prepared\\roster-archive\\20261112-individuals\\prepared\\New_Mexico_Individual_License_Import_Stats_20261112.json",
+      "Role": "prepared",
+      "LegacyRelativePath": "NEW_MEXICO\\roster-archive\\20261112-individuals\\prepared\\New_Mexico_Individual_License_Import_Stats_20261112.json",
+      "Sha256": "4C8FD66D100AFA31B52B18A212AD5FFCD6AB0FAC2CEB3734B070B2A524E1EB89",
+      "Bytes": 2158,
+      "OfficialSourceUrl": "https://nmrldlpi.my.site.com/bcd/s/rld-public-search",
+      "Coverage": "Reconciled candidates and explicit review holds; unproven statewide completeness; original source retained."
+    }
+  ]
+}

@@ -1,0 +1,66 @@
+{
+  "SchemaVersion": 1,
+  "Jurisdiction": "New Mexico",
+  "CaptureDate": "2026-11-15",
+  "CaptureDateMeaning": "Most recent capture or reconciliation date; review-held observations are not current licenses.",
+  "Approval": "Local source staging only; database import and approval are separate.",
+  "LegacySourceRoot": "src\\docs",
+  "Files": [
+    {
+      "Path": "prepared\\roster-archive\\20261115-review\\new-mexico-individual-candidates.csv",
+      "Role": "prepared",
+      "LegacyRelativePath": "NEW_MEXICO\\roster-archive\\20261115-review\\new-mexico-individual-candidates.csv",
+      "Sha256": "66B837BD21B57DD6C18EF216516F0DD6820EF9121A5AAEDCBC60D770DB55EF9C",
+      "Bytes": 4348094,
+      "OfficialSourceUrl": "https://nmrldlpi.my.site.com/bcd/s/rld-public-search",
+      "Coverage": "All returned statuses; 1300 duplicate typed-license groups and invalid identity rows held; one previous firm absent is an observation, not deletion; completeness unverified.",
+      "Rows": 23382
+    },
+    {
+      "Path": "prepared\\roster-archive\\20261115-review\\new-mexico-firm-candidates.csv",
+      "Role": "prepared",
+      "LegacyRelativePath": "NEW_MEXICO\\roster-archive\\20261115-review\\new-mexico-firm-candidates.csv",
+      "Sha256": "C67F6C9A80B0DC4D1C6464B3A3D1E50BB15E02233A8487D99402357E17D79FBE",
+      "Bytes": 869395,
+      "OfficialSourceUrl": "https://nmrldlpi.my.site.com/bcd/s/rld-public-search",
+      "Coverage": "All returned statuses; 1300 duplicate typed-license groups and invalid identity rows held; one previous firm absent is an observation, not deletion; completeness unverified.",
+      "Rows": 5277
+    },
+    {
+      "Path": "prepared\\roster-archive\\20261115-review\\new-mexico-holds.csv",
+      "Role": "prepared",
+      "LegacyRelativePath": "NEW_MEXICO\\roster-archive\\20261115-review\\new-mexico-holds.csv",
+      "Sha256": "1642BADA115CDD0D1EB3CC9F3EAF9B4D81B3EB6F091411EEA2FC9659CFA4877D",
+      "Bytes": 655386,
+      "OfficialSourceUrl": "https://nmrldlpi.my.site.com/bcd/s/rld-public-search",
+      "Coverage": "All returned statuses; 1300 duplicate typed-license groups and invalid identity rows held; one previous firm absent is an observation, not deletion; completeness unverified.",
+      "Rows": 2614
+    }
+  ],
+  "SourceEvidence": [
+    {
+      "Path": "NEW_MEXICO\\roster-archive\\20261115-individual-refresh\\capture-manifest.json",
+      "Sha256": "2A517155DF73539A10736699E7B0DBB093C9561F5B6E6876CF467A7408A4ADB3"
+    },
+    {
+      "Path": "NEW_MEXICO\\roster-archive\\20261115-individual-refresh\\associate-broker-raw.json",
+      "Sha256": "A39D9A8DD5EBFD5AB7A5D00A8E7F03142CE02D982EAA5501D5DA4F2577695E7E"
+    },
+    {
+      "Path": "NEW_MEXICO\\roster-archive\\20261115-individual-refresh\\qualifying-broker-raw.json",
+      "Sha256": "B7B57411CBFC6774B699DA9D00F9A16412B2E3D645516C7476F40E4B52CACBED"
+    },
+    {
+      "Path": "NEW_MEXICO\\roster-archive\\20261115-individual-refresh\\continuing-education-instructor-raw.json",
+      "Sha256": "AAB54B1B388587DF6C021025ECCC3BF416FD3FA5687F9C77F1A7A853F0C7B914"
+    },
+    {
+      "Path": "NEW_MEXICO\\roster-archive\\20261115-firm-refresh\\capture-manifest.json",
+      "Sha256": "1C978932560BDBB5D7BECF45C7254EF0F286D15E89843129FD79758427C59448"
+    },
+    {
+      "Path": "NEW_MEXICO\\roster-archive\\20261115-firm-refresh\\trade-name-raw.json",
+      "Sha256": "ED86D9906D4CED4DE6C672C35A08BE28DEEAADEDC6D0AD7D02B2932A3B29C45B"
+    }
+  ]
+}

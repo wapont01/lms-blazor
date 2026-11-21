@@ -1,0 +1,37 @@
+{
+  "SchemaVersion": 1,
+  "Jurisdiction": "Massachusetts",
+  "CaptureDate": "2026-11-11",
+  "CaptureDateMeaning": "Recorded source capture date; source exports were captured 2026-11-11.",
+  "Approval": "Storage only. Import approval and license ownership are separate decisions.",
+  "LegacySourceRoot": "src\\docs",
+  "Files": [
+    {
+      "Path": "prepared\\roster-archive\\20261111-sample\\prepared\\Massachusetts_Individual_Licenses_Import_Candidates_20261111.csv",
+      "Role": "prepared",
+      "LegacyRelativePath": "MASSACHUSETTS\\roster-archive\\20261111-sample\\prepared\\Massachusetts_Individual_Licenses_Import_Candidates_20261111.csv",
+      "Sha256": "362876F2E906B8631FBF89A0B6CA55A61B9D158656271CA7EF55BCB17D9B515E",
+      "Bytes": 60308075,
+      "OfficialSourceUrl": "https://occupationallicensingandpermitting.mass.gov/madol/s/license-search-page",
+      "Coverage": "385,101 individual credential candidates from 213 captures; five duplicate IDs and five ZIP-discrepant IDs held; statewide completeness unproven."
+    },
+    {
+      "Path": "prepared\\roster-archive\\20261111-sample\\prepared\\Massachusetts_Individual_Licenses_Review_Holds_20261111.csv",
+      "Role": "prepared",
+      "LegacyRelativePath": "MASSACHUSETTS\\roster-archive\\20261111-sample\\prepared\\Massachusetts_Individual_Licenses_Review_Holds_20261111.csv",
+      "Sha256": "299E975BC008155E3D4F6DFF4380480A5017766B53970DF3EABD5FAA4FDB7CF9",
+      "Bytes": 4817,
+      "OfficialSourceUrl": "https://occupationallicensingandpermitting.mass.gov/madol/s/license-search-page",
+      "Coverage": "Review-only rows for duplicate credentials, ZIP discrepancies, ZIP-only additions, and one older-sample-only record."
+    },
+    {
+      "Path": "prepared\\roster-archive\\20261111-sample\\prepared\\Massachusetts_Individual_License_Import_Stats_20261111.json",
+      "Role": "prepared",
+      "LegacyRelativePath": "MASSACHUSETTS\\roster-archive\\20261111-sample\\prepared\\Massachusetts_Individual_License_Import_Stats_20261111.json",
+      "Sha256": "6405354063F04A8D9C38AED0C72D15DFE4A194AE49CCF15B5E5320CCC4EF7C1B",
+      "Bytes": 66210,
+      "OfficialSourceUrl": "https://occupationallicensingandpermitting.mass.gov/madol/s/license-search-page",
+      "Coverage": "Aggregate counts, exact status breakdown, exclusions, source hashes and coverage limitations."
+    }
+  ]
+}
