@@ -166,6 +166,10 @@ public sealed class MontanaRreBulkImportServiceTests
         Assert.Equal(1, stats.Professions.Sum(row => row.Changed));
         Assert.Equal(2, stats.Professions.Sum(row => row.Unchanged));
         Assert.Equal(baselineId, await importer.ImportArchiveAsync(baseline.Root));
+        Assert.Equal(currentId, await RegulatoryRoster.Published(db.RegulatoryDataSnapshots.Where(row => row.State == "Montana"))
+            .Select(row => row.Id).FirstAsync());
+        var directory = new RegulatoryDirectoryService(db, new AuditLogService(db));
+        Assert.True(await directory.ApproveAsync(baselineId, Guid.NewGuid(), "admin@example.test"));
         Assert.Equal(baselineId, await RegulatoryRoster.Published(db.RegulatoryDataSnapshots.Where(row => row.State == "Montana"))
             .Select(row => row.Id).FirstAsync());
     }

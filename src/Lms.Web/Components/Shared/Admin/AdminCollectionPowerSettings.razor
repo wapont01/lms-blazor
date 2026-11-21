@@ -1,0 +1,106 @@
+@implements IAsyncDisposable
+@using Lms.Web.Services
+@inject CollectionPowerSettings Settings
+@inject ILogger<AdminCollectionPowerSettings> Logger
+
+<details class="collection-power-settings">
+    <summary>Collection power settings</summary>
+    @if (_policy is { } policy)
+    {
+        <label>
+            <input type="checkbox" checked="@policy.PreventSleepOnAc" @onchange="ChangeAc" disabled="@(!_interactive)" />
+            Prevent sleep and idle hibernation while plugged in
+        </label>
+        <label>
+            <input type="checkbox" checked="@policy.PreventSleepOnBattery" @onchange="ChangeBattery" disabled="@(!_interactive)" />
+            Prevent sleep and idle hibernation on battery
+        </label>
+        <p class="muted-text" role="status">@_status</p>
+        <p class="muted-text">Applies to all collections on the app host, not this browser. Changes apply within 5 seconds, only during collection. The screen can turn off; normal power settings are unchanged.</p>
+        <p class="muted-text">Sleep and idle hibernation protection are linked. Windows may limit protection on Modern Standby battery-powered computers; manual sleep, lid close and critical-battery actions are not overridden.</p>
+    }
+    @if (_error is not null)
+    {
+        <p role="alert">@_error</p>
+    }
+</details>
+
+@code {
+    private CollectionPowerPolicy? _policy;
+    private string? _error;
+    private string _status = "";
+    private bool _interactive;
+    private readonly CancellationTokenSource _stop = new();
+    private Task? _poll;
+
+    protected override void OnInitialized() => Refresh();
+
+    protected override Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            _interactive = true;
+            _poll = PollAsync();
+            StateHasChanged();
+        }
+        return Task.CompletedTask;
+    }
+
+    private void Refresh()
+    {
+        try
+        {
+            _policy = Settings.Get();
+            var status = Settings.Status;
+            _status = $"{Settings.PowerSource}: {status.Active} active collections, {status.Protected} with sleep/hibernation protection.";
+            _error = status.Error;
+        }
+        catch (Exception exception) when (exception is IOException or InvalidDataException or System.Text.Json.JsonException
+            or System.ComponentModel.Win32Exception or UnauthorizedAccessException)
+        {
+            Logger.LogError(exception, "Cannot read collection power settings");
+            _error = $"Cannot read collection power settings: {exception.Message}";
+        }
+    }
+
+    private void ChangeAc(ChangeEventArgs args) => Save(onAc: args.Value is true);
+    private void ChangeBattery(ChangeEventArgs args) => Save(onBattery: args.Value is true);
+
+    private void Save(bool? onAc = null, bool? onBattery = null)
+    {
+        try
+        {
+            var current = Settings.Get();
+            Settings.Save(current with
+            {
+                PreventSleepOnAc = onAc ?? current.PreventSleepOnAc,
+                PreventSleepOnBattery = onBattery ?? current.PreventSleepOnBattery
+            });
+            Refresh();
+        }
+        catch (Exception exception) when (exception is IOException or InvalidDataException or UnauthorizedAccessException
+            or System.Text.Json.JsonException)
+        {
+            Logger.LogError(exception, "Cannot save collection power settings");
+            _error = $"Cannot save collection power settings: {exception.Message}";
+        }
+    }
+
+    private async Task PollAsync()
+    {
+        try
+        {
+            using var timer = new PeriodicTimer(TimeSpan.FromSeconds(5));
+            while (await timer.WaitForNextTickAsync(_stop.Token))
+                await InvokeAsync(() => { Refresh(); StateHasChanged(); });
+        }
+        catch (OperationCanceledException) when (_stop.IsCancellationRequested) { }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await _stop.CancelAsync();
+        if (_poll is not null) await _poll;
+        _stop.Dispose();
+    }
+}

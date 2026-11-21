@@ -20,7 +20,8 @@ public sealed record NevadaNredImportResult(
 public sealed class NevadaNredBulkImportService(ApplicationDbContext db)
 {
     public const string ParserVersion = "nred-active-licensee-lists-v2-all-2026-09";
-    public const string SourceUrl = "https://red.nv.gov/Content/Administration/Active_Licensee_Lists/";
+    public const string SourceUrl = "https://www.red.nv.gov/administration/public-records-request/active-licensee-lists/";
+    private const string SourceFilesUrl = "https://www.red.nv.gov/siteassets/administration/public-records/";
     public static readonly DateTime CaptureDateUtc = new(2026, 9, 26, 0, 0, 0, DateTimeKind.Utc);
 
     public static IReadOnlyList<string> RealEstateLicenseTypes { get; } =
@@ -47,26 +48,26 @@ public sealed class NevadaNredBulkImportService(ApplicationDbContext db)
             "Timeshare Agent"
         });
 
-    private static readonly (string FileName, string LicenseType, string NumberColumn)[] SourceFiles =
+    private static readonly (string FileName, string LicenseType, string NumberColumn, string PublishedFileName)[] SourceFiles =
     [
-        ("NRED-ACTIVE-AMC.xlsx", "Appraisal Management Company", "License No"),
-        ("NRED-ACTIVE-APPRAISERS.xlsx", "Appraiser", "License No"),
-        ("NRED-ACTIVE-BROKERS.xlsx", "Broker", "License No"),
-        ("NRED-ACTIVE-BROKER-SALESPERSONS.xlsx", "Broker-Salesperson", "License No"),
-        ("NRED-ACTIVE-BUSINESS-BROKERS.xlsx", "Business Broker", "License No"),
-        ("NRED-ACTIVE-CAM.xlsx", "Community Association Manager", "License No"),
-        ("NRED-ACTIVE-ENERGY-AUDITORS.xlsx", "Energy Auditor", "License No"),
-        ("NRED-ACTIVE-HOA.xlsx", "Homeowners Association", "SOS#"),
-        ("NRED-ACTIVE-IOS.xlsx", "Inspector of Structures", "License No"),
-        ("NRED-ACTIVE-PROPERTY-MANAGERS.xlsx", "Property Manager", "License No"),
-        ("NRED-ACTIVE-SALESPERSONS.xlsx", "Salesperson", "License No"),
-        ("NRED-ACTIVE-TIMESHARE-AGENTS.xlsx", "Timeshare Agent", "License No")
+        ("NRED-ACTIVE-AMC.xlsx", "Appraisal Management Company", "License No", "amc.xlsx"),
+        ("NRED-ACTIVE-APPRAISERS.xlsx", "Appraiser", "License No", "appraiser.xlsx"),
+        ("NRED-ACTIVE-BROKERS.xlsx", "Broker", "License No", "broker.xlsx"),
+        ("NRED-ACTIVE-BROKER-SALESPERSONS.xlsx", "Broker-Salesperson", "License No", "broker-salesperson.xlsx"),
+        ("NRED-ACTIVE-BUSINESS-BROKERS.xlsx", "Business Broker", "License No", "business-broker.xlsx"),
+        ("NRED-ACTIVE-CAM.xlsx", "Community Association Manager", "License No", "cam.xlsx"),
+        ("NRED-ACTIVE-ENERGY-AUDITORS.xlsx", "Energy Auditor", "License No", "energy-auditor.xlsx"),
+        ("NRED-ACTIVE-HOA.xlsx", "Homeowners Association", "SOS#", "hoa.xlsx"),
+        ("NRED-ACTIVE-IOS.xlsx", "Inspector of Structures", "License No", "ios.xlsx"),
+        ("NRED-ACTIVE-PROPERTY-MANAGERS.xlsx", "Property Manager", "License No", "property-manager.xlsx"),
+        ("NRED-ACTIVE-SALESPERSONS.xlsx", "Salesperson", "License No", "salesperson.xlsx"),
+        ("NRED-ACTIVE-TIMESHARE-AGENTS.xlsx", "Timeshare Agent", "License No", "timeshare-agent.xlsx")
     ];
 
     public static IReadOnlyList<FloridaBulkFileDefinition> Definitions { get; } =
         Array.AsReadOnly(SourceFiles.Select(source => new FloridaBulkFileDefinition(source.FileName, source.FileName, 0)
         {
-            SourceUrl = "https://red.nv.gov/uploadedFiles/rednvgov/Content/Administration/Public_Records/" + source.FileName,
+            SourceUrl = SourceFilesUrl + source.PublishedFileName,
             Encoding = "Open XML workbook"
         }).ToArray());
 
@@ -182,17 +183,20 @@ public sealed class NevadaNredBulkImportService(ApplicationDbContext db)
             var sourceCount = await db.RegulatorySourceRecords.CountAsync(record => record.SnapshotId == snapshotId, ct);
             var licenseeCount = await db.RegulatoryLicensees.CountAsync(record => record.SnapshotId == snapshotId, ct);
             if (existing.State != "Nevada" || existing.ParserVersion != ParserVersion
-                || existing.Status != RegulatorySnapshotStatuses.Approved
+                || existing.Status is not (RegulatorySnapshotStatuses.Approved or RegulatorySnapshotStatuses.PendingReview)
                 || sourceCount != rows.Count || licenseeCount != licensees.Count)
                 throw new InvalidDataException("Existing all-category Nevada snapshot does not match the validated sources.");
+            await using var existingTransaction = await db.Database.BeginTransactionAsync(ct);
             var currentId = await RegulatoryRoster.Published(db.RegulatoryDataSnapshots.AsNoTracking()
                     .Where(snapshot => snapshot.State == "Nevada")).Select(snapshot => (Guid?)snapshot.Id)
                 .FirstOrDefaultAsync(ct);
-            if (currentId != snapshotId || existing.ActivatedAtUtc is null)
+            if (existing.Status == RegulatorySnapshotStatuses.Approved
+                && (currentId != snapshotId || existing.ActivatedAtUtc is null))
             {
                 existing.ActivatedAtUtc = DateTime.UtcNow;
                 await db.SaveChangesAsync(ct);
             }
+            await BulkRosterPublicationGuard.CommitAsync(db, existingTransaction, snapshotId, ct, alreadyCurrent: currentId == snapshotId);
             return new(snapshotId, rows.Count, licensees.Count,
                 rows.Count(row => row.LicenseNumber is null), rowsByType);
         }
@@ -259,7 +263,7 @@ public sealed class NevadaNredBulkImportService(ApplicationDbContext db)
             db.ChangeTracker.Clear();
         }
 
-        await transaction.CommitAsync(ct);
+        await BulkRosterPublicationGuard.CommitAsync(db, transaction, snapshotId, ct);
         return new(snapshotId, rows.Count, licensees.Count,
             rows.Count(row => row.LicenseNumber is null), rowsByType);
     }

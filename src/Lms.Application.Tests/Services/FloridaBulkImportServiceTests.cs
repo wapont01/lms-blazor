@@ -167,7 +167,7 @@ public sealed class FloridaBulkImportServiceTests
     }
 
     [Fact]
-    public async Task ExistingValidatedPendingArchiveIsActivatedWithoutDuplicatingRecords()
+    public async Task ExistingValidatedPendingArchiveRemainsHeldWithoutDuplicatingRecords()
     {
         using var archive = await BulkTestArchive.CreateAsync();
         await using var connection = new SqliteConnection("Data Source=:memory:");
@@ -180,7 +180,8 @@ public sealed class FloridaBulkImportServiceTests
             s.SetProperty(p => p.Status, RegulatorySnapshotStatuses.PendingReview).SetProperty(p => p.ReviewedAtUtc, (DateTime?)null));
         db.ChangeTracker.Clear();
         Assert.Equal(id, await service.ImportArchiveAsync(archive.Path));
-        Assert.Equal(RegulatorySnapshotStatuses.Approved, await db.RegulatoryDataSnapshots.Select(s => s.Status).SingleAsync());
+        Assert.Equal(RegulatorySnapshotStatuses.PendingReview, await db.RegulatoryDataSnapshots.Select(s => s.Status).SingleAsync());
+        Assert.Null(await db.RegulatoryDataSnapshots.Select(s => s.ActivatedAtUtc).SingleAsync());
         Assert.Equal(3, await db.RegulatoryLicensees.CountAsync());
         Assert.Equal(1, await db.RegulatoryFirms.CountAsync());
     }

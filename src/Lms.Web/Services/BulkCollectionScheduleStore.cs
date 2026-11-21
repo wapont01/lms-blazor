@@ -36,6 +36,14 @@ public sealed class BulkCollectionScheduleStore
             ["Wyoming"] = "America/Denver",
             ["Rhode Island"] = "America/New_York",
             ["West Virginia"] = "America/New_York",
+            ["Ohio"] = "America/New_York",
+            ["New Hampshire"] = "America/New_York",
+            ["Arkansas"] = "America/Chicago",
+            ["North Dakota"] = "America/Chicago",
+            ["Utah"] = "America/Denver",
+            ["Iowa"] = "America/Chicago",
+            ["South Dakota"] = "America/Chicago",
+            ["Missouri"] = "America/Chicago",
             ["Florida"] = "America/New_York",
             ["Texas"] = "America/Chicago"
         };

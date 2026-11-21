@@ -125,7 +125,7 @@ public sealed class TexasBulkImportService(ApplicationDbContext db)
         var existing = await db.RegulatoryDataSnapshots.SingleOrDefaultAsync(s => s.Id == id, ct);
         if (existing is not null)
         {
-            if (existing.State != "Texas" || existing.ParserVersion != ParserVersion || existing.Status != RegulatorySnapshotStatuses.Approved)
+            if (existing.State != "Texas" || existing.ParserVersion != ParserVersion || existing.Status is not (RegulatorySnapshotStatuses.Approved or RegulatorySnapshotStatuses.PendingReview))
                 throw new InvalidDataException("Texas archive conflicts with an existing snapshot.");
             if (await db.RegulatoryLicensees.CountAsync(r => r.SnapshotId == id, ct) != records.Count(r => r.Type != "Broker Company")
                 || await db.RegulatoryFirms.CountAsync(r => r.SnapshotId == id, ct) != records.Count(r => r.Type == "Broker Company"))
@@ -133,7 +133,7 @@ public sealed class TexasBulkImportService(ApplicationDbContext db)
             var current = await RegulatoryRoster.Published(db.RegulatoryDataSnapshots.Where(s => s.State == "Texas"))
                 .Select(s => s.Id).FirstAsync(ct);
             if (current != id) { existing.ActivatedAtUtc = DateTime.UtcNow; await db.SaveChangesAsync(ct); }
-            await transaction.CommitAsync(ct);
+            await BulkRosterPublicationGuard.CommitAsync(db, transaction, id, ct, alreadyCurrent: current == id);
             return id;
         }
         var connection = db.Database.GetDbConnection();
@@ -194,7 +194,7 @@ public sealed class TexasBulkImportService(ApplicationDbContext db)
         await Flush();
         staged?.Invoke(total);
         ct.ThrowIfCancellationRequested();
-        await transaction.CommitAsync(ct);
+        await BulkRosterPublicationGuard.CommitAsync(db, transaction, id, ct);
         return id;
 
         async Task Flush()

@@ -396,7 +396,7 @@ public sealed class RhodeIslandDbrBulkImportService(ApplicationDbContext db)
         var existing = await db.RegulatoryDataSnapshots.SingleOrDefaultAsync(row => row.Id == id, ct);
         if (existing is not null)
         {
-            if (existing.State != State || existing.ParserVersion != ParserVersion || existing.Status != RegulatorySnapshotStatuses.Approved
+            if (existing.State != State || existing.ParserVersion != ParserVersion || existing.Status is not (RegulatorySnapshotStatuses.Approved or RegulatorySnapshotStatuses.PendingReview)
                 || await db.RegulatorySourceRecords.CountAsync(row => row.SnapshotId == id, ct) != source.Count
                 || await db.RegulatoryLicensees.CountAsync(row => row.SnapshotId == id, ct) != people.Count
                 || await db.RegulatoryFirms.CountAsync(row => row.SnapshotId == id, ct) != firms.Count
@@ -405,7 +405,7 @@ public sealed class RhodeIslandDbrBulkImportService(ApplicationDbContext db)
                 throw new InvalidDataException("Existing Rhode Island snapshot conflicts with validated evidence.");
             var current = await RegulatoryRoster.Published(db.RegulatoryDataSnapshots.Where(row => row.State == State)).Select(row => row.Id).FirstAsync(ct);
             if (current != id) { existing.ActivatedAtUtc = DateTime.UtcNow; await db.SaveChangesAsync(ct); }
-            await transaction.CommitAsync(ct);
+            await BulkRosterPublicationGuard.CommitAsync(db, transaction, id, ct, alreadyCurrent: current == id);
             return id;
         }
         var connection = db.Database.GetDbConnection();
@@ -451,7 +451,7 @@ public sealed class RhodeIslandDbrBulkImportService(ApplicationDbContext db)
             total += group.Length; staged?.Invoke(total);
         }
         ct.ThrowIfCancellationRequested();
-        await transaction.CommitAsync(ct);
+        await BulkRosterPublicationGuard.CommitAsync(db, transaction, id, ct);
         return id;
     }
 

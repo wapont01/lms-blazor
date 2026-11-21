@@ -9,11 +9,44 @@ namespace Lms.Application.Tests.Services;
 
 public sealed class RegulatoryStatisticsServiceTests
 {
+    [Fact]
+    public async Task NewMexicoBulkModePreservesEarlierPendingSnapshotsAndApprovedBaseline()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var baseline = fixture.Snapshot("New Mexico", RegulatorySnapshotStatuses.Approved, 1);
+        var earlier = fixture.Snapshot("New Mexico", RegulatorySnapshotStatuses.PendingReview, 2);
+        var latest = fixture.Snapshot("New Mexico", RegulatorySnapshotStatuses.PendingReview, 3);
+        earlier.ParserVersion = "canonical-old";
+        latest.ParserVersion = "canonical-new";
+        fixture.License(baseline, "old");
+        fixture.License(earlier, "earlier");
+        fixture.License(latest, "latest");
+        await fixture.Db.SaveChangesAsync();
+
+        var stats = await fixture.Service.GetAsync("New Mexico", bulkOnly: true);
+        Assert.Equal(latest.Id, stats.Incoming!.Id);
+        Assert.Equal(baseline.Id, stats.Baseline!.Id);
+        Assert.Equal(2, stats.PendingSnapshots.Count);
+        var selected = await fixture.Service.GetAsync("New Mexico", earlier.Id, bulkOnly: true);
+        Assert.Equal(earlier.Id, selected.Incoming!.Id);
+        Assert.Equal(baseline.Id, selected.Baseline!.Id);
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            fixture.Service.GetAsync("New Mexico", Guid.NewGuid(), bulkOnly: true));
+    }
+
     [Theory]
     [InlineData("Idaho")]
     [InlineData("Kentucky")]
     [InlineData("Wyoming")]
     [InlineData("Rhode Island")]
+    [InlineData("New Hampshire")]
+    [InlineData("Arkansas")]
+    [InlineData("North Dakota")]
+    [InlineData("Kansas")]
+    [InlineData("Utah")]
+    [InlineData("Iowa")]
+    [InlineData("South Dakota")]
+    [InlineData("Tennessee")]
     public async Task NewActiveBulkStatesCompareOnlyMatchingParserSnapshots(string state)
     {
         await using var fixture = await Fixture.CreateAsync();
@@ -35,6 +68,42 @@ public sealed class RegulatoryStatisticsServiceTests
     }
 
     [Fact]
+    public async Task NorthDakotaInitialSynchronizationExcludesPartialCitySamples()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var sample = fixture.Snapshot("North Dakota", RegulatorySnapshotStatuses.Approved, 1);
+        fixture.License(sample, "sample-only");
+        var current = fixture.Snapshot("North Dakota", RegulatorySnapshotStatuses.Approved, 2);
+        current.ParserVersion = NorthDakotaNdrecBulkImportService.ParserVersion;
+        fixture.License(current, "current-only");
+        await fixture.Db.SaveChangesAsync();
+
+        var stats = await fixture.Service.GetAsync("North Dakota", bulkOnly: true);
+
+        Assert.Null(stats.Baseline);
+        Assert.Equal(current.Id, stats.Incoming!.Id);
+        Assert.Equal("New license", Assert.Single(stats.Records).Classification);
+    }
+
+    [Fact]
+    public async Task ArkansasInitialSynchronizationDoesNotCompareAgainstPartialLegacyCapture()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var legacy = fixture.Snapshot("Arkansas", RegulatorySnapshotStatuses.Approved, 1);
+        fixture.License(legacy, "sample-only");
+        var current = fixture.Snapshot("Arkansas", RegulatorySnapshotStatuses.Approved, 2);
+        current.ParserVersion = ArkansasArecBulkImportService.ParserVersion;
+        fixture.License(current, "current-only");
+        await fixture.Db.SaveChangesAsync();
+
+        var stats = await fixture.Service.GetAsync("Arkansas", bulkOnly: true);
+
+        Assert.Null(stats.Baseline);
+        Assert.Equal(current.Id, stats.Incoming!.Id);
+        Assert.Equal("New license", Assert.Single(stats.Records).Classification);
+    }
+
+    [Fact]
     public async Task NevadaInitialSynchronizationDoesNotCompareAgainstPartialLegacyCapture()
     {
         await using var fixture = await Fixture.CreateAsync();
@@ -49,6 +118,25 @@ public sealed class RegulatoryStatisticsServiceTests
         Assert.Equal(current.Id, stats.Incoming!.Id);
         Assert.Equal("New license", Assert.Single(stats.Records).Classification);
         Assert.True(RegulatoryRoster.HasBulkProvider("Nevada"));
+    }
+
+    [Fact]
+    public async Task OhioInitialSynchronizationIgnoresLegacyCaptureWithDuplicateEmployerRows()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var legacy = fixture.Snapshot("Ohio", RegulatorySnapshotStatuses.Approved, 1);
+        fixture.License(legacy, "BRKP.153977", type: "Broker", name: "Robert Dehoff").RelatedLicenseNumber = "REC.88918";
+        fixture.License(legacy, "BRKP.153977", type: "Broker", name: "Robert Dehoff").RelatedLicenseNumber = "REC.2005007300";
+        var current = fixture.Snapshot("Ohio", RegulatorySnapshotStatuses.Approved, 2);
+        current.ParserVersion = OhioBulkImportService.ParserVersion;
+        fixture.License(current, "BRKP.153977", type: "Broker", name: "Robert Dehoff");
+        await fixture.Db.SaveChangesAsync();
+
+        var stats = await fixture.Service.GetAsync("Ohio", bulkOnly: true);
+
+        Assert.Null(stats.Baseline);
+        Assert.Equal(current.Id, stats.Incoming!.Id);
+        Assert.Equal("New license", Assert.Single(stats.Records).Classification);
     }
 
     [Fact]

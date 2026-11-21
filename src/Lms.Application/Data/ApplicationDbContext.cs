@@ -39,6 +39,10 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     public DbSet<RegulatoryFirmLocation> RegulatoryFirmLocations => Set<RegulatoryFirmLocation>();
     public DbSet<RegulatoryLicensee> RegulatoryLicensees => Set<RegulatoryLicensee>();
     public DbSet<RegulatoryFirmLicenseeAffiliation> RegulatoryFirmLicenseeAffiliations => Set<RegulatoryFirmLicenseeAffiliation>();
+    public DbSet<NewMexicoRosterSnapshot> NewMexicoRosterSnapshots => Set<NewMexicoRosterSnapshot>();
+    public DbSet<NewMexicoRosterLicensee> NewMexicoRosterLicensees => Set<NewMexicoRosterLicensee>();
+    public DbSet<NewMexicoRosterFirm> NewMexicoRosterFirms => Set<NewMexicoRosterFirm>();
+    public DbSet<NewMexicoRosterSource> NewMexicoRosterSources => Set<NewMexicoRosterSource>();
     public DbSet<UserRegulatoryLicenseLink> UserRegulatoryLicenseLinks => Set<UserRegulatoryLicenseLink>();
     public DbSet<CourseEligibilityPolicy> CourseEligibilityPolicies => Set<CourseEligibilityPolicy>();
     public DbSet<CourseReminder> CourseReminders => Set<CourseReminder>();
@@ -288,6 +292,57 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
                 .WithMany(licensee => licensee.FirmAffiliations)
                 .HasForeignKey(affiliation => affiliation.LicenseeId)
                 .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<NewMexicoRosterSnapshot>(entity =>
+        {
+            entity.HasKey(item => item.SnapshotId);
+            entity.HasOne<RegulatoryDataSnapshot>()
+                .WithMany()
+                .HasForeignKey(item => item.SnapshotId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<NewMexicoRosterLicensee>(entity =>
+        {
+            entity.HasKey(item => new { item.SnapshotId, item.LicenseeId });
+            entity.HasIndex(item => item.LicenseeId);
+            entity.HasOne<NewMexicoRosterSnapshot>()
+                .WithMany()
+                .HasForeignKey(item => item.SnapshotId)
+                .OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne<RegulatoryLicensee>()
+                .WithMany()
+                .HasForeignKey(item => item.LicenseeId)
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<NewMexicoRosterFirm>(entity =>
+        {
+            entity.HasKey(item => new { item.SnapshotId, item.FirmId });
+            entity.HasIndex(item => item.FirmId);
+            entity.HasOne<NewMexicoRosterSnapshot>()
+                .WithMany()
+                .HasForeignKey(item => item.SnapshotId)
+                .OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne<RegulatoryFirm>()
+                .WithMany()
+                .HasForeignKey(item => item.FirmId)
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<NewMexicoRosterSource>(entity =>
+        {
+            entity.HasKey(item => new { item.SnapshotId, item.SourceRecordId });
+            entity.HasIndex(item => item.SourceRecordId);
+            entity.HasOne<NewMexicoRosterSnapshot>()
+                .WithMany()
+                .HasForeignKey(item => item.SnapshotId)
+                .OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne<RegulatorySourceRecord>()
+                .WithMany()
+                .HasForeignKey(item => item.SourceRecordId)
+                .OnDelete(DeleteBehavior.Restrict);
         });
 
         modelBuilder.Entity<UserRegulatoryLicenseLink>(entity =>

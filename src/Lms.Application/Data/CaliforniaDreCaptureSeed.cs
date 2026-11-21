@@ -335,7 +335,7 @@ public static class CaliforniaDreCaptureSeed
             var existing = await dbContext.RegulatoryDataSnapshots.SingleOrDefaultAsync(s => s.Id == snapshotId, ct);
             if (existing is not null)
             {
-                if (existing.State != State || existing.ParserVersion != parserVersion || existing.Status != RegulatorySnapshotStatuses.Approved
+                if (existing.State != State || existing.ParserVersion != parserVersion || existing.Status is not (RegulatorySnapshotStatuses.Approved or RegulatorySnapshotStatuses.PendingReview)
                     || await dbContext.RegulatoryLicensees.CountAsync(r => r.SnapshotId == snapshotId, ct) != licensees.Count
                     || await dbContext.RegulatoryFirms.CountAsync(r => r.SnapshotId == snapshotId, ct) != firmsByLicenseNumber.Count)
                     throw new InvalidDataException("The California archive conflicts with the existing snapshot coverage.");
@@ -346,7 +346,7 @@ public static class CaliforniaDreCaptureSeed
                     existing.ActivatedAtUtc = DateTime.UtcNow;
                     await dbContext.SaveChangesAsync(ct);
                 }
-                await transaction.CommitAsync(ct);
+                await Lms.Application.Services.BulkRosterPublicationGuard.CommitAsync(dbContext, transaction, snapshotId, ct, alreadyCurrent: current == snapshotId);
                 return snapshotId;
             }
         }
@@ -381,7 +381,7 @@ public static class CaliforniaDreCaptureSeed
         snapshot.ActivatedAtUtc = officialBulk ? DateTime.UtcNow : null;
         await dbContext.SaveChangesAsync(ct);
         ct.ThrowIfCancellationRequested();
-        await transaction.CommitAsync(ct);
+        await Lms.Application.Services.BulkRosterPublicationGuard.CommitAsync(dbContext, transaction, snapshotId, ct);
         return snapshotId;
     }
 

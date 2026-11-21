@@ -56,7 +56,9 @@ public sealed class RosterRegistrationService(
         using var admission = _protection.Enter(this);
         var states = await db.RegulatoryDataSnapshots.AsNoTracking()
             .Where(snapshot => snapshot.Status == RegulatorySnapshotStatuses.Approved
-                && db.RegulatoryLicensees.Any(record => record.SnapshotId == snapshot.Id))
+                && (db.NewMexicoRosterSnapshots.Any(marker => marker.SnapshotId == snapshot.Id)
+                    ? db.NewMexicoRosterLicensees.Any(member => member.SnapshotId == snapshot.Id)
+                    : db.RegulatoryLicensees.Any(record => record.SnapshotId == snapshot.Id)))
             .Select(snapshot => snapshot.State).Distinct().OrderBy(state => state).ToListAsync(ct);
         return states.Where(IsSupportedState).ToList();
     }
@@ -73,8 +75,9 @@ public sealed class RosterRegistrationService(
             return new([], false);
         var snapshotId = await LatestSnapshotIdAsync(state, ct);
         if (!snapshotId.HasValue) return new([], false);
-        var snapshotQuery = db.RegulatoryLicensees.AsNoTracking()
-            .Where(item => item.SnapshotId == snapshotId && item.State == state);
+        var incremental = await NewMexicoRosterQueries.IsIncrementalAsync(db, snapshotId.Value, ct);
+        var snapshotQuery = NewMexicoRosterQueries.Licensees(db, snapshotId.Value, incremental).AsNoTracking()
+            .Where(item => item.State == state);
         var isColoradoDora = await IsColoradoDoraSnapshotAsync(snapshotId.Value, ct);
         var allTypes = isColoradoDora
             ? await snapshotQuery
@@ -118,14 +121,25 @@ public sealed class RosterRegistrationService(
         if (!snapshotId.HasValue) return new([], 0, 1, 20);
         if (firm.Length > 0 && !(await GetSearchOptionsCoreAsync(search.State, ct)).HasFirmAffiliations)
             throw new RosterRequestException("Firm filtering is not available in this state's current roster.");
-        var query = db.RegulatoryLicensees.AsNoTracking()
-            .Where(item => item.SnapshotId == snapshotId && item.State == search.State);
+        var incremental = await NewMexicoRosterQueries.IsIncrementalAsync(db, snapshotId.Value, ct);
+        var query = NewMexicoRosterQueries.Licensees(db, snapshotId.Value, incremental).AsNoTracking()
+            .Where(item => item.State == search.State);
         if (license.Length > 0)
         {
             if (license.All(character => character is >= '0' and <= '9'))
             {
                 // Preserve the full numeric identity; Nevada also uses dotted real-estate prefixes.
-                query = db.RegulatoryLicensees.FromSqlInterpolated($"""
+                query = incremental
+                    ? db.RegulatoryLicensees.FromSqlInterpolated($"""
+                    SELECT * FROM RegulatoryLicensees
+                    WHERE State = {search.State} AND Id IN
+                        (SELECT LicenseeId FROM NewMexicoRosterLicensees WHERE SnapshotId = {snapshotId.Value})
+                      AND (LicenseNumber = {license}
+                        OR (length(LicenseNumber) > {license.Length}
+                          AND substr(LicenseNumber, -{license.Length}) = {license}
+                          AND substr(LicenseNumber, 1, length(LicenseNumber) - {license.Length}) NOT GLOB '*[^A-Za-z]*'))
+                    """).AsNoTracking()
+                    : db.RegulatoryLicensees.FromSqlInterpolated($"""
                     SELECT * FROM RegulatoryLicensees
                     WHERE SnapshotId = {snapshotId.Value} AND State = {search.State}
                       AND (LicenseNumber = {license}
@@ -147,7 +161,7 @@ public sealed class RosterRegistrationService(
         if (name.Length > 0 && license.Length == 0 && await RegulatoryLicenseeNameIndex.ExistsAsync(db, ct))
         {
             // Word-prefix match through the FTS index; a substring scan of a multi-million-row roster times out.
-            var match = RegulatoryLicenseeNameIndex.BuildMatchExpression(name, snapshotId.Value);
+            var match = RegulatoryLicenseeNameIndex.BuildMatchExpression(name, incremental ? null : snapshotId.Value);
             if (match is null) return new([], 0, 1, 20);
             // CROSS JOIN keeps FTS as the driving table; otherwise SQLite walks the whole snapshot index.
             query = db.RegulatoryLicensees.FromSqlInterpolated($"""
@@ -155,7 +169,10 @@ public sealed class RosterRegistrationService(
                 CROSS JOIN RegulatoryLicensees AS l ON l.rowid = f.rowid
                 WHERE f.RegulatoryLicenseeNameSearch MATCH {match}
                 """).AsNoTracking()
-                .Where(item => item.SnapshotId == snapshotId && item.State == search.State);
+                .Where(item => item.State == search.State
+                    && (incremental
+                        ? db.NewMexicoRosterLicensees.Any(member => member.SnapshotId == snapshotId && member.LicenseeId == item.Id)
+                        : item.SnapshotId == snapshotId));
             nameFiltered = true;
         }
         query = await ApplyDisplaySelectionAsync(query, search.State, snapshotId.Value, ct);
@@ -177,7 +194,10 @@ public sealed class RosterRegistrationService(
             .OrderBy(item => item.Name).ThenBy(item => item.LicenseNumber).ThenBy(item => item.Id)
             .Skip((page - 1) * 20).Take(20)
             .ToListAsync(ct);
-        return new(rows.Select(ToSelection).ToList(), total, page, 20);
+        var selectedSnapshot = incremental
+            ? await db.RegulatoryDataSnapshots.AsNoTracking().SingleAsync(item => item.Id == snapshotId, ct)
+            : null;
+        return new(rows.Select(item => ToSelection(item, selectedSnapshot)).ToList(), total, page, 20);
     }
 
     public async Task<List<RosterSelection>> SearchAsync(string state, string licenseNumber, CancellationToken ct = default, string? captchaToken = null)
@@ -191,12 +211,12 @@ public sealed class RosterRegistrationService(
     {
         if (!options.Enabled)
             throw new RosterRequestException("The roster registration pilot is not enabled.");
-        await ValidateSelectionAsync(licenseeId, ct);
+        var selectedSnapshot = await ValidateSelectionAsync(licenseeId, ct);
         var selection = await db.RegulatoryLicensees.AsNoTracking().Include(item => item.Snapshot)
             .Include(item => item.FirmAffiliations).ThenInclude(item => item.Firm).AsSplitQuery()
             .SingleOrDefaultAsync(item => item.Id == licenseeId, ct)
             ?? throw new RosterRequestException("Roster record was not found. Search again.");
-        return ToSelection(selection);
+        return ToSelection(selection, selectedSnapshot);
     }
 
     public async Task<UserAccount> RegisterAsync(Guid licenseeId, string email, string password, CancellationToken ct = default)
@@ -301,7 +321,7 @@ public sealed class RosterRegistrationService(
         Uri.TryCreate(url, UriKind.Absolute, out var parsed) && (parsed.Scheme == "https" || parsed.Scheme == "http")
             ? parsed.AbsoluteUri : null;
 
-    private static RosterSelection ToSelection(RegulatoryLicensee item)
+    private static RosterSelection ToSelection(RegulatoryLicensee item, RegulatoryDataSnapshot? selectedSnapshot = null)
     {
         var details = new List<RosterDetail>();
         void Add(string label, string? value)
@@ -348,17 +368,21 @@ public sealed class RosterRegistrationService(
             if (affiliation.IsBrokerInCharge) Add("Affiliation role", "Broker in charge");
             Add("Broker in charge", affiliation.BrokerInChargeName);
         }
+        var snapshot = selectedSnapshot ?? item.Snapshot!;
         return new(item.Id, item.State, item.LicenseNumber, item.Name, item.LicenseType, item.LicenseStatus,
-            item.Snapshot!.SourceName, SafeSourceUrl(item.Snapshot.SourceUrl), item.Snapshot.RetrievedAtUtc)
+            snapshot.SourceName, SafeSourceUrl(snapshot.SourceUrl), snapshot.RetrievedAtUtc)
         { Details = details };
     }
 
-    private async Task ValidateSelectionAsync(Guid id, CancellationToken ct)
+    private async Task<RegulatoryDataSnapshot> ValidateSelectionAsync(Guid id, CancellationToken ct)
     {
         var record = await db.RegulatoryLicensees.AsNoTracking().SingleOrDefaultAsync(item => item.Id == id, ct)
             ?? throw new RosterRequestException("Roster record was not found. Search again.");
         var latest = await LatestSnapshotIdAsync(record.State, ct);
-        if (record.SnapshotId != latest)
+        if (!latest.HasValue)
+            throw new RosterRequestException("This roster record is no longer in the current roster. Search again.");
+        var incremental = await NewMexicoRosterQueries.IsIncrementalAsync(db, latest.Value, ct);
+        if (!await NewMexicoRosterQueries.Licensees(db, latest.Value, incremental).AnyAsync(item => item.Id == id, ct))
             throw new RosterRequestException("This roster record is no longer in the current roster. Search again.");
         if (record.State == "Colorado" && _coloradoDoraTypeSelection is not null
             && await db.RegulatoryDataSnapshots.AsNoTracking()
@@ -382,6 +406,7 @@ public sealed class RosterRegistrationService(
             || new[] { "corporation", "corporate broker", "limited liability company broker", "trade name broker" }
                 .Contains(record.LicenseType.Trim().ToLowerInvariant()))
             throw new RosterRequestException("Select an unrestricted individual license record for this student pilot.");
+        return await db.RegulatoryDataSnapshots.AsNoTracking().SingleAsync(item => item.Id == latest.Value, ct);
     }
 
     private static bool IsSupportedState(string state) =>

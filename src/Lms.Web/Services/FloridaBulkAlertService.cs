@@ -21,7 +21,7 @@ public sealed class FloridaBulkAlertService(ApplicationDbContext db, IEmailServi
         if (options.StaleAfterDays is < 1 or > 365)
             throw new InvalidOperationException($"{state}Bulk:StaleAfterDays must be between 1 and 365.");
         var now = (clock ?? TimeProvider.System).GetUtcNow().UtcDateTime;
-        var nextRun = status.NextRunAtUtc ?? schedule?.NextRunAtUtc;
+        var nextRun = status.State == "NeedsReview" ? null : status.NextRunAtUtc ?? schedule?.NextRunAtUtc;
         var reminderKey = nextRun is { } next && next > now && next - now <= TimeSpan.FromHours(24)
             ? $"upcoming:{next.Ticks}:{schedule?.TimeZoneId ?? "UTC"}" : null;
         if (reminderKey is not null && nextRun is { } due)
@@ -29,6 +29,11 @@ public sealed class FloridaBulkAlertService(ApplicationDbContext db, IEmailServi
                 $"The next automatic {state} roster collection is scheduled for {LocalTime(due, schedule)} "
                 + $"({due:yyyy-MM-dd HH:mm} UTC). This is a reminder within 24 hours of the scheduled update. "
                 + "Review or change the schedule at /admin/regulatory-schedules. This is a collection schedule, not a confirmed regulator publication date.",
+                now, ct);
+        if (status.State == "NeedsReview" && status.ReviewSnapshotId is { } reviewId)
+            await NotifyAsync($"review:{reviewId}", $"{state} roster held for review",
+                $"{status.ReviewMessage} Pending snapshot: {reviewId}. Review it at "
+                + $"/admin/regulatory-directory?state={Uri.EscapeDataString(state)}&review={reviewId}#regulatory-snapshots.",
                 now, ct);
         var successAt = status.LastScheduledSuccessAtUtc
             ?? (status.ScheduledRun && status.State == "Completed" ? status.CompletedAtUtc : null);

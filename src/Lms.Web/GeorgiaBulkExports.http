@@ -1,0 +1,10 @@
+@baseUrl = http://localhost:5000
+
+### Requires a signed-in administrator; returns the last completed capture
+GET {{baseUrl}}/admin/georgia-bulk/exports/georgia-grec-roster.zip
+
+### Acquisition manifest for the last completed capture
+GET {{baseUrl}}/admin/georgia-bulk/exports/manifest.json
+
+### Unknown export must return 404 for an administrator
+GET {{baseUrl}}/admin/georgia-bulk/exports/unknown.json

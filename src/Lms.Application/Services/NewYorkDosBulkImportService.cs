@@ -132,7 +132,7 @@ public sealed class NewYorkDosBulkImportService(ApplicationDbContext db)
         if (existing is not null)
         {
             if (existing.State != State || existing.ParserVersion != ParserVersion
-                || existing.Status != RegulatorySnapshotStatuses.Approved
+                || existing.Status is not (RegulatorySnapshotStatuses.Approved or RegulatorySnapshotStatuses.PendingReview)
                 || await db.RegulatorySourceRecords.CountAsync(record => record.SnapshotId == snapshotId, ct) != records.Count)
                 throw new InvalidDataException("Existing New York DOS snapshot does not match the validated archive.");
             return snapshotId;
@@ -189,7 +189,7 @@ public sealed class NewYorkDosBulkImportService(ApplicationDbContext db)
         }
 
         ct.ThrowIfCancellationRequested();
-        await transaction.CommitAsync(ct);
+        await BulkRosterPublicationGuard.CommitAsync(db, transaction, snapshotId, ct);
         staged?.Invoke(records.Count);
         return snapshotId;
     }

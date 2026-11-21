@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Text.Json;
 using Lms.Application.Data;
 using Lms.Domain.Entities;
 using Microsoft.EntityFrameworkCore;
@@ -11,8 +12,6 @@ public interface IRegulatoryDirectoryService
     Task<bool> ApproveAsync(Guid snapshotId, Guid actorUserId, string actorEmail);
     Task<RegulatoryDataSnapshot?> GetLatestApprovedSnapshotAsync(string state);
     Task<List<RegulatorySnapshotSummary>> GetRecentSnapshotsAsync(int take = 25);
-    Task<List<string>> GetSnapshotStatesAsync();
-    Task<RegulatorySnapshotPage> GetSnapshotPageAsync(string state, DateOnly? fromDate = null, DateOnly? toDate = null, int page = 1, int pageSize = 20);
     Task<List<RegulatorySnapshotSummary>> GetFloridaRosterHistoryAsync(int page = 1, string state = "Florida");
     Task<List<RosterSelection>> GetFloridaRosterRecordsAsync(Guid snapshotId, int page = 1, string state = "Florida");
     Task RestoreFloridaRosterAsync(Guid snapshotId, Guid expectedCurrentId, Guid actorUserId, string reason, string state = "Florida");
@@ -70,15 +69,6 @@ public sealed record RegulatorySnapshotSummary(
     string? ParserVersion = null,
     DateTime? ActivatedAtUtc = null);
 
-public sealed record RegulatorySnapshotPage(
-    IReadOnlyList<RegulatorySnapshotSummary> Items,
-    int TotalCount,
-    int Page,
-    int PageSize)
-{
-    public int PageCount => Math.Max(1, (TotalCount + PageSize - 1) / PageSize);
-}
-
 public sealed record RegulatoryLicenseeSummary(
     Guid LicenseeId,
     string State,
@@ -93,7 +83,7 @@ public sealed record RegulatoryLicenseeSummary(
     string? FirmLicenseNumber,
     bool IsBrokerInCharge,
     Guid? LinkedUserId,
-    string? SourceLicenseType = null);
+    ArkansasArecRecord? ArkansasRecord = null);
 
 public sealed record CampaignFirmTarget(
     string State,
@@ -234,20 +224,22 @@ public sealed class RegulatoryDirectoryService : IRegulatoryDirectoryService
     public async Task<bool> ApproveAsync(Guid snapshotId, Guid actorUserId, string actorEmail)
     {
         var snapshot = await _dbContext.RegulatoryDataSnapshots
-            .Include(existing => existing.Firms)
-            .Include(existing => existing.Licensees)
             .FirstOrDefaultAsync(existing => existing.Id == snapshotId);
 
-        if (snapshot is null
-            || snapshot.Status != RegulatorySnapshotStatuses.PendingReview
-            || (snapshot.Firms.Count == 0 && snapshot.Licensees.Count == 0))
+        if (snapshot is null || snapshot.Status != RegulatorySnapshotStatuses.PendingReview)
         {
             return false;
         }
+        var incremental = await NewMexicoRosterQueries.IsIncrementalAsync(_dbContext, snapshotId);
+        if (!await NewMexicoRosterQueries.Firms(_dbContext, snapshotId, incremental).AnyAsync()
+            && !await NewMexicoRosterQueries.Licensees(_dbContext, snapshotId, incremental).AnyAsync())
+            return false;
 
         snapshot.Status = RegulatorySnapshotStatuses.Approved;
         snapshot.ReviewedAtUtc = DateTime.UtcNow;
         snapshot.ReviewedByUserId = actorUserId;
+        if (RegulatoryRoster.HasBulkProvider(snapshot.State))
+            snapshot.ActivatedAtUtc = snapshot.ReviewedAtUtc;
         await _dbContext.SaveChangesAsync();
         await _auditLogService.WriteAsync(actorUserId, actorEmail, "regulatory-snapshot.approved", "RegulatoryDataSnapshot", snapshot.Id, $"State={snapshot.State}; RetrievedAtUtc={snapshot.RetrievedAtUtc:O}");
         return true;
@@ -260,51 +252,24 @@ public sealed class RegulatoryDirectoryService : IRegulatoryDirectoryService
             return null;
         }
 
-        return await RegulatoryRoster.Published(_dbContext.RegulatoryDataSnapshots.AsNoTracking()
+        return await RegulatoryRoster.Published(_dbContext.RegulatoryDataSnapshots
+            .AsNoTracking()
             .Where(snapshot => snapshot.State == state.Trim()))
             .FirstOrDefaultAsync();
     }
 
-    public async Task<List<RegulatorySnapshotSummary>> GetRecentSnapshotsAsync(int take = 25) =>
-        await WithCountsAsync(_dbContext.RegulatoryDataSnapshots
+    public async Task<List<RegulatorySnapshotSummary>> GetRecentSnapshotsAsync(int take = 25)
+    {
+        return await WithCountsAsync(_dbContext.RegulatoryDataSnapshots
             .AsNoTracking()
             .OrderByDescending(snapshot => snapshot.RetrievedAtUtc)
             .ThenByDescending(snapshot => snapshot.ImportedAtUtc)
             .Take(Math.Clamp(take, 1, 100)));
-
-    public Task<List<string>> GetSnapshotStatesAsync() =>
-        _dbContext.RegulatoryDataSnapshots.AsNoTracking()
-            .Select(snapshot => snapshot.State).Distinct().OrderBy(state => state).ToListAsync();
-
-    public async Task<RegulatorySnapshotPage> GetSnapshotPageAsync(string state, DateOnly? fromDate = null, DateOnly? toDate = null, int page = 1, int pageSize = 20)
-    {
-        pageSize = Math.Clamp(pageSize, 1, 100);
-        var query = _dbContext.RegulatoryDataSnapshots.AsNoTracking().Where(snapshot => snapshot.State == state);
-        if (fromDate is DateOnly from)
-        {
-            var fromUtc = from.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc);
-            query = query.Where(snapshot => snapshot.RetrievedAtUtc >= fromUtc);
-        }
-        if (toDate is DateOnly to)
-        {
-            var beforeUtc = to.AddDays(1).ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc);
-            query = query.Where(snapshot => snapshot.RetrievedAtUtc < beforeUtc);
-        }
-
-        var total = await query.CountAsync();
-        var pageCount = Math.Max(1, (total + pageSize - 1) / pageSize);
-        page = Math.Clamp(page, 1, pageCount);
-        var items = await WithCountsAsync(query
-            .OrderByDescending(snapshot => snapshot.RetrievedAtUtc)
-            .ThenByDescending(snapshot => snapshot.ImportedAtUtc)
-            .Skip((page - 1) * pageSize)
-            .Take(pageSize));
-        return new RegulatorySnapshotPage(items, total, page, pageSize);
     }
 
     public Task<List<RegulatorySnapshotSummary>> GetFloridaRosterHistoryAsync(int page = 1, string state = "Florida") =>
         WithCountsAsync(RegulatoryRoster.Published(_dbContext.RegulatoryDataSnapshots.AsNoTracking().Where(snapshot =>
-            snapshot.State == state && snapshot.ParserVersion == RegulatoryRoster.BulkParser(state)))
+            snapshot.State == state && (state == "New Mexico" || snapshot.ParserVersion == RegulatoryRoster.BulkParser(state))))
             .Skip((Math.Clamp(page, 1, 10000) - 1) * 20).Take(21));
 
     // Counting rows in multi-hundred-thousand-row bulk snapshots dominated directory load time. Approved bulk
@@ -322,6 +287,21 @@ public sealed class RegulatoryDirectoryService : IRegulatoryDirectoryService
             : (await _dbContext.RegulatoryDataSnapshots.AsNoTracking().Where(snapshot => missing.Contains(snapshot.Id))
                 .Select(snapshot => new { snapshot.Id, Firms = snapshot.Firms.Count, Licensees = snapshot.Licensees.Count })
                 .ToListAsync()).ToDictionary(item => item.Id, item => (item.Firms, item.Licensees));
+        var incrementalIds = await _dbContext.NewMexicoRosterSnapshots.AsNoTracking()
+            .Where(item => missing.Contains(item.SnapshotId)).Select(item => item.SnapshotId).ToListAsync();
+        if (incrementalIds.Count > 0)
+        {
+            var people = await _dbContext.NewMexicoRosterLicensees.AsNoTracking()
+                .Where(item => incrementalIds.Contains(item.SnapshotId))
+                .GroupBy(item => item.SnapshotId).Select(group => new { Id = group.Key, Count = group.Count() })
+                .ToDictionaryAsync(item => item.Id, item => item.Count);
+            var firms = await _dbContext.NewMexicoRosterFirms.AsNoTracking()
+                .Where(item => incrementalIds.Contains(item.SnapshotId))
+                .GroupBy(item => item.SnapshotId).Select(group => new { Id = group.Key, Count = group.Count() })
+                .ToDictionaryAsync(item => item.Id, item => item.Count);
+            foreach (var id in incrementalIds)
+                counted[id] = (firms.GetValueOrDefault(id), people.GetValueOrDefault(id));
+        }
         return rows.Select(row =>
         {
             if (!ImmutableSnapshotCounts.TryGetValue(row.SnapshotId, out var counts) && counted.TryGetValue(row.SnapshotId, out counts)
@@ -334,24 +314,27 @@ public sealed class RegulatoryDirectoryService : IRegulatoryDirectoryService
         }).ToList();
     }
 
-    public Task<List<RosterSelection>> GetFloridaRosterRecordsAsync(Guid snapshotId, int page = 1, string state = "Florida")
+    public async Task<List<RosterSelection>> GetFloridaRosterRecordsAsync(Guid snapshotId, int page = 1, string state = "Florida")
     {
-        var query = _dbContext.RegulatoryLicensees.AsNoTracking().Where(record =>
-            record.SnapshotId == snapshotId && record.Snapshot != null && record.State == state
-            && record.Snapshot.State == state && record.Snapshot.ParserVersion == RegulatoryRoster.BulkParser(state)
-            && record.Snapshot.Status == RegulatorySnapshotStatuses.Approved);
+        var snapshot = await _dbContext.RegulatoryDataSnapshots.AsNoTracking().FirstOrDefaultAsync(item =>
+            item.Id == snapshotId && item.State == state && item.Status == RegulatorySnapshotStatuses.Approved
+            && (state == "New Mexico" || item.ParserVersion == RegulatoryRoster.BulkParser(state)));
+        if (snapshot is null) return [];
+        var incremental = await NewMexicoRosterQueries.IsIncrementalAsync(_dbContext, snapshotId);
+        var query = NewMexicoRosterQueries.Licensees(_dbContext, snapshotId, incremental).AsNoTracking()
+            .Where(record => record.State == state);
         if (state == "Colorado" && _coloradoDoraTypeSelection is not null)
         {
             var enabled = ColoradoDoraLicenseTypes.EnabledRealEstateTypes(_coloradoDoraTypeSelection.GetSelected());
-            query = query.Where(record => record.Snapshot!.ParserVersion != ColoradoDoraBulkImportService.ParserVersion
+            query = query.Where(record => snapshot.ParserVersion != ColoradoDoraBulkImportService.ParserVersion
                 || record.SourceLicenseType != null && enabled.Contains(record.SourceLicenseType));
         }
 
-        return query.OrderBy(record => record.Name).ThenBy(record => record.LicenseNumber).ThenBy(record => record.Id)
+        return await query.OrderBy(record => record.Name).ThenBy(record => record.LicenseNumber).ThenBy(record => record.Id)
             .Skip((Math.Clamp(page, 1, 100000) - 1) * 25).Take(26)
             .Select(record => new RosterSelection(record.Id, record.State, record.LicenseNumber, record.Name,
-                record.LicenseType, record.LicenseStatus, record.Snapshot!.SourceName,
-                record.Snapshot.SourceUrl, record.Snapshot.RetrievedAtUtc)).ToListAsync();
+                record.LicenseType, record.LicenseStatus, snapshot.SourceName,
+                snapshot.SourceUrl, snapshot.RetrievedAtUtc)).ToListAsync();
     }
 
     public async Task RestoreFloridaRosterAsync(Guid snapshotId, Guid expectedCurrentId, Guid actorUserId, string reason, string state = "Florida")
@@ -373,7 +356,8 @@ public sealed class RegulatoryDirectoryService : IRegulatoryDirectoryService
             && snapshot.Status == RegulatorySnapshotStatuses.Approved)
             ?? throw new InvalidOperationException("Only a validated, synchronized bulk roster for this state can be restored.");
         if (target.Id == current.Id) throw new InvalidOperationException("This roster is already current.");
-        if (!await _dbContext.RegulatoryLicensees.AnyAsync(record => record.SnapshotId == target.Id))
+        var incremental = await NewMexicoRosterQueries.IsIncrementalAsync(_dbContext, target.Id);
+        if (!await NewMexicoRosterQueries.Licensees(_dbContext, target.Id, incremental).AnyAsync())
             throw new InvalidOperationException("An empty roster cannot be restored.");
         target.ActivatedAtUtc = DateTime.UtcNow;
         await _auditLogService.WriteAsync(actor.Id, actor.Email, "regulatory-roster.restored",
@@ -401,28 +385,42 @@ public sealed class RegulatoryDirectoryService : IRegulatoryDirectoryService
 
     public async Task<List<RegulatoryLicenseeSummary>> GetApprovedLicenseesAsync(string? state = null, int take = 250)
     {
+        var currentBulkSnapshots = await GetCurrentBulkSnapshotFilterAsync(state);
+        var newMexicoIndex = Array.IndexOf(currentBulkSnapshots.States, NewMexicoRldCapture.State);
+        var newMexicoId = newMexicoIndex < 0 ? Guid.Empty : currentBulkSnapshots.SnapshotIds[newMexicoIndex];
+        var newMexicoIncremental = newMexicoId != Guid.Empty
+            && await NewMexicoRosterQueries.IsIncrementalAsync(_dbContext, newMexicoId);
         var query = _dbContext.RegulatoryLicensees
             .AsNoTracking()
+            .AsSplitQuery()
             .Include(licensee => licensee.Snapshot)
             .Include(licensee => licensee.FirmAffiliations)
                 .ThenInclude(affiliation => affiliation.Firm)
             .Where(licensee => licensee.Snapshot!.Status == RegulatorySnapshotStatuses.Approved
-                && (licensee.State != "Florida" && licensee.State != "Texas" && licensee.State != "California" && licensee.State != "Colorado" && licensee.State != "Nevada" && licensee.State != "New York" && licensee.State != "Arizona" && licensee.State != "Connecticut" && licensee.State != "Oregon" && licensee.State != "Delaware" && licensee.State != "Virginia" && licensee.State != "Illinois" && licensee.State != "Michigan" && licensee.State != "West Virginia" && licensee.State != "Maine" && licensee.State != "Vermont" && licensee.State != "Montana" && licensee.State != "Idaho" && licensee.State != "Kentucky" && licensee.State != "Wyoming" && licensee.State != "Rhode Island" || licensee.SnapshotId == _dbContext.RegulatoryDataSnapshots
-                    .Where(snapshot => snapshot.State == licensee.State && snapshot.Status == RegulatorySnapshotStatuses.Approved)
-                    .OrderByDescending(snapshot => snapshot.ActivatedAtUtc ?? snapshot.RetrievedAtUtc).ThenByDescending(snapshot => snapshot.ImportedAtUtc).ThenBy(snapshot => snapshot.Id)
-                    .Select(snapshot => snapshot.Id).First()));
+                || newMexicoIncremental && _dbContext.NewMexicoRosterLicensees.Any(member =>
+                    member.SnapshotId == newMexicoId && member.LicenseeId == licensee.Id));
         if (!string.IsNullOrWhiteSpace(state))
         {
             query = query.Where(licensee => licensee.State == state.Trim());
         }
-        var enabledColoradoLicenseTypes = _coloradoDoraTypeSelection is null
-            ? null
-            : ColoradoDoraLicenseTypes.EnabledRealEstateTypes(_coloradoDoraTypeSelection.GetSelected());
-        if (enabledColoradoLicenseTypes is not null)
+
+        if (currentBulkSnapshots.States.Length > 0)
         {
-            query = query.Where(licensee => licensee.State != "Colorado"
-                || licensee.Snapshot!.ParserVersion != ColoradoDoraBulkImportService.ParserVersion
-                || licensee.SourceLicenseType != null && enabledColoradoLicenseTypes.Contains(licensee.SourceLicenseType));
+            if (!string.IsNullOrWhiteSpace(state))
+            {
+                var currentSnapshotId = currentBulkSnapshots.SnapshotIds.Single();
+                query = query.Where(licensee => (!newMexicoIncremental && licensee.SnapshotId == currentSnapshotId)
+                    || newMexicoIncremental && _dbContext.NewMexicoRosterLicensees.Any(member =>
+                        member.SnapshotId == currentSnapshotId && member.LicenseeId == licensee.Id));
+            }
+            else
+            {
+                query = query.Where(licensee => !currentBulkSnapshots.States.Contains(licensee.State)
+                    || (licensee.State != NewMexicoRldCapture.State || !newMexicoIncremental)
+                        && currentBulkSnapshots.SnapshotIds.Contains(licensee.SnapshotId)
+                    || newMexicoIncremental && _dbContext.NewMexicoRosterLicensees.Any(member =>
+                        member.SnapshotId == newMexicoId && member.LicenseeId == licensee.Id));
+            }
         }
 
         var licensees = await query
@@ -435,6 +433,22 @@ public sealed class RegulatoryDirectoryService : IRegulatoryDirectoryService
             .AsNoTracking()
             .Where(link => licenseeIds.Contains(link.RegulatoryLicenseeId))
             .ToDictionaryAsync(link => link.RegulatoryLicenseeId, link => link.UserAccountId);
+        var arkansasLicensees = licensees.Where(licensee => licensee.State == ArkansasArecBulkImportService.State).ToList();
+        var arkansasRecords = new Dictionary<(Guid SnapshotId, string LicenseNumber), ArkansasArecRecord>();
+        if (arkansasLicensees.Count > 0)
+        {
+            var snapshots = arkansasLicensees.Select(licensee => licensee.SnapshotId).Distinct().ToList();
+            var numbers = arkansasLicensees.Select(licensee => licensee.LicenseNumber).ToList();
+            var sources = await _dbContext.RegulatorySourceRecords.AsNoTracking()
+                .Where(record => snapshots.Contains(record.SnapshotId) && numbers.Contains(record.LicenseNumber!))
+                .Select(record => new { record.SnapshotId, record.LicenseNumber, record.SourceRecordJson }).ToListAsync();
+            foreach (var source in sources)
+            {
+                var record = JsonSerializer.Deserialize<ArkansasArecRecord>(source.SourceRecordJson)
+                    ?? throw new InvalidDataException("An Arkansas source record is empty.");
+                arkansasRecords.TryAdd((source.SnapshotId, source.LicenseNumber!), record);
+            }
+        }
 
         return licensees.Select(licensee =>
         {
@@ -452,8 +466,8 @@ public sealed class RegulatoryDirectoryService : IRegulatoryDirectoryService
                 affiliation?.Firm?.LegalName,
                 affiliation?.Firm?.LicenseNumber,
                 affiliation?.IsBrokerInCharge ?? false,
-                links.GetValueOrDefault(licensee.Id),
-                licensee.SourceLicenseType);
+                links.TryGetValue(licensee.Id, out var linkedUserId) ? linkedUserId : null,
+                arkansasRecords.GetValueOrDefault((licensee.SnapshotId, licensee.LicenseNumber)));
         }).ToList();
     }
 
@@ -462,20 +476,42 @@ public sealed class RegulatoryDirectoryService : IRegulatoryDirectoryService
         var today = DateOnly.FromDateTime(DateTime.UtcNow);
         var horizon = today.AddYears(1);
         var maxTargets = Math.Clamp(take, 1, 100_000);
+        var currentBulkSnapshots = await GetCurrentBulkSnapshotFilterAsync(state);
+        var newMexicoIndex = Array.IndexOf(currentBulkSnapshots.States, NewMexicoRldCapture.State);
+        var newMexicoId = newMexicoIndex < 0 ? Guid.Empty : currentBulkSnapshots.SnapshotIds[newMexicoIndex];
+        var newMexicoIncremental = newMexicoId != Guid.Empty
+            && await NewMexicoRosterQueries.IsIncrementalAsync(_dbContext, newMexicoId);
         var query = _dbContext.RegulatoryFirms
             .AsNoTracking()
+            .AsSplitQuery()
             .Include(firm => firm.Snapshot)
             .Include(firm => firm.LicenseeAffiliations)
                 .ThenInclude(affiliation => affiliation.Licensee)
             .Where(firm => firm.Snapshot!.Status == RegulatorySnapshotStatuses.Approved
-                && firm.Industry == RegulatoryIndustries.RealEstate
-                && (firm.State != "Florida" && firm.State != "Texas" && firm.State != "California" && firm.State != "Colorado" && firm.State != "Nevada" && firm.State != "New York" && firm.State != "Arizona" && firm.State != "Connecticut" && firm.State != "Oregon" && firm.State != "Delaware" && firm.State != "Virginia" && firm.State != "Illinois" && firm.State != "Michigan" && firm.State != "West Virginia" && firm.State != "Maine" && firm.State != "Vermont" && firm.State != "Montana" && firm.State != "Idaho" && firm.State != "Kentucky" && firm.State != "Wyoming" && firm.State != "Rhode Island" || firm.SnapshotId == _dbContext.RegulatoryDataSnapshots
-                    .Where(snapshot => snapshot.State == firm.State && snapshot.Status == RegulatorySnapshotStatuses.Approved)
-                    .OrderByDescending(snapshot => snapshot.ActivatedAtUtc ?? snapshot.RetrievedAtUtc).ThenByDescending(snapshot => snapshot.ImportedAtUtc).ThenBy(snapshot => snapshot.Id)
-                    .Select(snapshot => snapshot.Id).First()));
+                || newMexicoIncremental && _dbContext.NewMexicoRosterFirms.Any(member =>
+                    member.SnapshotId == newMexicoId && member.FirmId == firm.Id));
         if (!string.IsNullOrWhiteSpace(state))
         {
             query = query.Where(firm => firm.State == state.Trim());
+        }
+
+        if (currentBulkSnapshots.States.Length > 0)
+        {
+            if (!string.IsNullOrWhiteSpace(state))
+            {
+                var currentSnapshotId = currentBulkSnapshots.SnapshotIds.Single();
+                query = query.Where(firm => (!newMexicoIncremental && firm.SnapshotId == currentSnapshotId)
+                    || newMexicoIncremental && _dbContext.NewMexicoRosterFirms.Any(member =>
+                        member.SnapshotId == currentSnapshotId && member.FirmId == firm.Id));
+            }
+            else
+            {
+                query = query.Where(firm => !currentBulkSnapshots.States.Contains(firm.State)
+                    || (firm.State != NewMexicoRldCapture.State || !newMexicoIncremental)
+                        && currentBulkSnapshots.SnapshotIds.Contains(firm.SnapshotId)
+                    || newMexicoIncremental && _dbContext.NewMexicoRosterFirms.Any(member =>
+                        member.SnapshotId == newMexicoId && member.FirmId == firm.Id));
+            }
         }
 
         const int batchSize = 1_000;
@@ -504,6 +540,35 @@ public sealed class RegulatoryDirectoryService : IRegulatoryDirectoryService
         }
 
         return targets;
+    }
+
+    private async Task<(string[] States, Guid[] SnapshotIds)> GetCurrentBulkSnapshotFilterAsync(string? state)
+    {
+        var normalizedState = Normalize(state);
+        if (normalizedState is not null && !RegulatoryRoster.HasBulkProvider(normalizedState)
+            && normalizedState is not ("Tennessee" or "Georgia"))
+        {
+            return ([], []);
+        }
+
+        var snapshotsQuery = _dbContext.RegulatoryDataSnapshots.AsNoTracking();
+        if (normalizedState is not null)
+        {
+            snapshotsQuery = snapshotsQuery.Where(snapshot => snapshot.State == normalizedState);
+        }
+
+        var orderedSnapshots = await RegulatoryRoster.Published(snapshotsQuery)
+            .Select(snapshot => new { snapshot.Id, snapshot.State })
+            .ToListAsync();
+        var currentSnapshots = orderedSnapshots
+            .Where(snapshot => RegulatoryRoster.HasBulkProvider(snapshot.State) || snapshot.State is "Tennessee" or "Georgia")
+            .GroupBy(snapshot => snapshot.State)
+            .Select(group => group.First())
+            .ToArray();
+
+        return (
+            currentSnapshots.Select(snapshot => snapshot.State).ToArray(),
+            currentSnapshots.Select(snapshot => snapshot.Id).ToArray());
     }
 
     private static CampaignFirmTarget BuildCampaignFirmTarget(RegulatoryFirm firm, DateOnly today, DateOnly horizon)
@@ -571,14 +636,19 @@ public sealed class RegulatoryDirectoryService : IRegulatoryDirectoryService
         var licensee = await _dbContext.RegulatoryLicensees
             .Include(candidate => candidate.Snapshot)
             .FirstOrDefaultAsync(candidate => candidate.Id == licenseeId);
-        if (user is null || licensee is null
-            || licensee.Snapshot?.Status != RegulatorySnapshotStatuses.Approved
-            || IsColoradoDoraLicenseeUnavailable(licensee))
+        if (user is null || licensee is null)
         {
             return false;
         }
 
-        await ApplyLinkAsync(user, licensee, actorUserId, actorEmail, "regulatory-license.linked");
+        var snapshot = licensee.State == NewMexicoRldCapture.State
+            ? await GetLatestApprovedSnapshotAsync(licensee.State) : licensee.Snapshot;
+        if (snapshot?.Status != RegulatorySnapshotStatuses.Approved)
+            return false;
+        var incremental = await NewMexicoRosterQueries.IsIncrementalAsync(_dbContext, snapshot.Id);
+        if (!await NewMexicoRosterQueries.Licensees(_dbContext, snapshot.Id, incremental).AnyAsync(row => row.Id == licensee.Id))
+            return false;
+        await ApplyLinkAsync(user, licensee, snapshot.Id, actorUserId, actorEmail, "regulatory-license.linked");
         return true;
     }
 
@@ -597,22 +667,17 @@ public sealed class RegulatoryDirectoryService : IRegulatoryDirectoryService
             return false;
         }
 
-        var snapshot = await RegulatoryRoster.Published(_dbContext.RegulatoryDataSnapshots
-            .Where(candidate => candidate.State == normalizedState))
-            .FirstOrDefaultAsync();
+        var snapshot = await GetLatestApprovedSnapshotAsync(normalizedState);
         if (snapshot is null)
         {
             return false;
         }
 
-        var candidates = await _dbContext.RegulatoryLicensees
-            .Where(candidate => candidate.SnapshotId == snapshot.Id
-                && candidate.State == normalizedState
+        var incremental = await NewMexicoRosterQueries.IsIncrementalAsync(_dbContext, snapshot.Id);
+        var candidates = await NewMexicoRosterQueries.Licensees(_dbContext, snapshot.Id, incremental)
+            .Where(candidate => candidate.State == normalizedState
                 && candidate.LicenseNumber == normalizedLicense)
             .ToListAsync();
-
-        if (normalizedState == "Colorado" && snapshot.ParserVersion == ColoradoDoraBulkImportService.ParserVersion)
-            candidates = candidates.Where(candidate => !IsColoradoDoraLicenseeUnavailable(candidate, isDoraSnapshot: true)).ToList();
 
         if (user.LicenseType is not null)
         {
@@ -646,27 +711,11 @@ public sealed class RegulatoryDirectoryService : IRegulatoryDirectoryService
         }
 
         var licensee = candidates[0];
-        await ApplyLinkAsync(user, licensee, null, user.Email, "regulatory-license.auto-linked");
+        await ApplyLinkAsync(user, licensee, snapshot.Id, null, user.Email, "regulatory-license.auto-linked");
         return true;
     }
 
-    private bool IsColoradoDoraLicenseeUnavailable(RegulatoryLicensee licensee, bool isDoraSnapshot = false)
-    {
-        if (licensee.State != "Colorado"
-            || (!isDoraSnapshot && licensee.Snapshot?.ParserVersion != ColoradoDoraBulkImportService.ParserVersion))
-            return false;
-
-        var sourceType = licensee.SourceLicenseType;
-        if (sourceType is null)
-            return true;
-        var option = ColoradoDoraLicenseTypes.All.FirstOrDefault(candidate => candidate.Name == sourceType);
-        if (option is not { IsRealEstate: true, IsIndividual: true })
-            return true;
-        return _coloradoDoraTypeSelection is not null
-            && !_coloradoDoraTypeSelection.GetSelected().Contains(sourceType);
-    }
-
-    private async Task ApplyLinkAsync(UserAccount user, RegulatoryLicensee licensee, Guid? actorUserId, string actorEmail, string auditAction)
+    private async Task ApplyLinkAsync(UserAccount user, RegulatoryLicensee licensee, Guid snapshotId, Guid? actorUserId, string actorEmail, string auditAction)
     {
         var link = await _dbContext.UserRegulatoryLicenseLinks
             .SingleOrDefaultAsync(candidate => candidate.UserAccountId == user.Id);
@@ -675,7 +724,7 @@ public sealed class RegulatoryDirectoryService : IRegulatoryDirectoryService
             _dbContext.UserRegulatoryLicenseLinks.Add(new UserRegulatoryLicenseLink
             {
                 UserAccountId = user.Id,
-                RegulatorySnapshotId = licensee.SnapshotId,
+                RegulatorySnapshotId = snapshotId,
                 RegulatoryLicenseeId = licensee.Id,
                 VerifiedAtUtc = DateTime.UtcNow,
                 VerifiedByUserId = actorUserId
@@ -683,7 +732,7 @@ public sealed class RegulatoryDirectoryService : IRegulatoryDirectoryService
         }
         else
         {
-            link.RegulatorySnapshotId = licensee.SnapshotId;
+            link.RegulatorySnapshotId = snapshotId;
             link.RegulatoryLicenseeId = licensee.Id;
             link.VerifiedAtUtc = DateTime.UtcNow;
             link.VerifiedByUserId = actorUserId;

@@ -1,0 +1,10 @@
+@baseUrl = http://127.0.0.1:5000
+
+### Admin authentication required. Returns 404 until an official CSV has been imported.
+GET {{baseUrl}}/admin/alaska-bulk/exports/ProfessionalLicenseDownload.csv
+
+### Acquisition evidence for the last successful manual import
+GET {{baseUrl}}/admin/alaska-bulk/exports/manifest.json
+
+### Unknown files must return 404, even for an authenticated admin
+GET {{baseUrl}}/admin/alaska-bulk/exports/unknown.csv

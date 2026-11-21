@@ -284,7 +284,7 @@ public sealed class RegulatoryCollectionTests
             await Assertions.Expect(bulk).ToBeVisibleAsync();
             await Assertions.Expect(bulk).ToContainTextAsync("Idle");
             await Assertions.Expect(bulk).ToContainTextAsync("Disabled");
-            await Assertions.Expect(bulk.GetByRole(AriaRole.Button, new() { Name = "Collect now", Exact = true })).ToBeEnabledAsync();
+            await Assertions.Expect(bulk.GetByRole(AriaRole.Button, new() { Name = "Auto Collect", Exact = true })).ToBeEnabledAsync();
             await Assertions.Expect(page.GetByLabel("Statistics state")).ToBeEnabledAsync();
             Assert.Equal(0, handler.Calls);
             Assert.Equal(404, (await admin.APIRequest.GetAsync($"{url}/admin/florida-bulk/exports/manifest.json")).Status);
@@ -307,7 +307,7 @@ public sealed class RegulatoryCollectionTests
             await Assertions.Expect(bulk.GetByRole(AriaRole.Link, new() { Name = "Real Estate Commission - bulk downloads", Exact = true }))
                 .ToHaveAttributeAsync("href", "https://www2.myfloridalicense.com/real-estate-commission/public-records/");
             await Assertions.Expect(bulk.GetByRole(AriaRole.Link, new() { Name = "Real Estate Appraisal Board - bulk downloads", Exact = true })).ToBeVisibleAsync();
-            await bulk.GetByRole(AriaRole.Button, new() { Name = "Collect now", Exact = true }).ClickAsync();
+            await bulk.GetByRole(AriaRole.Button, new() { Name = "Auto Collect", Exact = true }).ClickAsync();
             var stop = bulk.GetByRole(AriaRole.Button, new() { Name = "Cancel collection", Exact = true });
             await Assertions.Expect(bulk.GetByRole(AriaRole.Button)).ToHaveCountAsync(1);
             await Assertions.Expect(stop).ToBeEnabledAsync(new() { Timeout = 15000 });
@@ -317,7 +317,7 @@ public sealed class RegulatoryCollectionTests
             await Assertions.Expect(stop).ToHaveTextAsync("Cancel collection");
             await stop.ClickAsync();
             await Assertions.Expect(bulk).ToContainTextAsync("Cancelled", new() { Timeout = 15000 });
-            var collectAgain = bulk.GetByRole(AriaRole.Button, new() { Name = "Collect now", Exact = true });
+            var collectAgain = bulk.GetByRole(AriaRole.Button, new() { Name = "Auto Collect", Exact = true });
             await Assertions.Expect(collectAgain).ToBeEnabledAsync();
             await Assertions.Expect(bulk.GetByRole(AriaRole.Button)).ToHaveCountAsync(1);
             var retained = await admin.APIRequest.GetAsync($"{url}/admin/florida-bulk/exports/manifest.json");

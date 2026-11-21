@@ -272,9 +272,8 @@ public sealed class IdahoDoplBulkRosterProvider : IBulkRosterProvider, IBulkRost
                 }
                 if (!response.IsSuccessStatusCode)
                 {
-                    var status = response.StatusCode;
-                    response.Dispose();
-                    throw new HttpRequestException("Idaho public workflow request failed.", null, status);
+                    try { CollectionRequestRecovery.EnsureSuccess(response, "Idaho"); }
+                    finally { response.Dispose(); }
                 }
                 return response;
             }

@@ -1,0 +1,73 @@
+@using Lms.Web.Services
+@inject ILogger<AdminRosterFolderImport> Logger
+@implements IAsyncDisposable
+
+<label class="folder-action secondary-btn">
+    @(_busy ? "Importing..." : "Import folder")
+    <InputFile @key="_version" aria-label="Import folder" OnChange="SelectFolderAsync"
+               webkitdirectory="" multiple disabled="@(Disabled || _busy)" />
+</label>
+
+@code {
+    [Parameter, EditorRequired] public BulkCollectionService Collection { get; set; } = default!;
+    [Parameter] public bool Disabled { get; set; }
+    [Parameter] public EventCallback<string?> ErrorChanged { get; set; }
+    [Parameter] public EventCallback StatusChanged { get; set; }
+    private readonly CancellationTokenSource _stop = new();
+    private bool _busy;
+    private int _version;
+    private Task? _import;
+    private Task SelectFolderAsync(InputFileChangeEventArgs args) => _import = ImportAsync(args);
+
+    private async Task ImportAsync(InputFileChangeEventArgs args)
+    {
+        if (Disabled || _busy) return;
+        _busy = true;
+        await ErrorChanged.InvokeAsync(null);
+        try
+        {
+            if (args.FileCount > 512)
+                throw new InvalidDataException("The folder contains more than 512 files. Choose a smaller folder containing the official downloads.");
+            var files = args.GetMultipleFiles(512);
+            var uploads = new List<BulkRosterUpload>();
+            var errors = new List<string>();
+            foreach (var definition in Collection.RequiredFiles)
+            {
+                var publishedName = Path.GetFileName(new Uri(definition.Url).AbsolutePath);
+                var matches = files.Where(file => file.Name.Equals(definition.Name, StringComparison.OrdinalIgnoreCase)
+                    || file.Name.Equals(publishedName, StringComparison.OrdinalIgnoreCase)
+                        && Path.GetExtension(publishedName).Equals(Path.GetExtension(definition.Name), StringComparison.OrdinalIgnoreCase)).ToArray();
+                if (matches.Length != 1)
+                {
+                    errors.Add(matches.Length == 0 ? $"Missing required file: {definition.Name}."
+                        : $"Multiple files match {definition.Name}. Keep only one current official download.");
+                    continue;
+                }
+                var file = matches[0];
+                uploads.Add(new(definition.Name, file.Name, file.Size,
+                    () => file.OpenReadStream(BulkCollectionService.MaxManualFileBytes, _stop.Token)));
+            }
+            if (errors.Count > 0) throw new InvalidDataException(string.Join(" ", errors));
+            await Collection.ImportFilesAsync(uploads, DateTimeOffset.UtcNow, _stop.Token);
+        }
+        catch (OperationCanceledException) when (_stop.IsCancellationRequested) { }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or InvalidOperationException
+            or ArgumentException or HttpRequestException or System.Text.Json.JsonException
+            or System.Data.Common.DbException or UnauthorizedAccessException)
+        {
+            Logger.LogError(ex, "{State} manual folder import failed", Collection.State);
+            await ErrorChanged.InvokeAsync(ex.Message);
+        }
+        finally
+        {
+            _busy = false; _version++;
+            if (!_stop.IsCancellationRequested) await StatusChanged.InvokeAsync();
+        }
+    }
+    public async ValueTask DisposeAsync()
+    {
+        _stop.Cancel();
+        if (_import is not null) await _import;
+        _stop.Dispose();
+    }
+}

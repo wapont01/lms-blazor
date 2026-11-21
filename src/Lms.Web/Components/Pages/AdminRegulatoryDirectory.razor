@@ -2,16 +2,17 @@
 @attribute [Authorize(Roles = "Admin")]
 @using System.Security.Claims
 @using System.Text.Json
+@using System.Data.Common
+@implements IDisposable
 @using Lms.Application.Services
 @using Lms.Domain.Entities
 @using Lms.Web.Services
 @inject IRegulatoryDirectoryService RegulatoryDirectoryService
-@inject ColoradoDoraDisplaySelectionStore ColoradoDoraSelectionStore
+@inject RegulatoryStatisticsService Statistics
 @inject IUserAccountService UserAccountService
 @inject AuthenticationStateProvider AuthenticationStateProvider
-@inject IServiceScopeFactory ScopeFactory
 @inject ILogger<AdminRegulatoryDirectory> Logger
-@implements IDisposable
+@inject IServiceScopeFactory ScopeFactory
 
 <PageTitle>Regulatory Directory</PageTitle>
 
@@ -19,68 +20,54 @@
     <div>
         <h1>Regulatory Directory</h1>
         <p class="muted-text">Licensing snapshots · updates automatically</p>
-            <a class="secondary-btn" href="/admin/regulatory-statistics">State collection statistics</a>
     </div>
 </div>
+
+<section class="card" aria-label="Roster state selection">
+    <select aria-label="Bulk roster state" @bind="_rosterState" disabled="@(!_interactive || _isWorking)">
+        <option value="">Select state</option>
+        @foreach (var state in _rosterStates)
+        {
+            <option value="@state">@state</option>
+        }
+    </select>
+    <a href="@StatisticsUrl">State collection statistics</a>
+    @if (StateLicensingReferenceService.FindState(_rosterState) is { } licensing)
+    {
+        <a href="@($"/state-licensing?state={licensing.Slug}")">@licensing.Name licensing regulations</a>
+    }
+</section>
+
+@if (RegulatoryRoster.HasBulkProvider(_rosterState))
+{
+    <Lms.Web.Components.Shared.Admin.AdminFloridaBulkCollection @key="_rosterState" State="@_rosterState" SnapshotCompleted="OnBulkSnapshotCompletedAsync" />
+    <Lms.Web.Components.Shared.Admin.AdminFloridaRosterHistory @key="(_rosterState, _historyVersion)" State="@_rosterState" RosterRestored="RefreshRosterAsync" />
+}
+else if (!string.IsNullOrEmpty(_rosterState))
+{
+    <p role="status">Native Auto Collect and raw-folder import are not implemented for @_rosterState. Normalized snapshot import below remains available. Imported records and statistics do not establish a complete statewide roster.</p>
+    <Lms.Web.Components.Shared.Admin.AdminCollectionPowerSettings />
+}
+
+@if (!string.IsNullOrEmpty(_rosterState))
+{
+    @if (_rosterState == "North Carolina")
+    {
+        <Lms.Web.Components.Shared.Admin.AdminNorthCarolinaDiscrepancies />
+    }
+    else
+    {
+        <Lms.Web.Components.Shared.Admin.AdminCampaignDetailGaps @key="_rosterState" State="@_rosterState" />
+    }
+}
 
 @if (!string.IsNullOrWhiteSpace(_message))
 {
     <p class="@(_hasError ? "auth-error" : "auth-help")">@_message</p>
 }
 
-<Lms.Web.Components.Shared.Admin.AdminRosterRequestsPanel />
-
 <section class="card">
-    <select aria-label="Bulk roster state" @bind="_bulkState">
-        <option>Florida</option><option>Texas</option><option>California</option><option>Colorado</option><option>Nevada</option><option>New York</option><option>Arizona</option><option>Connecticut</option><option>Oregon</option><option>Delaware</option><option>Virginia</option><option>Illinois</option><option>Michigan</option><option>West Virginia</option><option>Maine</option><option>Vermont</option><option>Montana</option><option>Idaho</option><option>Kentucky</option><option>Wyoming</option><option>Rhode Island</option>
-    </select>
-</section>
-@if (_bulkState == "Montana")
-{
-    <Lms.Web.Components.Shared.Admin.AdminMontanaCollection SnapshotCompleted="OnBulkSnapshotCompletedAsync" />
-}
-else
-{
-    <Lms.Web.Components.Shared.Admin.AdminFloridaBulkCollection @key="_bulkState" State="@_bulkState" SnapshotCompleted="OnBulkSnapshotCompletedAsync" />
-}
-<Lms.Web.Components.Shared.Admin.AdminFloridaRosterHistory @key="@($"{_bulkState}-{_rosterHistoryVersion}")" State="@_bulkState" RosterRestored="OnRosterRestoredAsync" />
-@if (_bulkState == "Nevada")
-{
-    <Lms.Web.Components.Shared.Admin.AdminNevadaBulkBrowse @key="_rosterHistoryVersion" />
-}
-
-<section class="card">
-    <details>
-        <summary>Colorado DORA types shown in LMS (@_selectedColoradoTypes.Count of @ColoradoDoraLicenseTypes.DefaultEnabled.Count real-estate types enabled)</summary>
-        <p class="muted-text">The full DORA source is retained in the database. Real-estate license types can be enabled for the roster directory and registration search. Other professions are listed as future options but are unavailable in the public roster for now; company records cannot be linked to individual accounts.</p>
-        <div class="form-field">
-            @foreach (var option in ColoradoDoraLicenseTypes.All)
-            {
-                <label>
-                    <input type="checkbox" checked="@_selectedColoradoTypes.Contains(option.Name)"
-                           @onchange="args => SetColoradoTypeEnabled(option.Name, args.Value)"
-                           disabled="@(_isWorking || !option.IsRealEstate)" />
-                    @option.Name (@option.Prefix)@(!option.IsRealEstate ? " — not enabled yet" : string.Empty)
-                </label>
-            }
-        </div>
-        <button type="button" class="secondary-btn" @onclick="SaveColoradoTypesAsync" disabled="@_isWorking">Save Colorado types</button>
-    </details>
-</section>
-
-<section class="card" aria-label="Nevada NRED source types">
-    <details>
-        <summary>Nevada NRED source coverage</summary>
-        <p class="muted-text">The saved September 2026 baseline retains 12 source lists: 36,904 source rows, including 32,959 numbered license records across 11 categories and 3,944 HOA source entries. These are baseline counts, not guaranteed counts for later collections. Select Nevada above for current collection, lookup and history. Admin lookup searches all numbered categories; public registration remains limited to Broker, Broker-Salesperson and Salesperson.</p>
-        <p><strong>Admin-only numbered categories:</strong> Appraisal Management Company, Appraiser, Business Broker, Community Association Manager, Energy Auditor, Inspector of Structures, Property Manager, Timeshare Agent.</p>
-        <p>HOA entries are retained as source evidence, not individual licenses. The separately linked historical Reserve Study Specialists workbook is not included in this active-list integration.</p>
-        <a href="https://red.nv.gov/Content/Administration/Active_Licensee_Lists/" target="_blank" rel="noopener noreferrer">Open Nevada NRED Active Licensee Lists</a>
-    </details>
-</section>
-
-<section class="card">
-    <h2>Other sources: import normalized snapshot</h2>
-    <p class="muted-text">Florida, Texas, California, Colorado, Nevada, New York, Arizona, Connecticut, Oregon, Delaware, Virginia, Illinois, Michigan, West Virginia, Maine, Vermont, Idaho, Kentucky, Wyoming and Rhode Island use the official bulk collection above. Montana accepts official CSV uploads after manual CAPTCHA completion. This normalized import remains available for other states and historical sources.</p>
+    <h2>Import Snapshot</h2>
     <div class="form-field">
         <label for="regulatory-snapshot-json">Normalized snapshot JSON</label>
         <textarea id="regulatory-snapshot-json" rows="14" @bind="_snapshotJson" disabled="@_isWorking"></textarea>
@@ -90,30 +77,11 @@ else
     </div>
 </section>
 
-<section class="card" aria-label="Regulatory snapshots">
-    <h2>Snapshots</h2>
-    <div class="snapshot-filters">
-        <select aria-label="Snapshot state" value="@_snapshotState" @onchange="OnSnapshotStateChangedAsync" disabled="@(!_interactive)">
-            <option value="">Select state</option>
-            @foreach (var state in _snapshotStates)
-            {
-                <option value="@state">@state</option>
-            }
-        </select>
-        <label>From <input type="date" aria-label="Snapshots retrieved from (UTC)" value="@_snapshotFrom?.ToString("yyyy-MM-dd")" @onchange="OnSnapshotFromChangedAsync" disabled="@string.IsNullOrEmpty(_snapshotState)" /></label>
-        <label>To <input type="date" aria-label="Snapshots retrieved to (UTC)" value="@_snapshotTo?.ToString("yyyy-MM-dd")" @onchange="OnSnapshotToChangedAsync" disabled="@string.IsNullOrEmpty(_snapshotState)" /></label>
-        @if (_snapshotFrom.HasValue || _snapshotTo.HasValue)
-        {
-            <button type="button" class="secondary-btn" @onclick="ClearSnapshotDatesAsync">Clear dates</button>
-        }
-    </div>
-    @if (string.IsNullOrEmpty(_snapshotState))
+<section class="card" id="regulatory-snapshots">
+    <h2>Recent Snapshots</h2>
+    @if (_snapshots.Count == 0)
     {
-        <p class="muted-text">Select a state to view its snapshots.</p>
-    }
-    else if (_snapshots.Count == 0)
-    {
-        <p class="muted-text">No @_snapshotState snapshots match these filters.</p>
+        <p class="muted-text">No regulatory snapshots have been imported.</p>
     }
     else
     {
@@ -121,6 +89,7 @@ else
             <table>
                 <thead>
                     <tr>
+                        <th>State</th>
                         <th>Source</th>
                         <th>Retrieved</th>
                         <th>Cost</th>
@@ -133,6 +102,7 @@ else
                     @foreach (var snapshot in _snapshots)
                     {
                         <tr>
+                            <td>@snapshot.State</td>
                             <td>
                                 <strong>@snapshot.SourceName</strong>
                                 @if (GetSafeExternalUrl(snapshot.SourceUrl) is string sourceUrl)
@@ -146,10 +116,10 @@ else
                             </td>
                             <td>@snapshot.RetrievedAtUtc.ToString("yyyy-MM-dd HH:mm 'UTC'")</td>
                             <td>@(snapshot.AcquisitionCost.HasValue ? $"${snapshot.AcquisitionCost.Value:F2}" : "Not recorded")</td>
-                            <td>@snapshot.FirmCount.ToString("N0") firms, @snapshot.LicenseeCount.ToString("N0") licensees</td>
-                            <td><span class="status-pill @GetStatusClass(snapshot.Status)">@(IsBulk(snapshot.ParserVersion) && snapshot.Status == RegulatorySnapshotStatuses.Approved ? "Synchronized" : GetStatusText(snapshot.Status))</span></td>
+                            <td>@snapshot.FirmCount firms, @snapshot.LicenseeCount licensees</td>
+                            <td><span class="status-pill @GetStatusClass(snapshot.Status)">@GetStatusText(snapshot.Status)</span></td>
                             <td>
-                                @if (snapshot.Status == RegulatorySnapshotStatuses.PendingReview && !IsBulk(snapshot.ParserVersion))
+                                @if (snapshot.Status == RegulatorySnapshotStatuses.PendingReview)
                                 {
                                     <button type="button" class="secondary-btn" @onclick="() => ApproveAsync(snapshot.SnapshotId)" disabled="@_isWorking">Approve</button>
                                 }
@@ -160,31 +130,37 @@ else
             </table>
         </div>
     }
-    @if (!string.IsNullOrEmpty(_snapshotState) && _snapshotTotal > 0)
-    {
-        <div class="course-actions">
-            <button type="button" class="secondary-btn" @onclick="() => GoToSnapshotPageAsync(_snapshotPage - 1)" disabled="@(_snapshotPage <= 1)">Previous snapshots</button>
-            <span>Page @_snapshotPage of @_snapshotPageCount · @_snapshotTotal.ToString("N0") snapshot@(_snapshotTotal == 1 ? string.Empty : "s")</span>
-            <button type="button" class="secondary-btn" @onclick="() => GoToSnapshotPageAsync(_snapshotPage + 1)" disabled="@(_snapshotPage >= _snapshotPageCount)">Next snapshots</button>
-        </div>
-    }
 </section>
 
 <section class="card">
-    <h2>Roster licensees</h2>
+    <h2>Approved licensees</h2>
     <p class="muted-text">Review captured state records before linking them to local user accounts.</p>
+    <div class="form-field">
+        <label for="approved-licensee-state">Licensee state</label>
+        <select id="approved-licensee-state" value="@_licenseeState" @onchange="OnLicenseeStateChangedAsync"
+                disabled="@(_isWorking || _isLoadingLicensees)">
+            <option value="">All states</option>
+            @foreach (var state in _campaignStates)
+            {
+                <option value="@state">@state</option>
+            }
+        </select>
+    </div>
     @if (!_licenseesLoaded)
     {
         <div class="course-actions">
             <button type="button" class="secondary-btn" @onclick="RefreshLicenseesAsync" disabled="@(_isWorking || _isLoadingLicensees)">
-                @(_isLoadingLicensees ? "Loading roster licensees..." : "Load roster licensees")
+                @(_isLoadingLicensees ? "Loading approved licensees..." : "Load approved licensees")
             </button>
         </div>
-        <p class="muted-text">Roster licensees are not loaded.</p>
+    }
+    @if (!_licenseesLoaded)
+    {
+        <p class="muted-text">Approved licensees are not loaded.</p>
     }
     else if (_licensees.Count == 0)
     {
-        <p class="muted-text">No current roster licensee records are available.</p>
+        <p class="muted-text">No approved licensee records are available.</p>
     }
     else
     {
@@ -207,30 +183,53 @@ else
                     {
                         <tr>
                             <td>@licensee.State</td>
-                            <td>@licensee.Name</td>
                             <td>
-                                @licensee.LicenseNumber (@(licensee.SourceLicenseType ?? licensee.LicenseLevel ?? licensee.LicenseType))
+                                @licensee.Name
+                                @if (licensee.ArkansasRecord is { } arkansas)
+                                {
+                                    <details>
+                                        <summary>Source details</summary>
+                                        @if (arkansas.Detail is { } detail)
+                                        {
+                                            <dl>
+                                                <dt>Firm</dt><dd>@Reported(detail.Company)</dd>
+                                                <dt>Firm phone</dt><dd>@Reported(detail.FirmPhone)</dd>
+                                                <dt>Address</dt><dd>@Reported(string.Join(", ", new[] { detail.Address1, detail.Address2, detail.City, detail.AddressState, detail.Zip }.Where(value => !string.IsNullOrWhiteSpace(value))))</dd>
+                                                <dt>Personal Safety Course?</dt><dd>@Reported(detail.SafetyCourse)</dd>
+                                                <dt>Required CE Topic?</dt><dd>@Reported(detail.RequiredTopic)</dd>
+                                                <dt>CE hours accrued / required</dt><dd>@Reported(detail.AccruedCe) / @Reported(detail.RequiredCe)</dd>
+                                                <dt>CE filed</dt><dd>@Reported(detail.IsCeFiled)</dd>
+                                                <dt>Principal broker reference</dt><dd>@Reported(detail.PrincipalBroker)</dd>
+                                                <dt>Can renew (source flag)</dt><dd>@Reported(detail.CanRenew)</dd>
+                                                <dt>Issued / first licensed / expiration</dt><dd>@Reported(detail.IssueDate) / @Reported(detail.FirstLicenseDate) / @Reported(detail.ExpirationDate)</dd>
+                                                <dt>Detail name / status</dt><dd>@Reported(detail.Name) / @Reported(detail.Status)</dd>
+                                                <dt>Detail retrieved</dt><dd>@detail.RetrievedAtUtc.ToString("yyyy-MM-dd HH:mm 'UTC'")</dd>
+                                            </dl>
+                                            <p class="muted-text">Source-reported values, not an LMS determination of CE compliance. Dates and status can differ from the earlier listing observation.</p>
+                                        }
+                                        else
+                                        {
+                                            <p class="muted-text">Detail enrichment has not been captured for this snapshot.</p>
+                                            <p>@Reported(arkansas.Company) - @Reported(arkansas.Address1), @Reported(arkansas.City) @Reported(arkansas.Zip)</p>
+                                            <p>CE accrued: @Reported(arkansas.AccruedCe); filed: @Reported(arkansas.IsCeFiled)</p>
+                                        }
+                                    </details>
+                                }
                             </td>
+                            <td>@licensee.LicenseNumber (@licensee.LicenseLevel)</td>
                             <td>@licensee.LicenseStatus</td>
                             <td>@(licensee.LicenseIssuedDate?.ToString("yyyy-MM-dd") ?? "Not reported")</td>
                             <td>@(licensee.LicenseRenewalDate?.ToString("yyyy-MM-dd") ?? "Not reported")</td>
                             <td>@GetLinkedUserText(licensee.LinkedUserId)</td>
                             <td>
-                                @if (CanLinkToUser(licensee))
-                                {
-                                    <select value="@GetSelectedUserId(licensee)" @onchange="args => SelectUser(licensee.LicenseeId, args.Value?.ToString())" disabled="@_isWorking">
-                                        <option value="">Select account</option>
-                                        @foreach (var user in _users)
-                                        {
-                                            <option value="@user.Id">@user.DisplayName (@user.Email)</option>
-                                        }
-                                    </select>
-                                    <button type="button" class="secondary-btn" @onclick="() => LinkAsync(licensee.LicenseeId)" disabled="@(_isWorking || !HasSelectedUser(licensee.LicenseeId))">Link</button>
-                                }
-                                else
-                                {
-                                    <span class="muted-text">Organization record</span>
-                                }
+                                <select value="@GetSelectedUserId(licensee)" @onchange="args => SelectUser(licensee.LicenseeId, args.Value?.ToString())" disabled="@_isWorking">
+                                    <option value="">Select account</option>
+                                    @foreach (var user in _users)
+                                    {
+                                        <option value="@user.Id">@user.DisplayName (@user.Email)</option>
+                                    }
+                                </select>
+                                <button type="button" class="secondary-btn" @onclick="() => LinkAsync(licensee.LicenseeId)" disabled="@(_isWorking || !HasSelectedUser(licensee.LicenseeId))">Link</button>
                             </td>
                         </tr>
                     }
@@ -242,7 +241,7 @@ else
 
 <section class="card">
     <h2>Campaign targets</h2>
-    <p class="muted-text">Current roster firms with qualifying brokers and upcoming licensee renewals. Choose a state to preview its targets and export that state's full list for Excel.</p>
+    <p class="muted-text">Approved firms with qualifying brokers and upcoming licensee renewals for sales outreach. Choose a state to preview its targets and export that state's full list for Excel.</p>
     <div class="form-field">
         <label for="campaign-state-filter">Preview and export state</label>
         <select id="campaign-state-filter" value="@_campaignState" @onchange="OnCampaignStateChangedAsync" disabled="@_isWorking">
@@ -254,9 +253,12 @@ else
         </select>
     </div>
     <div class="course-actions">
-        <button type="button" class="secondary-btn" @onclick="RefreshCampaignTargetsAsync" disabled="@(_isWorking || _isLoadingCampaignTargets)">
-            @(_isLoadingCampaignTargets ? "Loading campaign targets..." : "Load campaign targets")
-        </button>
+        @if (!_campaignTargetsLoaded)
+        {
+            <button type="button" class="secondary-btn" @onclick="RefreshCampaignTargetsAsync" disabled="@(_isWorking || _isLoadingCampaignTargets)">
+                @(_isLoadingCampaignTargets ? "Loading campaign targets..." : "Load campaign targets")
+            </button>
+        }
         <a class="secondary-btn" href="@CampaignCsvUrl" target="_blank">@CampaignCsvLabel</a>
     </div>
     @if (!_campaignTargetsLoaded)
@@ -304,33 +306,24 @@ else
 </section>
 
 @code {
-    private string _bulkState = "Florida";
-    [SupplyParameterFromQuery(Name = "state")] public string? RequestedState { get; set; }
-    private static bool IsBulk(string? parser) => parser is FloridaBulkImportService.ParserVersion or TexasBulkImportService.ParserVersion or CaliforniaBulkImportService.ParserVersion or ColoradoDoraBulkImportService.ParserVersion or NevadaNredBulkImportService.ParserVersion or NewYorkDosBulkImportService.ParserVersion or ArizonaAdreBulkImportService.ParserVersion or ConnecticutDcpBulkImportService.ParserVersion or OregonOreaBulkImportService.ParserVersion or DelawareDprBulkImportService.ParserVersion or VirginiaDporBulkImportService.ParserVersion or IllinoisIdfprBulkImportService.ParserVersion or MichiganLaraBulkImportService.ParserVersion or WestVirginiaRecBulkImportService.ParserVersion or MaineAlmsBulkImportService.ParserVersion or VermontOprBulkImportService.ParserVersion or MontanaRreBulkImportService.ParserVersion or IdahoDoplBulkImportService.ParserVersion or KentuckyOopBulkImportService.ParserVersion or WyomingWrecBulkImportService.ParserVersion or RhodeIslandDbrBulkImportService.ParserVersion;
-    private int _rosterHistoryVersion;
-    private async Task OnRosterRestoredAsync()
-    {
-        await RefreshSnapshotsAsync();
-        if (_licenseesLoaded) await RefreshLicenseesAsync();
-        if (_campaignTargetsLoaded) await RefreshCampaignTargetsAsync();
-    }
+    [SupplyParameterFromQuery(Name = "state")]
+    public string? RequestedState { get; set; }
+
     private readonly JsonSerializerOptions _jsonOptions = new() { PropertyNameCaseInsensitive = true };
     private List<RegulatorySnapshotSummary> _snapshots = new();
-    private List<RegulatorySnapshotSummary> _latestSnapshots = new();
-    private List<string> _snapshotStates = new();
-    private string _snapshotState = string.Empty;
-    private DateOnly? _snapshotFrom;
-    private DateOnly? _snapshotTo;
-    private int _snapshotPage = 1;
-    private int _snapshotPageCount = 1;
-    private int _snapshotTotal;
     private List<RegulatoryLicenseeSummary> _licensees = new();
     private List<CampaignFirmTarget> _campaignTargets = new();
     private List<string> _campaignStates = new();
+    private List<string> _rosterStates = new();
+    private string _rosterState = string.Empty;
+    private bool _interactive;
+    private int _historyVersion;
+    private string StatisticsUrl => string.IsNullOrEmpty(_rosterState) ? "/admin/regulatory-statistics"
+        : $"/admin/regulatory-statistics?state={Uri.EscapeDataString(_rosterState)}";
     private string _campaignState = string.Empty;
+    private string _licenseeState = string.Empty;
     private List<UserAccount> _users = new();
     private readonly Dictionary<Guid, Guid> _selectedUsers = new();
-    private HashSet<string> _selectedColoradoTypes = new(StringComparer.Ordinal);
     private string _snapshotJson = string.Empty;
     private string? _message;
     private bool _hasError;
@@ -339,14 +332,26 @@ else
     private bool _isLoadingLicensees;
     private bool _campaignTargetsLoaded;
     private bool _isLoadingCampaignTargets;
+    private readonly CancellationTokenSource _disposed = new();
+    private const string AutoReloadError = "Regulatory records could not be updated. Retrying automatically in 30 seconds.";
 
     protected override async Task OnInitializedAsync()
     {
-        if (RequestedState is "Florida" or "Texas" or "California" or "Colorado" or "Nevada" or "New York" or "Arizona" or "Connecticut" or "Oregon" or "Delaware" or "Virginia" or "Illinois" or "Michigan" or "West Virginia" or "Maine" or "Vermont" or "Montana" or "Idaho" or "Kentucky" or "Wyoming" or "Rhode Island") _bulkState = RequestedState;
-        _selectedColoradoTypes = ColoradoDoraSelectionStore.GetSelected().ToHashSet(StringComparer.Ordinal);
         _users = (await UserAccountService.GetAllAsync()).Where(user => user.IsActive).OrderBy(user => user.DisplayName).ToList();
         await RefreshSnapshotsAsync();
         _campaignStates = await RegulatoryDirectoryService.GetCampaignStateOptionsAsync();
+        _rosterStates = await Statistics.GetStatesAsync();
+        _rosterState = _rosterStates.FirstOrDefault(state =>
+            string.Equals(state, RequestedState?.Trim(), StringComparison.OrdinalIgnoreCase)) ?? string.Empty;
+        var requestedState = _campaignStates.FirstOrDefault(state =>
+            string.Equals(state, RequestedState?.Trim(), StringComparison.OrdinalIgnoreCase));
+        if (requestedState is not null)
+        {
+            _licenseeState = requestedState;
+            _campaignState = requestedState;
+            await RefreshLicenseesAsync();
+            await RefreshCampaignTargetsAsync();
+        }
     }
 
     private string CampaignCsvUrl => string.IsNullOrWhiteSpace(_campaignState)
@@ -355,6 +360,79 @@ else
     private string CampaignCsvLabel => string.IsNullOrWhiteSpace(_campaignState)
         ? "Download all states CSV"
         : $"Download {_campaignState} CSV";
+
+    private static string Reported(string? value) => string.IsNullOrWhiteSpace(value) ? "Not reported" : value;
+
+    private Task OnBulkSnapshotCompletedAsync(Guid snapshotId) => RefreshRosterAsync();
+
+    private async Task RefreshRosterAsync()
+    {
+        _historyVersion++;
+        await RefreshSnapshotsAsync();
+        if (_licenseesLoaded) await RefreshLicenseesAsync();
+        if (_campaignTargetsLoaded) await RefreshCampaignTargetsAsync();
+    }
+
+    protected override void OnAfterRender(bool firstRender)
+    {
+        if (firstRender)
+        {
+            _interactive = true;
+            _ = AutoRefreshLoopAsync();
+            StateHasChanged();
+        }
+    }
+
+    private async Task AutoRefreshLoopAsync()
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(30));
+        try
+        {
+            while (await timer.WaitForNextTickAsync(_disposed.Token))
+            {
+                await InvokeAsync(async () =>
+                {
+                    if (_isWorking || _isLoadingLicensees || _isLoadingCampaignTargets) return;
+                    try
+                    {
+                        await using var scope = ScopeFactory.CreateAsyncScope();
+                        var directory = scope.ServiceProvider.GetRequiredService<IRegulatoryDirectoryService>();
+                        var snapshots = await directory.GetRecentSnapshotsAsync();
+                        if (snapshots.SequenceEqual(_snapshots)) return;
+                        var licensees = _licenseesLoaded
+                            ? await directory.GetApprovedLicenseesAsync(string.IsNullOrWhiteSpace(_licenseeState) ? null : _licenseeState)
+                            : null;
+                        var targets = _campaignTargetsLoaded
+                            ? await directory.GetCampaignFirmTargetsAsync(string.IsNullOrWhiteSpace(_campaignState) ? null : _campaignState)
+                            : null;
+                        _snapshots = snapshots;
+                        if (licensees is not null) _licensees = licensees;
+                        if (targets is not null) _campaignTargets = targets;
+                        if (_message == AutoReloadError)
+                        {
+                            _message = null;
+                            _hasError = false;
+                        }
+                        StateHasChanged();
+                    }
+                    catch (Exception exception) when (exception is InvalidOperationException or DbException)
+                    {
+                        Logger.LogWarning(exception, "Automatic regulatory directory reload failed");
+                        _hasError = true;
+                        _message = AutoReloadError;
+                        StateHasChanged();
+                    }
+                });
+            }
+        }
+        catch (OperationCanceledException) when (_disposed.IsCancellationRequested) { }
+    }
+
+    public void Dispose()
+    {
+        _disposed.Cancel();
+        _disposed.Dispose();
+    }
 
     private async Task OnCampaignStateChangedAsync(ChangeEventArgs args)
     {
@@ -393,8 +471,6 @@ else
             _snapshotJson = string.Empty;
             _hasError = false;
             _message = "Snapshot imported and ready for review.";
-            _snapshotState = snapshot.State;
-            _snapshotPage = 1;
             await RefreshSnapshotsAsync();
         }
         catch (JsonException)
@@ -457,125 +533,7 @@ else
 
     private async Task RefreshSnapshotsAsync()
     {
-        _snapshotStates = await RegulatoryDirectoryService.GetSnapshotStatesAsync();
-        ApplySnapshotPage(await LoadSnapshotPageAsync(RegulatoryDirectoryService));
-    }
-
-    private async Task<RegulatorySnapshotPage?> LoadSnapshotPageAsync(IRegulatoryDirectoryService directory) =>
-        string.IsNullOrEmpty(_snapshotState)
-            ? null
-            : await directory.GetSnapshotPageAsync(_snapshotState, _snapshotFrom, _snapshotTo, _snapshotPage);
-
-    private void ApplySnapshotPage(RegulatorySnapshotPage? page)
-    {
-        _snapshots = page?.Items.ToList() ?? new();
-        _snapshotTotal = page?.TotalCount ?? 0;
-        _snapshotPage = page?.Page ?? 1;
-        _snapshotPageCount = page?.PageCount ?? 1;
-    }
-
-    private async Task OnSnapshotStateChangedAsync(ChangeEventArgs args)
-    {
-        _snapshotState = args.Value?.ToString() ?? string.Empty;
-        _snapshotPage = 1;
-        await RefreshSnapshotsAsync();
-    }
-
-    private async Task OnSnapshotFromChangedAsync(ChangeEventArgs args)
-    {
-        _snapshotFrom = DateOnly.TryParse(args.Value?.ToString(), out var date) ? date : null;
-        _snapshotPage = 1;
-        await RefreshSnapshotsAsync();
-    }
-
-    private async Task OnSnapshotToChangedAsync(ChangeEventArgs args)
-    {
-        _snapshotTo = DateOnly.TryParse(args.Value?.ToString(), out var date) ? date : null;
-        _snapshotPage = 1;
-        await RefreshSnapshotsAsync();
-    }
-
-    private async Task ClearSnapshotDatesAsync()
-    {
-        _snapshotFrom = null;
-        _snapshotTo = null;
-        _snapshotPage = 1;
-        await RefreshSnapshotsAsync();
-    }
-
-    private async Task GoToSnapshotPageAsync(int page)
-    {
-        _snapshotPage = page;
-        await RefreshSnapshotsAsync();
-    }
-
-    private async Task OnBulkSnapshotCompletedAsync(Guid snapshotId)
-    {
-        _rosterHistoryVersion++;
-        await RefreshSnapshotsAsync();
-        _hasError = false;
-        _message = $"Bulk roster {snapshotId} synchronized automatically.";
-        if (_licenseesLoaded) await RefreshLicenseesAsync();
-        if (_campaignTargetsLoaded) await RefreshCampaignTargetsAsync();
-    }
-
-    private const int AutoRefreshSeconds = 30;
-    private readonly CancellationTokenSource _disposed = new();
-    // Controls wait for the interactive circuit; a change made during prerender would be lost.
-    private bool _interactive;
-
-    protected override void OnAfterRender(bool firstRender)
-    {
-        if (!firstRender) return;
-        _interactive = true;
-        StateHasChanged();
-        _ = AutoRefreshLoopAsync();
-    }
-
-    // Polls in its own scope so it never shares the circuit DbContext with child components mid-query.
-    private async Task AutoRefreshLoopAsync()
-    {
-        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(AutoRefreshSeconds));
-        try
-        {
-            while (await timer.WaitForNextTickAsync(_disposed.Token))
-            {
-                await InvokeAsync(async () =>
-                {
-                    if (_isWorking || _isLoadingLicensees || _isLoadingCampaignTargets) return;
-                    try
-                    {
-                        await using var scope = ScopeFactory.CreateAsyncScope();
-                        var directory = scope.ServiceProvider.GetRequiredService<IRegulatoryDirectoryService>();
-                        var snapshots = await directory.GetRecentSnapshotsAsync();
-                        if (snapshots.SequenceEqual(_latestSnapshots)) return;
-                        _latestSnapshots = snapshots;
-                        _snapshotStates = await directory.GetSnapshotStatesAsync();
-                        ApplySnapshotPage(await LoadSnapshotPageAsync(directory));
-                        if (_licenseesLoaded) _licensees = await directory.GetApprovedLicenseesAsync();
-                        if (_campaignTargetsLoaded)
-                        {
-                            _campaignTargets = await directory.GetCampaignFirmTargetsAsync(
-                                string.IsNullOrWhiteSpace(_campaignState) ? null : _campaignState);
-                        }
-                        StateHasChanged();
-                    }
-                    catch (Exception exception) when (exception is not OperationCanceledException)
-                    {
-                        Logger.LogWarning(exception, "Automatic regulatory directory reload failed");
-                    }
-                });
-            }
-        }
-        catch (OperationCanceledException)
-        {
-        }
-    }
-
-    public void Dispose()
-    {
-        _disposed.Cancel();
-        _disposed.Dispose();
+        _snapshots = await RegulatoryDirectoryService.GetRecentSnapshotsAsync();
     }
 
     private async Task RefreshLicenseesAsync()
@@ -583,18 +541,28 @@ else
         _isLoadingLicensees = true;
         try
         {
-            _licensees = await RegulatoryDirectoryService.GetApprovedLicenseesAsync();
+            _licensees = await RegulatoryDirectoryService.GetApprovedLicenseesAsync(
+                string.IsNullOrWhiteSpace(_licenseeState) ? null : _licenseeState);
             _licenseesLoaded = true;
         }
-        catch (Exception)
+        catch (Exception exception)
         {
+            Logger.LogError(exception, "Could not load approved licensees for {State}", _licenseeState);
+            _licensees = [];
+            _licenseesLoaded = false;
             _hasError = true;
-            _message = "Roster licensees could not be loaded. Please try again.";
+            _message = "Approved licensees could not be loaded. Please try again.";
         }
         finally
         {
             _isLoadingLicensees = false;
         }
+    }
+
+    private async Task OnLicenseeStateChangedAsync(ChangeEventArgs args)
+    {
+        _licenseeState = args.Value?.ToString() ?? string.Empty;
+        await RefreshLicenseesAsync();
     }
 
     private void SelectUser(Guid licenseeId, string? rawUserId)
@@ -617,42 +585,6 @@ else
     }
 
     private bool HasSelectedUser(Guid licenseeId) => _selectedUsers.ContainsKey(licenseeId);
-
-    private bool CanLinkToUser(RegulatoryLicenseeSummary licensee)
-    {
-        if (licensee.State != "Colorado")
-            return true;
-        var option = ColoradoDoraLicenseTypes.All.FirstOrDefault(item => item.Name == licensee.SourceLicenseType);
-        return option?.IsIndividual == true;
-    }
-
-    private void SetColoradoTypeEnabled(string typeName, object? rawValue)
-    {
-        if (ColoradoDoraLicenseTypes.All.FirstOrDefault(option => option.Name == typeName)?.IsRealEstate != true)
-            return;
-        if (rawValue is not bool enabled) return;
-        if (enabled)
-            _selectedColoradoTypes.Add(typeName);
-        else
-            _selectedColoradoTypes.Remove(typeName);
-    }
-
-    private async Task SaveColoradoTypesAsync()
-    {
-        try
-        {
-            ColoradoDoraSelectionStore.Save(_selectedColoradoTypes);
-            _selectedColoradoTypes = ColoradoDoraSelectionStore.GetSelected().ToHashSet(StringComparer.Ordinal);
-            if (_licenseesLoaded) await RefreshLicenseesAsync();
-            _hasError = false;
-            _message = "Colorado DORA display types saved.";
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException)
-        {
-            _hasError = true;
-            _message = $"Colorado DORA display types could not be saved: {exception.Message}";
-        }
-    }
 
     private string GetLinkedUserText(Guid? userId)
     {

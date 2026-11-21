@@ -803,6 +803,42 @@ public sealed class RosterRegistrationServiceTests
             throw new NotSupportedException();
     }
 
+    [Fact]
+    public async Task IncrementalNewMexicoSearchFindsSharedRowsAndRejectsAbsentRows()
+    {
+        await using var f = await Fixture.CreateAsync();
+        f.Snapshot.State = "New Mexico";
+        f.Snapshot.Status = RegulatorySnapshotStatuses.PendingReview;
+        f.Record.State = "New Mexico";
+        f.Record.LicenseNumber = "1234";
+        f.Record.Name = "Synthetic Shared Broker";
+        f.Record.LicenseType = "Associate Broker";
+        var absent = new RegulatoryLicensee
+        {
+            SnapshotId = f.Snapshot.Id, State = "New Mexico", LicenseNumber = "9999",
+            Name = "Synthetic Absent Broker", LicenseType = "Associate Broker"
+        };
+        var current = new RegulatoryDataSnapshot
+        {
+            State = "New Mexico", Status = RegulatorySnapshotStatuses.Approved,
+            SourceName = "Current source", SourceUrl = "https://example.invalid/current",
+            RetrievedAtUtc = DateTime.UtcNow.AddMinutes(1)
+        };
+        f.Db.RegulatoryDataSnapshots.Add(current);
+        f.Db.RegulatoryLicensees.Add(absent);
+        f.Db.NewMexicoRosterSnapshots.Add(new() { SnapshotId = current.Id });
+        f.Db.NewMexicoRosterLicensees.Add(new() { SnapshotId = current.Id, LicenseeId = f.Record.Id });
+        await f.Db.SaveChangesAsync();
+
+        Assert.Equal(f.Record.Id, Assert.Single((await f.Service.SearchAsync(
+            new RosterSearch("New Mexico", "1234"))).Items).Id);
+        Assert.Equal(f.Record.Id, Assert.Single((await f.Service.SearchAsync(
+            new RosterSearch("New Mexico", Name: "Synthetic Shared"))).Items).Id);
+        Assert.Empty((await f.Service.SearchAsync(new RosterSearch("New Mexico", Name: "Synthetic Absent"))).Items);
+        Assert.Equal("Current source", (await f.Service.GetSelectionAsync(f.Record.Id)).SourceName);
+        await Assert.ThrowsAsync<RosterRequestException>(() => f.Service.GetSelectionAsync(absent.Id));
+    }
+
     private sealed class TestColoradoTypeSelection(params string[] selected) : IColoradoDoraLicenseTypeSelection
     {
         public IReadOnlySet<string> GetSelected() => selected.ToHashSet(StringComparer.Ordinal);

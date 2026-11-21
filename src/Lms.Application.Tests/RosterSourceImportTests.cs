@@ -108,6 +108,29 @@ public sealed class RosterSourceImportTests : IDisposable
     }
 
     [Fact]
+    public void StateScopedPreparationDoesNotRequireOtherStatesSources()
+    {
+        CreateSource("LicenseNumber,PublishedName,SourceLicenseType\n0012,Synthetic Student,Broker\n");
+        var batch = RosterSourceImport.Prepare(root,
+            [source, source with { Jurisdiction = "Texas", FileName = "unavailable.csv" }], "maine").Single();
+        Assert.Equal("Maine", batch.State);
+        Assert.Single(batch.Records);
+    }
+
+    [Fact]
+    public void StateScopedPreparationFiltersSharedSourcesBeforeMappingOtherStates()
+    {
+        CreateSource("State,LicenseNumber,PublishedName,SourceLicenseType,RecordKind,OfficialSourceUrl,SourceRecordJson\n" +
+            "Maine,0012,Synthetic Student,Broker,Individual,https://example.test/commission,{}\n" +
+            "Texas,,,,,,\n", "multi-state");
+        var shared = source with { Jurisdiction = "multi-state", Kind = "Mixed" };
+        var batch = RosterSourceImport.Prepare(root, [shared], "Maine").Single();
+        Assert.Equal("Maine", batch.State);
+        Assert.Single(batch.Records);
+        Assert.Equal(1, batch.Evidence.Single().SourceRows);
+    }
+
+    [Fact]
     public void ModifiedSourceFailsBeforeAnyImport()
     {
         var path = CreateSource("LicenseNumber,PublishedName,SourceLicenseType\n0012,Synthetic Student,Broker\n");
@@ -141,6 +164,37 @@ public sealed class RosterSourceImportTests : IDisposable
         Assert.Single(await db.AuditLogs.ToListAsync());
         Assert.Empty(await db.UserRegulatoryLicenseLinks.ToListAsync());
         Assert.Empty(await db.UserAccounts.ToListAsync());
+    }
+
+    [Fact]
+    public async Task IncompleteCaptureCanBeExplicitlyLabeledForReview()
+    {
+        CreateSource("LicenseNumber,PublishedName,SourceLicenseType\n0012,Synthetic Student,Broker\n");
+        var batch = RosterSourceImport.Prepare(root, [source]).Single() with { SourceName = "INCOMPLETE review capture" };
+        await using var db = Context();
+        await db.Database.EnsureCreatedAsync();
+        await RosterSourceImport.ApplyAsync(db, batch);
+        Assert.Equal("INCOMPLETE review capture", (await db.RegulatoryDataSnapshots.SingleAsync()).SourceName);
+    }
+
+    [Fact]
+    public async Task NorthCarolinaReviewPreservesPublishedLevelAndEligibilityAndHoldsUnknown()
+    {
+        CreateSource("LicenseNumber,PublishedName,SourceLicenseType,SourceStatus,LicenseLevel,BicEligible\n" +
+            "001,Synthetic Broker,BROKER,ACTIVE,B,Yes\n" +
+            "002,Synthetic Provisional,BROKER,INACTIVE,PB,No\n" +
+            "003,Synthetic Unknown,BROKER,ACTIVE,B,\n", "North Carolina");
+        var batch = RosterSourceImport.Prepare(root, [source with { Jurisdiction = "North Carolina" }]).Single();
+        Assert.Equal(2, batch.Records.Count);
+        Assert.Equal(1, batch.Evidence.Single().Exclusions.Values.Sum());
+        await using var db = Context();
+        await db.Database.EnsureCreatedAsync();
+        await RosterSourceImport.ApplyAsync(db, batch);
+        var rows = await db.RegulatoryLicensees.OrderBy(row => row.LicenseNumber).ToListAsync();
+        Assert.Equal("B", rows[0].LicenseLevel);
+        Assert.True(rows[0].IsBicEligible);
+        Assert.Equal("PB", rows[1].LicenseLevel);
+        Assert.False(rows[1].IsBicEligible);
     }
 
     [Fact]
@@ -239,7 +293,7 @@ public sealed class RosterSourceImportTests : IDisposable
 
     private string CreateSource(string contents, string jurisdiction = "Maine")
     {
-        var capture = Path.Combine(root, jurisdiction.ToLowerInvariant(), "2026-10-12");
+        var capture = Path.Combine(root, jurisdiction.ToLowerInvariant().Replace(' ', '-'), "2026-10-12");
         Directory.CreateDirectory(Path.Combine(capture, "prepared", "XLXS"));
         var path = Path.Combine(capture, "prepared", "XLXS", "people.csv");
         File.WriteAllText(path, contents);

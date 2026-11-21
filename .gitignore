@@ -48,6 +48,7 @@ src/App_Data/
 # Local commission roster payloads (catalogs and provenance stay versionable)
 src/data/rosters/**/raw/
 src/data/rosters/**/prepared/
+src/docs/**/roster-archive/
 
 # NCREC crawler page cache
 src/tools/.ncrec-cache/

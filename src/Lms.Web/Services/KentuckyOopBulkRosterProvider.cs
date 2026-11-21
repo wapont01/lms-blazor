@@ -186,9 +186,8 @@ public sealed class KentuckyOopBulkRosterProvider : IBulkRosterProvider, IBulkRo
                 }
                 if (!response.IsSuccessStatusCode)
                 {
-                    var status = response.StatusCode;
-                    response.Dispose();
-                    throw new HttpRequestException("Kentucky OOP request failed.", null, status);
+                    try { CollectionRequestRecovery.EnsureSuccess(response, "Kentucky"); }
+                    finally { response.Dispose(); }
                 }
                 return response;
             }

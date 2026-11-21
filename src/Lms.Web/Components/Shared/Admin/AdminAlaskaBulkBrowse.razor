@@ -1,0 +1,77 @@
+@using Lms.Web.Services
+@inject AlaskaBulkBrowseService Browser
+@inject ILogger<AdminAlaskaBulkBrowse> Logger
+@implements IAsyncDisposable
+
+<section class="card bulk-browse" aria-label="Alaska license lookup">
+    <h2>License lookup</h2>
+    <fieldset disabled="@(_loading || !_interactive)">
+        <legend class="muted-text">Search the current Alaska roster, including non-active statuses. No records load until you search.</legend>
+        <label>License type <select aria-label="Alaska license type" @bind="_type">
+            <option value="">All license types</option><option>Broker</option><option>Associate Broker</option><option>Salesperson</option>
+        </select></label>
+        <label>Name or license <input aria-label="Alaska name or license" @bind="_name" maxlength="100" /></label>
+        <label>Published status <input aria-label="Alaska published status" @bind="_status" maxlength="40" /></label>
+    </fieldset>
+    <button type="button" class="secondary-btn" @onclick="SearchAsync" disabled="@(_loading || !_interactive)">Search Alaska licenses</button>
+    @if (_error is not null) { <p role="alert" class="auth-error">@_error</p> }
+    @if (_searched && !_loading && _result is null && _error is null) { <p>No published Alaska roster is available. Import the official CSV first.</p> }
+    @if (_result is { } result)
+    {
+        <p role="status">@result.Total.ToString("N0") matching licenses · snapshot @result.SnapshotId</p>
+        <div class="table-wrap">
+            <table aria-label="Filtered Alaska licenses">
+                <thead><tr><th>Name</th><th>License</th><th>Type</th><th>Published status</th><th>Expires</th></tr></thead>
+                <tbody>
+                    @foreach (var row in result.Records)
+                    {
+                        <tr><td>@row.Name</td><th scope="row">@row.Number</th><td>@row.Type</td><td>@row.Status</td><td>@row.Expires</td></tr>
+                    }
+                    @if (result.Records.Count == 0) { <tr><td colspan="5">No licenses match these filters.</td></tr> }
+                </tbody>
+            </table>
+        </div>
+        <nav aria-label="Alaska license pages">
+            <button type="button" @onclick="PreviousAsync" disabled="@(_loading || result.Page == 0)">Previous Alaska records</button>
+            <span>Page @(result.Page + 1) / @Math.Max(1, (result.Total + 49) / 50)</span>
+            <button type="button" @onclick="NextAsync" disabled="@(_loading || ((long)result.Page + 1) * 50 >= result.Total)">Next Alaska records</button>
+        </nav>
+    }
+    <p class="muted-text">Name/license uses contains matching; status matches exactly, ignoring case. Main and branch office licenses are available in roster history. No employment relationship is inferred.</p>
+</section>
+
+@code {
+    private readonly CancellationTokenSource _stop = new();
+    private string _type = "", _name = "", _status = "";
+    private bool _loading, _interactive, _searched;
+    private string? _error;
+    private AlaskaBulkBrowseResult? _result;
+    private AlaskaBulkBrowseQuery? _applied;
+    private Task? _search;
+    protected override void OnAfterRender(bool firstRender)
+    {
+        if (firstRender) { _interactive = true; StateHasChanged(); }
+    }
+    private Task SearchAsync() => _search = LoadAsync(new(_type, _name, _status));
+    private Task PreviousAsync() => _search = LoadAsync(_applied! with { Page = Math.Max(0, _result!.Page - 1) });
+    private Task NextAsync() => _search = LoadAsync(_applied! with { Page = _result!.Page + 1 });
+    private async Task LoadAsync(AlaskaBulkBrowseQuery filters)
+    {
+        if (_loading) return;
+        _loading = true; _searched = true; _error = null; _result = null; _applied = filters;
+        try { _result = await Browser.GetAsync(filters, _stop.Token); }
+        catch (OperationCanceledException) when (_stop.IsCancellationRequested) { }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or System.Data.Common.DbException)
+        {
+            Logger.LogError(ex, "Alaska roster search failed");
+            _error = "Alaska roster could not be searched. Try again or inspect the import status.";
+        }
+        finally { _loading = false; }
+    }
+    public async ValueTask DisposeAsync()
+    {
+        _stop.Cancel();
+        if (_search is not null) await _search;
+        _stop.Dispose();
+    }
+}

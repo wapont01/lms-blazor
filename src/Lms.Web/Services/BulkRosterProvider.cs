@@ -27,10 +27,21 @@ public interface IBulkRosterProvider
 
 public sealed record BulkRosterDownloadResult(long Bytes, DateTimeOffset? SourceLastModifiedUtc, string? SourceETag);
 
+public class BulkRosterSourceException(string message, System.Net.HttpStatusCode status, DateTimeOffset? retryAfterUtc)
+    : HttpRequestException(message, null, status)
+{
+    public DateTimeOffset? RetryAfterUtc { get; } = retryAfterUtc;
+}
+
 public interface IBulkRosterFileDownloader
 {
+    TimeSpan DownloadTimeout => TimeSpan.FromMinutes(20);
     Task<BulkRosterDownloadResult> DownloadFileAsync(HttpClient client, string path,
         FloridaBulkFileDefinition file, CancellationToken ct, Action<long, long?> progress);
+
+    Task<BulkRosterDownloadResult> DownloadFileAsync(HttpClient client, string path,
+        FloridaBulkFileDefinition file, CancellationToken ct, Action<long, long?> progress,
+        Action<string, long, long?> recordProgress) => DownloadFileAsync(client, path, file, ct, progress);
 }
 
 public sealed class FloridaBulkRosterProvider : IBulkRosterProvider
@@ -92,7 +103,7 @@ public sealed class TexasBulkRosterProvider : IBulkRosterProvider
         using var response = await client.GetAsync(TexasBulkImportService.RowCountUrl, ct);
         if (response.RequestMessage?.RequestUri?.AbsoluteUri != TexasBulkImportService.RowCountUrl)
             throw new InvalidDataException("Texas source-count request redirected away from its allowlisted URL.");
-        response.EnsureSuccessStatusCode();
+        CollectionRequestRecovery.EnsureSuccess(response, "Texas");
         using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
         if (json.RootElement.ValueKind != JsonValueKind.Array || json.RootElement.GetArrayLength() != 1
             || !json.RootElement[0].TryGetProperty("count", out var count) || count.ValueKind != JsonValueKind.String
@@ -186,7 +197,7 @@ public abstract class SocrataBulkRosterProvider : IBulkRosterProvider, IBulkRost
         using var response = await client.GetAsync(rowCountUrl, ct);
         if (response.RequestMessage?.RequestUri?.AbsoluteUri != rowCountUrl)
             throw new InvalidDataException($"{SourceLabel} source-count request redirected away from its allowlisted URL.");
-        response.EnsureSuccessStatusCode();
+        CollectionRequestRecovery.EnsureSuccess(response, SourceLabel);
         using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
         if (document.RootElement.ValueKind != JsonValueKind.Array || document.RootElement.GetArrayLength() != 1
             || !document.RootElement[0].TryGetProperty("count", out var count))
@@ -219,7 +230,7 @@ public abstract class SocrataBulkRosterProvider : IBulkRosterProvider, IBulkRost
             using var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct);
             if (response.RequestMessage?.RequestUri?.AbsoluteUri != url)
                 throw new InvalidDataException($"{SourceLabel} data request redirected away from its allowlisted URL.");
-            response.EnsureSuccessStatusCode();
+            CollectionRequestRecovery.EnsureSuccess(response, SourceLabel);
             if (!TryGetTruthLastModified(response, out var pageModified))
                 throw new InvalidDataException($"{SourceLabel} response omitted its source modification timestamp.");
             if (lastModified is { } known && known != pageModified)
@@ -562,6 +573,7 @@ public sealed class OregonOreaBulkRosterProvider : IBulkRosterProvider, IBulkRos
 
         var url = $"{OregonOreaBulkImportService.FileDownloadUrl}?Idnt={rosterId}&Type=Comma";
         using var response = await SendAsync(client, HttpMethod.Get, url, null, OregonOreaBulkImportService.DownloadPage, cookies, ct);
+        CollectionRequestRecovery.EnsureSuccess(response, "OREA");
         if (response.StatusCode != System.Net.HttpStatusCode.OK)
             throw new HttpRequestException($"OREA roster download returned {(int)response.StatusCode}.", null, response.StatusCode);
         var fileName = response.Content.Headers.ContentDisposition?.FileNameStar ?? response.Content.Headers.ContentDisposition?.FileName;
@@ -609,6 +621,7 @@ public sealed class OregonOreaBulkRosterProvider : IBulkRosterProvider, IBulkRos
     {
         using (response)
         {
+            CollectionRequestRecovery.EnsureSuccess(response, "OREA");
             if (response.StatusCode != System.Net.HttpStatusCode.OK)
                 throw new HttpRequestException($"OREA page {url} returned {(int)response.StatusCode}.", null, response.StatusCode);
             var html = await response.Content.ReadAsStringAsync(ct);

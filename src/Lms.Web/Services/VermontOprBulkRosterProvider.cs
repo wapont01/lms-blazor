@@ -154,7 +154,7 @@ public sealed class VermontOprBulkRosterProvider : IBulkRosterProvider, IBulkRos
                 if (response.RequestMessage?.RequestUri != uri)
                 {
                     response.Dispose();
-                    throw new HttpRequestException("Vermont client must disable automatic redirects and shared cookies.");
+                    throw new InvalidDataException("Vermont client must disable automatic redirects and shared cookies.");
                 }
                 if (response.Headers.TryGetValues("Set-Cookie", out var setCookies))
                     foreach (var value in setCookies) cookies.SetCookies(uri, value);
@@ -163,19 +163,18 @@ public sealed class VermontOprBulkRosterProvider : IBulkRosterProvider, IBulkRos
                 {
                     var next = response.Headers.Location is { } location ? new Uri(uri, location) : null;
                     response.Dispose();
-                    if (next is null || method != HttpMethod.Get) throw new HttpRequestException("Unexpected Vermont workflow redirect.");
+                    if (next is null || method != HttpMethod.Get) throw new InvalidDataException("Unexpected Vermont workflow redirect.");
                     uri = next;
                     continue;
                 }
                 if (!response.IsSuccessStatusCode)
                 {
-                    var status = response.StatusCode;
-                    response.Dispose();
-                    throw new HttpRequestException("Vermont roster request failed.", null, status);
+                    try { CollectionRequestRecovery.EnsureSuccess(response, "Vermont"); }
+                    finally { response.Dispose(); }
                 }
                 return response;
             }
-            throw new HttpRequestException("Too many Vermont guest workflow redirects.");
+            throw new InvalidDataException("Too many Vermont guest workflow redirects.");
         }
     }
 

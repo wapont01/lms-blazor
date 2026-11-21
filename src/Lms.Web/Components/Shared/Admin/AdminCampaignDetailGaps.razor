@@ -1,0 +1,92 @@
+@using System.Text.Json
+@using Lms.Web.Services
+@implements IAsyncDisposable
+@inject IWebHostEnvironment Environment
+@inject ILogger<AdminCampaignDetailGaps> Logger
+
+<section class="card" aria-label="@($"{State} unresolved collection results")">
+    <h2>Unresolved collection results</h2>
+    @if (_unavailable)
+    {
+        <p role="alert">Unresolved results could not be read. The list will retry automatically.</p>
+    }
+    else if (_rows is null)
+    {
+        <p role="status">Loading unresolved records...</p>
+    }
+    else if (_rows.Count == 0 && !CampaignDetailGaps.Supports(State))
+    {
+        <p role="status">Unresolved-licensee tracking is not enabled for @State's collector, so this panel cannot determine whether records are unresolved.</p>
+    }
+    else if (_rows.Count == 0)
+    {
+        <p role="status">No unresolved details are recorded. This does not establish statewide completeness.</p>
+    }
+    else
+    {
+        <p role="status"><strong>@_rows.Count unresolved</strong> — verify at the official source. These details are not eligible for import.</p>
+        <div class="table-wrap">
+            <table aria-label="@($"{State} unresolved licenses")">
+                <thead><tr><th>Name</th><th>License</th><th>Reason</th><th>Attempts</th><th>Last checked (UTC)</th></tr></thead>
+                <tbody>
+                    @foreach (var row in _rows)
+                    {
+                        <tr><td>@(string.IsNullOrWhiteSpace(row.Name) ? "Name not captured" : row.Name)</td>
+                            <th scope="row">@row.License</th><td>@row.Reason</td><td>@row.Attempts</td>
+                            <td>@row.CheckedAtUtc.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss")</td></tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+</section>
+
+@code {
+    [Parameter, EditorRequired] public string State { get; set; } = "";
+
+    private readonly CancellationTokenSource _stop = new();
+    private IReadOnlyList<CampaignDetailGap>? _rows;
+    private Task? _polling;
+    private bool _unavailable;
+
+    protected override Task OnInitializedAsync() => ReadAsync();
+
+    protected override void OnAfterRender(bool firstRender)
+    {
+        if (firstRender) _polling = PollAsync();
+    }
+
+    private async Task ReadAsync()
+    {
+        try
+        {
+            _rows = await new CampaignDetailGaps(CampaignDetailGaps.DirectoryFor(Environment.ContentRootPath, State))
+                .ReadAsync(_stop.Token);
+            _unavailable = false;
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or JsonException)
+        {
+            if (!_unavailable) Logger.LogWarning(ex, "Could not read campaign detail gaps for {State}", State);
+            _unavailable = true;
+        }
+        catch (OperationCanceledException) when (_stop.IsCancellationRequested) { }
+    }
+
+    private async Task PollAsync()
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(15));
+        try
+        {
+            while (await timer.WaitForNextTickAsync(_stop.Token))
+                await InvokeAsync(async () => { await ReadAsync(); StateHasChanged(); });
+        }
+        catch (OperationCanceledException) when (_stop.IsCancellationRequested) { }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await _stop.CancelAsync();
+        if (_polling is not null) await _polling;
+        _stop.Dispose();
+    }
+}

@@ -80,10 +80,10 @@ public static class RegulatoryLicenseeNameIndex
     }
 
     /// <summary>
-    /// Builds an FTS5 query requiring every word of the input as a name-word prefix within one snapshot
-    /// ("nona lis" → Name:"NONA"* Name:"LIS"* Scope:"S…"). Returns null when the input has no letters or digits.
+    /// Builds an FTS5 query requiring every word as a name-word prefix, optionally scoped to a snapshot.
+    /// Returns null when the input has no letters or digits.
     /// </summary>
-    public static string? BuildMatchExpression(string name, Guid snapshotId)
+    public static string? BuildMatchExpression(string name, Guid? snapshotId)
     {
         var tokens = new List<string>();
         var current = new StringBuilder();
@@ -94,8 +94,10 @@ public static class RegulatoryLicenseeNameIndex
         }
         if (current.Length > 0) tokens.Add(current.ToString());
         if (tokens.Count == 0) return null;
-        var scope = "S" + snapshotId.ToString("N").ToUpperInvariant();
-        return string.Join(" ", tokens.Distinct().Select(token => $"Name:\"{token}\"*")) + $" Scope:\"{scope}\"";
+        var terms = string.Join(" ", tokens.Distinct().Select(token => $"Name:\"{token}\"*"));
+        return snapshotId.HasValue
+            ? terms + $" Scope:\"S{snapshotId.Value.ToString("N").ToUpperInvariant()}\""
+            : terms;
     }
 
     private static bool IsSqlite(ApplicationDbContext db) =>

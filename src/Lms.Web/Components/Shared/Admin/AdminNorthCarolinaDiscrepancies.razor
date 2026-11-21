@@ -1,0 +1,93 @@
+@using System.Text.Json
+@using Lms.Web.Services
+@implements IAsyncDisposable
+@inject NorthCarolinaDiscrepancyReader Reader
+@inject ILogger<AdminNorthCarolinaDiscrepancies> Logger
+
+<section class="card" aria-label="North Carolina unresolved collection results">
+    <h2>Unresolved collection results</h2>
+    <p class="muted-text">Verify these records manually at the official source. They are excluded from validated details and are not approved for import. This read-only list updates every 15 seconds without stopping collection.</p>
+    @if (_error is not null)
+    {
+        <p role="alert" class="auth-error">@_error</p>
+    }
+    else if (_review is null)
+    {
+        <p role="status">Loading unresolved records...</p>
+    }
+    else if (!_review.ArchiveAvailable)
+    {
+        <p role="status">The local North Carolina capture archive is unavailable. Unresolved results cannot be determined.</p>
+    }
+    else if (_review.Unresolved.Count == 0)
+    {
+        <p role="status">No unresolved discrepancies are recorded in the local captures. This does not establish statewide completeness.</p>
+    }
+    else
+    {
+        <p role="status"><strong>@_review.Unresolved.Count unresolved</strong> - manual verification required; collection can continue.</p>
+        <div class="table-wrap">
+            <table aria-label="North Carolina unresolved records">
+                <thead><tr><th>License</th><th>Saved listing name</th><th>Status</th><th>Reason</th><th>Attempts</th><th>Last checked (UTC)</th><th>Capture / prefix</th><th>Verification</th></tr></thead>
+                <tbody>
+                    @foreach (var row in _review.Unresolved)
+                    {
+                        <tr>
+                            <th scope="row">@row.LicenseNumber</th><td>@row.ListingName</td><td>Unresolved</td>
+                            <td>@row.Reason</td><td>@row.Attempts</td><td>@row.LastCheckedAtUtc.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss")</td>
+                            <td>@row.Capture / @row.Prefix</td>
+                            <td><a href="@row.SourceUrl" target="_blank" rel="noopener noreferrer">Verify at NCREC</a></td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+</section>
+
+@code {
+    private readonly CancellationTokenSource _stop = new();
+    private NorthCarolinaDiscrepancyReview? _review;
+    private string? _error;
+    private Task? _polling;
+
+    protected override Task OnInitializedAsync() => RefreshAsync();
+
+    protected override void OnAfterRender(bool firstRender)
+    {
+        if (firstRender) _polling = PollAsync();
+    }
+
+    private async Task RefreshAsync()
+    {
+        try
+        {
+            _review = await Reader.ReadAsync(_stop.Token);
+            _error = null;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
+        {
+            if (_error is null) Logger.LogWarning(exception, "Could not read North Carolina discrepancy evidence");
+            _error = "Unresolved results are unavailable or invalid. Retrying automatically; collection is not affected.";
+        }
+        catch (OperationCanceledException) when (_stop.IsCancellationRequested) { }
+    }
+
+    private async Task PollAsync()
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(15));
+        try
+        {
+            while (await timer.WaitForNextTickAsync(_stop.Token))
+                await InvokeAsync(async () => { await RefreshAsync(); StateHasChanged(); });
+        }
+        catch (OperationCanceledException) when (_stop.IsCancellationRequested) { }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await _stop.CancelAsync();
+        if (_polling is not null) await _polling;
+        _stop.Dispose();
+    }
+}

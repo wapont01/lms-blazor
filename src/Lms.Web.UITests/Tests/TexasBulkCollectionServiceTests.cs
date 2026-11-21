@@ -51,7 +51,15 @@ public sealed class TexasBulkCollectionServiceTests
         var export = await texas.GetExportPathAsync("license-holders.csv");
         await using var restart = fixture.NewTexasCollection();
         Assert.Equal(status.SnapshotId, (await restart.GetStatusAsync()).SnapshotId);
+        var input = Path.Combine(archive, "license-holders.csv");
+        var manual = new[] { new BulkRosterUpload("license-holders.csv", "my-downloaded-roster.csv",
+            bytes.Length, () => File.OpenRead(input)) };
+        await restart.ImportFilesAsync(manual, DateTimeOffset.UtcNow.AddDays(-1));
+        Assert.Equal(status.SnapshotId, (await restart.GetStatusAsync()).SnapshotId);
+        export = await restart.GetExportPathAsync("license-holders.csv");
         fixture.Handler.PublishedRows = 2;
+        await Assert.ThrowsAsync<InvalidDataException>(() => restart.ImportFilesAsync(manual, DateTimeOffset.UtcNow.AddDays(-1)));
+        Assert.Equal(status.SnapshotId, (await restart.GetStatusAsync()).SnapshotId);
         await Assert.ThrowsAsync<InvalidDataException>(() => restart.CollectAsync());
         Assert.Equal(status.SnapshotId, (await restart.GetStatusAsync()).SnapshotId);
         fixture.Handler.PublishedRows = 3;

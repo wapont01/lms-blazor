@@ -226,7 +226,7 @@ public sealed class WestVirginiaRecBulkImportService(ApplicationDbContext db)
         var existing = await db.RegulatoryDataSnapshots.SingleOrDefaultAsync(snapshot => snapshot.Id == id, ct);
         if (existing is not null)
         {
-            if (existing.State != State || existing.ParserVersion != ParserVersion || existing.Status != RegulatorySnapshotStatuses.Approved)
+            if (existing.State != State || existing.ParserVersion != ParserVersion || existing.Status is not (RegulatorySnapshotStatuses.Approved or RegulatorySnapshotStatuses.PendingReview))
                 throw new InvalidDataException("West Virginia REC archive conflicts with an existing snapshot.");
             if (await db.RegulatoryLicensees.CountAsync(item => item.SnapshotId == id, ct) != people.Count
                 || await db.RegulatoryFirms.CountAsync(item => item.SnapshotId == id, ct) != firms.Count
@@ -240,7 +240,7 @@ public sealed class WestVirginiaRecBulkImportService(ApplicationDbContext db)
                 existing.ActivatedAtUtc = DateTime.UtcNow;
                 await db.SaveChangesAsync(ct);
             }
-            await transaction.CommitAsync(ct);
+            await BulkRosterPublicationGuard.CommitAsync(db, transaction, id, ct, alreadyCurrent: current == id);
             return id;
         }
 
@@ -319,7 +319,7 @@ public sealed class WestVirginiaRecBulkImportService(ApplicationDbContext db)
         }
 
         ct.ThrowIfCancellationRequested();
-        await transaction.CommitAsync(ct);
+        await BulkRosterPublicationGuard.CommitAsync(db, transaction, id, ct);
         staged?.Invoke(total);
         return id;
     }

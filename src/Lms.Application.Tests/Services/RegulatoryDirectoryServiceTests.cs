@@ -10,75 +10,31 @@ namespace Lms.Application.Tests.Services;
 public class RegulatoryDirectoryServiceTests
 {
     [Fact]
-    public async Task RestorePreservesSourceHistoryIsAuditedAndNextSyncBecomesCurrent()
-    {
-        await using var f = await TestFixture.CreateAsync();
-        using var archive = await BulkTestArchive.CreateAsync();
-        var importer = new FloridaBulkImportService(f.DbContext);
-        var originalId = await importer.ImportArchiveAsync(archive.Path);
-        var acquired = await f.DbContext.RegulatoryDataSnapshots.Where(s => s.Id == originalId).Select(s => s.RetrievedAtUtc).SingleAsync();
-        var newer = new RegulatoryDataSnapshot
-        {
-            State = "Florida", SourceName = "Newer synthetic bulk", Status = RegulatorySnapshotStatuses.Approved,
-            ParserVersion = FloridaBulkImportService.ParserVersion, ActivatedAtUtc = DateTime.UtcNow,
-            RetrievedAtUtc = DateTime.UtcNow
-        };
-        f.DbContext.RegulatoryLicensees.Add(new RegulatoryLicensee
-        {
-            Snapshot = newer, State = "Florida", Name = "Newer person", LicenseNumber = "SL2", LicenseType = "Sales Associate"
-        });
-        await f.DbContext.SaveChangesAsync();
-        var admin = await f.DbContext.UserAccounts.FirstAsync(u => u.Role == "Admin");
-        var learner = await f.DbContext.UserAccounts.FirstAsync(u => u.Role == "Learner");
-        await Assert.ThrowsAsync<InvalidOperationException>(() => f.Service.RestoreFloridaRosterAsync(originalId, newer.Id, learner.Id, "Unauthorized"));
-        await Assert.ThrowsAsync<ArgumentException>(() => f.Service.RestoreFloridaRosterAsync(originalId, newer.Id, admin.Id, " "));
-        await Assert.ThrowsAsync<InvalidOperationException>(() => f.Service.RestoreFloridaRosterAsync(originalId, Guid.NewGuid(), admin.Id, "Stale"));
-        await f.Service.RestoreFloridaRosterAsync(originalId, newer.Id, admin.Id, "Recover previous roster");
-        Assert.Equal(originalId, (await f.Service.GetLatestApprovedSnapshotAsync("Florida"))!.Id);
-        Assert.Equal(acquired, await f.DbContext.RegulatoryDataSnapshots.Where(s => s.Id == originalId).Select(s => s.RetrievedAtUtc).SingleAsync());
-        Assert.Equal(2, (await f.Service.GetFloridaRosterHistoryAsync()).Count);
-        Assert.Contains(await f.DbContext.AuditLogs.ToListAsync(), log => log.Action == "regulatory-roster.restored" && log.Details!.Contains(newer.Id.ToString()));
-        await Assert.ThrowsAsync<InvalidOperationException>(() => f.Service.RestoreFloridaRosterAsync(originalId, originalId, admin.Id, "Already current"));
-        await Assert.ThrowsAsync<InvalidOperationException>(() => f.Service.RestoreFloridaRosterAsync(Guid.NewGuid(), originalId, admin.Id, "Missing"));
-        await importer.ImportArchiveAsync(archive.Path);
-        Assert.Equal(2, await f.DbContext.RegulatoryDataSnapshots.CountAsync());
-        await f.Service.RestoreFloridaRosterAsync(newer.Id, originalId, admin.Id, "Select alternate version");
-        await importer.ImportArchiveAsync(archive.Path);
-        Assert.Equal(originalId, (await f.Service.GetLatestApprovedSnapshotAsync("Florida"))!.Id);
-        Assert.Equal(2, await f.DbContext.RegulatoryDataSnapshots.CountAsync());
-        var stats = await new RegulatoryStatisticsService(f.DbContext).GetAsync("Florida", bulkOnly: true);
-        Assert.Equal(originalId, stats.Incoming!.Id);
-        Assert.Equal(newer.Id, stats.Baseline!.Id);
-    }
-
-    [Fact]
-    public async Task FloridaDirectoryUsesOnlyLatestActivatedRosterWhilePreservingHistory()
+    public async Task NewMexicoHistoryIncludesApprovedLegacySnapshotsButNotPendingOnes()
     {
         await using var fixture = await TestFixture.CreateAsync();
-        foreach (var day in new[] { 1, 2 })
+        var old = new RegulatoryDataSnapshot
         {
-            var snapshot = new RegulatoryDataSnapshot
-            {
-                State = "Florida", SourceName = $"Roster {day}", Status = RegulatorySnapshotStatuses.Approved,
-                RetrievedAtUtc = new DateTime(2026, 10, day, 0, 0, 0, DateTimeKind.Utc),
-                ParserVersion = FloridaBulkImportService.ParserVersion
-            };
-            fixture.DbContext.RegulatoryDataSnapshots.Add(snapshot);
-            fixture.DbContext.RegulatoryLicensees.Add(new RegulatoryLicensee
-            {
-                Snapshot = snapshot, State = "Florida", LicenseNumber = "SL1", Name = $"Person {day}"
-            });
-            fixture.DbContext.RegulatoryFirms.Add(new RegulatoryFirm
-            {
-                Snapshot = snapshot, State = "Florida", LicenseNumber = "CQ1", LegalName = $"Firm {day}"
-            });
-        }
+            State = "New Mexico", SourceName = "Legacy", SourceUrl = "https://example.test",
+            ParserVersion = "legacy", Status = RegulatorySnapshotStatuses.Approved
+        };
+        var pending = new RegulatoryDataSnapshot
+        {
+            State = "New Mexico", SourceName = "Pending", SourceUrl = "https://example.test",
+            ParserVersion = "legacy", Status = RegulatorySnapshotStatuses.PendingReview
+        };
+        fixture.DbContext.RegulatoryDataSnapshots.AddRange(old, pending);
+        fixture.DbContext.RegulatoryLicensees.Add(new RegulatoryLicensee
+        {
+            Snapshot = old, State = "New Mexico", LicenseNumber = "123", Name = "Example"
+        });
         await fixture.DbContext.SaveChangesAsync();
-        var licenses = await fixture.Service.GetApprovedLicenseesAsync("Florida");
-        Assert.Equal("Person 2", Assert.Single(licenses).Name);
-        var firms = await fixture.Service.GetCampaignFirmTargetsAsync("Florida");
-        Assert.Equal("Firm 2", Assert.Single(firms).FirmName);
-        Assert.Equal(2, await fixture.DbContext.RegulatoryLicensees.CountAsync(l => l.State == "Florida"));
+
+        var history = await fixture.Service.GetFloridaRosterHistoryAsync(state: "New Mexico");
+        Assert.Contains(history, row => row.SnapshotId == old.Id);
+        Assert.DoesNotContain(history, row => row.SnapshotId == pending.Id);
+        Assert.Single(await fixture.Service.GetFloridaRosterRecordsAsync(old.Id, state: "New Mexico"));
+        Assert.Empty(await fixture.Service.GetFloridaRosterRecordsAsync(pending.Id, state: "New Mexico"));
     }
 
     [Fact]
@@ -153,7 +109,7 @@ public class RegulatoryDirectoryServiceTests
     {
         await using var fixture = await TestFixture.CreateAsync();
         var admin = await fixture.DbContext.UserAccounts.SingleAsync(user => user.Email == "admin@wlr.com");
-        var learner = await fixture.DbContext.UserAccounts.SingleAsync(user => user.Email == "william.guest@wlr.com");
+        var learner = await fixture.DbContext.UserAccounts.SingleAsync(user => user.Email == "william.learner@wlr.com");
         var snapshot = new RegulatoryDataSnapshot
         {
             State = "North Carolina",
@@ -380,6 +336,129 @@ public class RegulatoryDirectoryServiceTests
     }
 
     [Fact]
+    public async Task DirectoryQueriesUseOnlyCurrentPublishedWestVirginiaSnapshot()
+    {
+        await using var fixture = await TestFixture.CreateAsync();
+        var now = DateTime.UtcNow;
+        var previousSnapshot = new RegulatoryDataSnapshot
+        {
+            State = "West Virginia",
+            SourceName = "Previous West Virginia roster",
+            SourceUrl = "https://rec.wv.gov/previous-roster",
+            RetrievedAtUtc = now.AddDays(-2),
+            ActivatedAtUtc = now.AddDays(-2),
+            Status = RegulatorySnapshotStatuses.Approved
+        };
+        var currentSnapshot = new RegulatoryDataSnapshot
+        {
+            State = "West Virginia",
+            SourceName = "Current West Virginia roster",
+            SourceUrl = "https://rec.wv.gov/current-roster",
+            RetrievedAtUtc = now.AddDays(-3),
+            ActivatedAtUtc = now.AddDays(-1),
+            Status = RegulatorySnapshotStatuses.Approved
+        };
+        var pendingSnapshot = new RegulatoryDataSnapshot
+        {
+            State = "West Virginia",
+            SourceName = "Pending West Virginia roster",
+            SourceUrl = "https://rec.wv.gov/pending-roster",
+            RetrievedAtUtc = now,
+            Status = RegulatorySnapshotStatuses.PendingReview
+        };
+        var otherStateSnapshot = new RegulatoryDataSnapshot
+        {
+            State = "North Carolina",
+            SourceName = "Approved North Carolina sample",
+            SourceUrl = "https://example.test/nc",
+            RetrievedAtUtc = now,
+            Status = RegulatorySnapshotStatuses.Approved
+        };
+        var previousLicensee = new RegulatoryLicensee
+        {
+            Snapshot = previousSnapshot,
+            State = "West Virginia",
+            LicenseNumber = "WV-001",
+            Name = "Previous Licensee"
+        };
+        var currentLicensee = new RegulatoryLicensee
+        {
+            Snapshot = currentSnapshot,
+            State = "West Virginia",
+            LicenseNumber = "WV-001",
+            Name = "Current Licensee"
+        };
+        var previousFirm = new RegulatoryFirm
+        {
+            Snapshot = previousSnapshot,
+            State = "West Virginia",
+            LicenseNumber = "WV-FIRM-001",
+            LegalName = "Previous Realty"
+        };
+        var currentFirm = new RegulatoryFirm
+        {
+            Snapshot = currentSnapshot,
+            State = "West Virginia",
+            LicenseNumber = "WV-FIRM-001",
+            LegalName = "Current Realty"
+        };
+
+        fixture.DbContext.RegulatoryDataSnapshots.AddRange(previousSnapshot, currentSnapshot, pendingSnapshot, otherStateSnapshot);
+        fixture.DbContext.RegulatoryLicensees.AddRange(previousLicensee, currentLicensee);
+        fixture.DbContext.RegulatoryFirms.AddRange(previousFirm, currentFirm);
+        fixture.DbContext.RegulatoryLicensees.AddRange(
+            new RegulatoryLicensee { Snapshot = previousSnapshot, State = "West Virginia", LicenseNumber = "WV-REMOVED", Name = "Historical Only" },
+            new RegulatoryLicensee { Snapshot = pendingSnapshot, State = "West Virginia", LicenseNumber = "WV-PENDING", Name = "Pending Only" },
+            new RegulatoryLicensee { Snapshot = otherStateSnapshot, State = "North Carolina", LicenseNumber = "NC-001", Name = "Other State Licensee" });
+        fixture.DbContext.RegulatoryFirms.AddRange(
+            new RegulatoryFirm { Snapshot = previousSnapshot, State = "West Virginia", LicenseNumber = "WV-FIRM-REMOVED", LegalName = "Historical Only Realty" },
+            new RegulatoryFirm { Snapshot = pendingSnapshot, State = "West Virginia", LicenseNumber = "WV-FIRM-PENDING", LegalName = "Pending Only Realty" },
+            new RegulatoryFirm { Snapshot = otherStateSnapshot, State = "North Carolina", LicenseNumber = "NC-FIRM-001", LegalName = "Other State Realty" });
+        fixture.DbContext.RegulatoryFirmLicenseeAffiliations.AddRange(
+            new RegulatoryFirmLicenseeAffiliation
+            {
+                Snapshot = previousSnapshot,
+                Firm = previousFirm,
+                Licensee = previousLicensee
+            },
+            new RegulatoryFirmLicenseeAffiliation
+            {
+                Snapshot = currentSnapshot,
+                Firm = currentFirm,
+                Licensee = currentLicensee
+            });
+        await fixture.DbContext.SaveChangesAsync();
+
+        var latestSnapshot = await fixture.Service.GetLatestApprovedSnapshotAsync("West Virginia");
+        Assert.Equal(currentSnapshot.Id, latestSnapshot!.Id);
+
+        var stateLicensees = await fixture.Service.GetApprovedLicenseesAsync("West Virginia");
+        Assert.Equal("Current Licensee", Assert.Single(stateLicensees).Name);
+        Assert.Null(stateLicensees[0].LinkedUserId);
+        var allLicensees = await fixture.Service.GetApprovedLicenseesAsync();
+        Assert.Equal("Current Licensee", Assert.Single(allLicensees, licensee => licensee.State == "West Virginia").Name);
+        Assert.Contains(allLicensees, licensee => licensee.Name == "Other State Licensee");
+
+        var stateTargets = await fixture.Service.GetCampaignFirmTargetsAsync("West Virginia");
+        Assert.Equal("Current Realty", Assert.Single(stateTargets).FirmName);
+        var allTargets = await fixture.Service.GetCampaignFirmTargetsAsync();
+        Assert.Equal("Current Realty", Assert.Single(allTargets, target => target.State == "West Virginia").FirmName);
+        Assert.Contains(allTargets, target => target.FirmName == "Other State Realty");
+
+        var user = await fixture.DbContext.UserAccounts.SingleAsync(candidate => candidate.Email == "william.learner@wlr.com");
+        user.LicenseType = null;
+        user.LicenseStatus = null;
+        user.InitialLicensureDate = null;
+        user.LicenseRenewalDueDate = null;
+        await fixture.DbContext.SaveChangesAsync();
+        Assert.True(await fixture.Service.TryAutoLinkLicenseAsync(user.Id, "West Virginia", "WV-001"));
+        var link = await fixture.DbContext.UserRegulatoryLicenseLinks.SingleAsync(candidate => candidate.UserAccountId == user.Id);
+        Assert.Equal(currentLicensee.Id, link.RegulatoryLicenseeId);
+        Assert.Equal(2, await fixture.DbContext.RegulatoryLicensees.CountAsync(licensee => licensee.SnapshotId == previousSnapshot.Id));
+        Assert.Equal(2, await fixture.DbContext.RegulatoryFirms.CountAsync(firm => firm.SnapshotId == previousSnapshot.Id));
+    }
+
+    [Fact]
     public async Task GetCampaignFirmTargetsAsync_ReturnsAllWestVirginiaBranchesForCsvSizedRequests()
     {
         await using var fixture = await TestFixture.CreateAsync();
@@ -484,56 +563,6 @@ public class RegulatoryDirectoryServiceTests
     }
 
     [Fact]
-    public async Task GetSnapshotPageAsync_FiltersByStateAndRetrievedDatesAndPages()
-    {
-        await using var fixture = await TestFixture.CreateAsync();
-        for (var day = 1; day <= 25; day++)
-        {
-            fixture.DbContext.RegulatoryDataSnapshots.Add(new RegulatoryDataSnapshot
-            {
-                State = "Oregon",
-                SourceName = $"Oregon capture {day}",
-                SourceUrl = "https://example.test/oregon",
-                RetrievedAtUtc = new DateTime(2026, 10, day, 23, 30, 0, DateTimeKind.Utc),
-                Status = RegulatorySnapshotStatuses.PendingReview
-            });
-        }
-        fixture.DbContext.RegulatoryDataSnapshots.Add(new RegulatoryDataSnapshot
-        {
-            State = "Utah",
-            SourceName = "Utah capture",
-            SourceUrl = "https://example.test/utah",
-            RetrievedAtUtc = new DateTime(2026, 10, 5, 0, 0, 0, DateTimeKind.Utc),
-            Status = RegulatorySnapshotStatuses.PendingReview
-        });
-        await fixture.DbContext.SaveChangesAsync();
-
-        Assert.Equal(["Oregon", "Utah"], await fixture.Service.GetSnapshotStatesAsync());
-
-        var first = await fixture.Service.GetSnapshotPageAsync("Oregon");
-        Assert.Equal(25, first.TotalCount);
-        Assert.Equal(2, first.PageCount);
-        Assert.Equal(20, first.Items.Count);
-        Assert.Equal("Oregon capture 25", first.Items[0].SourceName);
-        Assert.All(first.Items, item => Assert.Equal("Oregon", item.State));
-
-        var second = await fixture.Service.GetSnapshotPageAsync("Oregon", page: 2);
-        Assert.Equal(["Oregon capture 5", "Oregon capture 4", "Oregon capture 3", "Oregon capture 2", "Oregon capture 1"],
-            second.Items.Select(item => item.SourceName));
-
-        var clamped = await fixture.Service.GetSnapshotPageAsync("Oregon", page: 99);
-        Assert.Equal(2, clamped.Page);
-
-        var ranged = await fixture.Service.GetSnapshotPageAsync("Oregon", new DateOnly(2026, 10, 10), new DateOnly(2026, 10, 12));
-        Assert.Equal(["Oregon capture 12", "Oregon capture 11", "Oregon capture 10"], ranged.Items.Select(item => item.SourceName));
-        Assert.Equal(1, ranged.PageCount);
-
-        var none = await fixture.Service.GetSnapshotPageAsync("Nevada");
-        Assert.Empty(none.Items);
-        Assert.Equal(1, none.PageCount);
-    }
-
-    [Fact]
     public async Task ApproveAsync_AllowsLicenseeOnlySnapshotsButRejectsEmptySnapshots()
     {
         await using var fixture = await TestFixture.CreateAsync();
@@ -609,6 +638,72 @@ public class RegulatoryDirectoryServiceTests
         Assert.Equal(new DateTime(2025, 4, 1), linkedUser.InitialLicensureDate);
         Assert.Equal(new DateTime(2027, 3, 31), linkedUser.LicenseRenewalDueDate);
         Assert.Contains(await fixture.DbContext.AuditLogs.ToListAsync(), entry => entry.Action == "regulatory-license.linked");
+    }
+
+    [Fact]
+    public async Task IncrementalNewMexicoSnapshotUsesSharedRecordsForReviewApprovalAndLinks()
+    {
+        await using var fixture = await TestFixture.CreateAsync();
+        var db = fixture.DbContext;
+        var previous = new RegulatoryDataSnapshot
+        {
+            State = "New Mexico", Status = RegulatorySnapshotStatuses.Approved,
+            ParserVersion = NewMexicoRldCapture.ParserVersion, RetrievedAtUtc = DateTime.UtcNow.AddDays(-1)
+        };
+        var incoming = new RegulatoryDataSnapshot
+        {
+            State = "New Mexico", Status = RegulatorySnapshotStatuses.PendingReview,
+            ParserVersion = NewMexicoRldCapture.ParserVersion, RetrievedAtUtc = DateTime.UtcNow
+        };
+        var unchanged = new RegulatoryLicensee
+        {
+            Snapshot = previous, State = "New Mexico", LicenseNumber = "1234", Name = "Synthetic Shared Broker",
+            LicenseType = "Associate Broker", SourceLicenseType = "Associate Broker", LicenseStatus = "Active"
+        };
+        var absent = new RegulatoryLicensee
+        {
+            Snapshot = previous, State = "New Mexico", LicenseNumber = "9999", Name = "Synthetic Absent Broker",
+            LicenseType = "Associate Broker", LicenseStatus = "Active"
+        };
+        var firm = new RegulatoryFirm
+        {
+            Snapshot = previous, State = "New Mexico", LicenseNumber = "F1", LegalName = "Synthetic Firm",
+            LicenseStatus = "Active"
+        };
+        db.RegulatoryDataSnapshots.AddRange(previous, incoming);
+        db.RegulatoryLicensees.AddRange(unchanged, absent);
+        db.RegulatoryFirms.Add(firm);
+        db.NewMexicoRosterSnapshots.Add(new() { SnapshotId = incoming.Id });
+        db.NewMexicoRosterLicensees.Add(new() { SnapshotId = incoming.Id, LicenseeId = unchanged.Id });
+        db.NewMexicoRosterFirms.Add(new() { SnapshotId = incoming.Id, FirmId = firm.Id });
+        await db.SaveChangesAsync();
+
+        var stats = await new RegulatoryStatisticsService(db).GetAsync("New Mexico", incoming.Id);
+        Assert.Contains(stats.Records, row => row.LicenseNumber == "1234" && row.Classification == "Unchanged");
+        Assert.Contains(stats.Records, row => row.LicenseNumber == "9999" && row.Classification == "Not observed");
+        var history = await fixture.Service.GetRecentSnapshotsAsync();
+        Assert.Contains(history, row => row.SnapshotId == incoming.Id && row.LicenseeCount == 1 && row.FirmCount == 1);
+        var admin = await db.UserAccounts.FirstAsync(user => user.Role == "Admin");
+        var learner = await db.UserAccounts.FirstAsync(user => user.Role == "Learner");
+        Assert.True(await fixture.Service.ApproveAsync(incoming.Id, admin.Id, admin.Email));
+        Assert.Equal(unchanged.Id, Assert.Single(await fixture.Service.GetApprovedLicenseesAsync("New Mexico")).LicenseeId);
+        Assert.Equal("Synthetic Firm", Assert.Single(await fixture.Service.GetCampaignFirmTargetsAsync("New Mexico")).FirmName);
+        await fixture.Service.RestoreFloridaRosterAsync(previous.Id, incoming.Id, admin.Id, "Verify history", "New Mexico");
+        Assert.Equal(2, (await fixture.Service.GetApprovedLicenseesAsync("New Mexico")).Count);
+        await fixture.Service.RestoreFloridaRosterAsync(incoming.Id, previous.Id, admin.Id, "Restore current", "New Mexico");
+        Assert.Equal(unchanged.Id, Assert.Single(await fixture.Service.GetFloridaRosterRecordsAsync(
+            incoming.Id, state: "New Mexico")).Id);
+        Assert.True(await fixture.Service.LinkLicenseeToUserAsync(learner.Id, unchanged.Id, admin.Id, admin.Email));
+        var link = await db.UserRegulatoryLicenseLinks.SingleAsync(item => item.UserAccountId == learner.Id);
+        Assert.Equal(incoming.Id, link.RegulatorySnapshotId);
+        Assert.Equal(unchanged.Id, link.RegulatoryLicenseeId);
+        Assert.False(await fixture.Service.LinkLicenseeToUserAsync(learner.Id, absent.Id, admin.Id, admin.Email));
+        Assert.True(await fixture.ComplianceService.LinkUserToApprovedLicenseAsync(
+            learner.Id, unchanged.Id, admin.Id, admin.Email));
+        Assert.Equal(incoming.Id, (await db.UserRegulatoryLicenseLinks.SingleAsync(
+            item => item.UserAccountId == learner.Id)).RegulatorySnapshotId);
+        Assert.False(await fixture.ComplianceService.LinkUserToApprovedLicenseAsync(
+            learner.Id, absent.Id, admin.Id, admin.Email));
     }
 
     private sealed class TestFixture : IAsyncDisposable

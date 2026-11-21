@@ -5,17 +5,21 @@ namespace Lms.Web.UITests.Tests;
 
 public sealed class BulkCollectionScheduleStoreTests
 {
-    [Fact]
-    public void FirstCollectionWaitsForConfiguredLocalTimeInsteadOfStartingImmediately()
+    [Theory]
+    [InlineData("Colorado", "America/Denver")]
+    [InlineData("Utah", "America/Denver")]
+    [InlineData("Iowa", "America/Chicago")]
+    [InlineData("South Dakota", "America/Chicago")]
+    public void FirstCollectionWaitsForConfiguredLocalTimeInsteadOfStartingImmediately(string state, string timeZone)
     {
         var root = Path.Combine(Path.GetTempPath(), "bulk-schedule-tests", Guid.NewGuid().ToString("N"));
         try
         {
             var store = new BulkCollectionScheduleStore(Path.Combine(root, "schedules.json"));
             var now = DateTime.UtcNow;
-            var schedule = store.GetOrCreate("Colorado", true, 7, null);
+            var schedule = store.GetOrCreate(state, true, 7, null);
 
-            Assert.Equal("America/Denver", schedule.TimeZoneId);
+            Assert.Equal(timeZone, schedule.TimeZoneId);
             Assert.True(schedule.NextRunAtUtc > now);
             Assert.True(schedule.NextRunAtUtc < now.AddHours(26));
         }

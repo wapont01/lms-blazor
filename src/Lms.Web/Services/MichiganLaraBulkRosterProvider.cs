@@ -67,11 +67,15 @@ public sealed class MichiganLaraBulkRosterProvider : IBulkRosterProvider, IBulkR
             var cookie = cookies.GetCookieHeader(uri);
             if (cookie.Length > 0) request.Headers.Add("Cookie", cookie);
             var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
-            if (response.RequestMessage?.RequestUri?.AbsoluteUri != url || !response.IsSuccessStatusCode)
+            if (response.RequestMessage?.RequestUri?.AbsoluteUri != url)
             {
-                var status = response.StatusCode;
                 response.Dispose();
-                throw new HttpRequestException("Michigan report request failed or redirected away from its allowlisted URL.", null, status);
+                throw new InvalidDataException("Michigan report redirected away from its allowlisted URL.");
+            }
+            if (!response.IsSuccessStatusCode)
+            {
+                try { CollectionRequestRecovery.EnsureSuccess(response, "Michigan"); }
+                finally { response.Dispose(); }
             }
             if (response.Headers.TryGetValues("Set-Cookie", out var values))
                 foreach (var value in values) cookies.SetCookies(uri, value);

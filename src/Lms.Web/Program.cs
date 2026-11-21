@@ -107,7 +107,14 @@ var floridaBulk = new FloridaBulkCollectionOptions();
 builder.Configuration.GetSection("FloridaBulk").Bind(floridaBulk);
 if (floridaBulk.RefreshDays is < 1 or > 365)
     throw new InvalidOperationException("Florida bulk refresh days must be between 1 and 365.");
+builder.Services.AddSingleton(services => new NorthCarolinaDiscrepancyReader(
+    Path.GetFullPath(builder.Configuration["NorthCarolinaCollection:ArchiveDirectory"]
+        ?? Path.Combine("..", "docs", "NORTH CAROLINA", "LICENSING", "roster-archive"),
+        services.GetRequiredService<IWebHostEnvironment>().ContentRootPath)));
 builder.Services.AddSingleton(floridaBulk);
+builder.Services.AddSingleton(_ => new CollectionPowerSettings(Path.Combine(
+    builder.Environment.ContentRootPath, builder.Configuration["CollectionPower:SettingsFilePath"]
+        ?? Path.Combine("App_Data", "collection-power-settings.json"))));
 builder.Services.AddSingleton<Microsoft.Extensions.Options.IOptions<FloridaBulkCollectionOptions>>(
     Microsoft.Extensions.Options.Options.Create(floridaBulk));
 builder.Services.AddScoped<FloridaBulkImportService>();
@@ -349,6 +356,154 @@ builder.Services.AddHostedService<ColoradoDoraBaselineBootstrapService>();
 builder.Services.AddHttpClient("FloridaBulk", client => client.Timeout = TimeSpan.FromMinutes(10))
     .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
 builder.Services.AddHostedService<FloridaBulkRefreshBackgroundService>();
+builder.Services.AddScoped<AlaskaCbplBulkImportService>();
+builder.Services.AddSingleton<AlaskaBulkCollectionService>();
+builder.Services.AddSingleton<BulkCollectionService>(services => services.GetRequiredService<AlaskaBulkCollectionService>());
+builder.Services.AddScoped<AlaskaBulkBrowseService>();
+var ohioBulk = new OhioBulkCollectionOptions { WeeklyEnabled = false, RefreshDays = 30, StaleAfterDays = 32 };
+builder.Configuration.GetSection("OhioBulk").Bind(ohioBulk);
+builder.Services.AddSingleton(ohioBulk);
+builder.Services.AddSingleton<Microsoft.Extensions.Options.IOptions<OhioBulkCollectionOptions>>(
+    Microsoft.Extensions.Options.Options.Create(ohioBulk));
+builder.Services.AddScoped<OhioBulkImportService>();
+builder.Services.AddSingleton<OhioBulkCollectionService>();
+builder.Services.AddSingleton<BulkCollectionService>(services => services.GetRequiredService<OhioBulkCollectionService>());
+builder.Services.AddHttpClient("OhioBulk", client => client.Timeout = TimeSpan.FromMinutes(20))
+    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
+builder.Services.AddHostedService<OhioBulkRefreshBackgroundService>();
+var newHampshireBulk = new NewHampshireBulkCollectionOptions { WeeklyEnabled = false, RefreshDays = 30, StaleAfterDays = 32 };
+builder.Configuration.GetSection("NewHampshireBulk").Bind(newHampshireBulk);
+builder.Services.AddSingleton(newHampshireBulk);
+builder.Services.AddSingleton<Microsoft.Extensions.Options.IOptions<NewHampshireBulkCollectionOptions>>(
+    Microsoft.Extensions.Options.Options.Create(newHampshireBulk));
+builder.Services.AddScoped<NewHampshireOplcBulkImportService>();
+builder.Services.AddSingleton<NewHampshireBulkCollectionService>();
+builder.Services.AddSingleton<BulkCollectionService>(services => services.GetRequiredService<NewHampshireBulkCollectionService>());
+builder.Services.AddHttpClient("New HampshireBulk", client => client.Timeout = TimeSpan.FromMinutes(20))
+    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
+builder.Services.AddHostedService<NewHampshireBulkRefreshBackgroundService>();
+var arkansasBulk = new ArkansasBulkCollectionOptions { WeeklyEnabled = false, RefreshDays = 30, StaleAfterDays = 32 };
+builder.Configuration.GetSection("ArkansasBulk").Bind(arkansasBulk);
+arkansasBulk.WeeklyEnabled = false;
+builder.Services.AddSingleton(arkansasBulk);
+builder.Services.AddSingleton<Microsoft.Extensions.Options.IOptions<ArkansasBulkCollectionOptions>>(
+    Microsoft.Extensions.Options.Options.Create(arkansasBulk));
+builder.Services.AddScoped<ArkansasArecBulkImportService>();
+builder.Services.AddSingleton<ArkansasBulkCollectionService>();
+builder.Services.AddSingleton<BulkCollectionService>(services => services.GetRequiredService<ArkansasBulkCollectionService>());
+builder.Services.AddHttpClient("ArkansasBulk", client => client.Timeout = TimeSpan.FromMinutes(20))
+    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
+builder.Services.AddHostedService<ArkansasBulkRefreshBackgroundService>();
+var northDakotaBulk = new NorthDakotaBulkCollectionOptions { WeeklyEnabled = false, RefreshDays = 30, StaleAfterDays = 32 };
+builder.Configuration.GetSection("NorthDakotaBulk").Bind(northDakotaBulk);
+builder.Services.AddSingleton(northDakotaBulk);
+builder.Services.AddSingleton<Microsoft.Extensions.Options.IOptions<NorthDakotaBulkCollectionOptions>>(
+    Microsoft.Extensions.Options.Options.Create(northDakotaBulk));
+builder.Services.AddScoped<NorthDakotaNdrecBulkImportService>();
+builder.Services.AddSingleton<NorthDakotaBulkCollectionService>();
+builder.Services.AddSingleton<BulkCollectionService>(services => services.GetRequiredService<NorthDakotaBulkCollectionService>());
+builder.Services.AddHttpClient("North DakotaBulk", client => client.Timeout = TimeSpan.FromMinutes(20))
+    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
+builder.Services.AddHostedService<NorthDakotaBulkRefreshBackgroundService>();
+var kansasBulk = new KansasBulkCollectionOptions { WeeklyEnabled = false, RefreshDays = 30, StaleAfterDays = 32 };
+builder.Configuration.GetSection("KansasBulk").Bind(kansasBulk);
+builder.Services.AddSingleton(kansasBulk);
+builder.Services.AddSingleton<Microsoft.Extensions.Options.IOptions<KansasBulkCollectionOptions>>(
+    Microsoft.Extensions.Options.Options.Create(kansasBulk));
+builder.Services.AddScoped<KansasKrecBulkImportService>();
+builder.Services.AddSingleton<KansasBulkCollectionService>();
+builder.Services.AddSingleton<BulkCollectionService>(services => services.GetRequiredService<KansasBulkCollectionService>());
+builder.Services.AddHttpClient("KansasBulk", client => client.Timeout = TimeSpan.FromMinutes(20))
+    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
+var utahBulk = new UtahBulkCollectionOptions { WeeklyEnabled = false, RefreshDays = 30, StaleAfterDays = 32 };
+builder.Configuration.GetSection("UtahBulk").Bind(utahBulk);
+builder.Services.AddSingleton(utahBulk);
+builder.Services.AddSingleton<Microsoft.Extensions.Options.IOptions<UtahBulkCollectionOptions>>(
+    Microsoft.Extensions.Options.Options.Create(utahBulk));
+builder.Services.AddScoped<UtahDreBulkImportService>();
+builder.Services.AddSingleton<UtahBulkCollectionService>();
+builder.Services.AddSingleton<BulkCollectionService>(services => services.GetRequiredService<UtahBulkCollectionService>());
+builder.Services.AddHttpClient("UtahBulk", client => client.Timeout = TimeSpan.FromMinutes(20))
+    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
+builder.Services.AddHostedService<UtahBulkRefreshBackgroundService>();
+var iowaBulk = new IowaBulkCollectionOptions { WeeklyEnabled = false, RefreshDays = 30, StaleAfterDays = 32 };
+builder.Configuration.GetSection("IowaBulk").Bind(iowaBulk);
+builder.Services.AddSingleton(iowaBulk);
+builder.Services.AddSingleton<Microsoft.Extensions.Options.IOptions<IowaBulkCollectionOptions>>(
+    Microsoft.Extensions.Options.Options.Create(iowaBulk));
+builder.Services.AddScoped<IowaPlbBulkImportService>();
+builder.Services.AddSingleton<IowaBulkCollectionService>();
+builder.Services.AddSingleton<BulkCollectionService>(services => services.GetRequiredService<IowaBulkCollectionService>());
+builder.Services.AddHttpClient("IowaBulk", client => client.Timeout = TimeSpan.FromMinutes(20))
+    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
+builder.Services.AddHostedService<IowaBulkRefreshBackgroundService>();
+var southDakotaBulk = new SouthDakotaBulkCollectionOptions { WeeklyEnabled = false, RefreshDays = 30, StaleAfterDays = 32 };
+builder.Configuration.GetSection("SouthDakotaBulk").Bind(southDakotaBulk);
+builder.Services.AddSingleton(southDakotaBulk);
+builder.Services.AddSingleton<Microsoft.Extensions.Options.IOptions<SouthDakotaBulkCollectionOptions>>(
+    Microsoft.Extensions.Options.Options.Create(southDakotaBulk));
+builder.Services.AddScoped<SouthDakotaSdrecBulkImportService>();
+builder.Services.AddSingleton<SouthDakotaBulkCollectionService>();
+builder.Services.AddSingleton<BulkCollectionService>(services => services.GetRequiredService<SouthDakotaBulkCollectionService>());
+builder.Services.AddHttpClient("South DakotaBulk", client => client.Timeout = TimeSpan.FromMinutes(20))
+    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
+builder.Services.AddHostedService<SouthDakotaBulkRefreshBackgroundService>();
+var missouriBulk = new MissouriBulkCollectionOptions { WeeklyEnabled = false, RefreshDays = 30, StaleAfterDays = 32 };
+builder.Configuration.GetSection("MissouriBulk").Bind(missouriBulk);
+builder.Services.AddSingleton(missouriBulk);
+builder.Services.AddSingleton<Microsoft.Extensions.Options.IOptions<MissouriBulkCollectionOptions>>(
+    Microsoft.Extensions.Options.Options.Create(missouriBulk));
+builder.Services.AddScoped<MissouriMoproBulkImportService>();
+builder.Services.AddSingleton<MissouriBulkCollectionService>();
+builder.Services.AddSingleton<BulkCollectionService>(services => services.GetRequiredService<MissouriBulkCollectionService>());
+builder.Services.AddHttpClient("MissouriBulk", client => client.Timeout = TimeSpan.FromMinutes(20))
+    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
+builder.Services.AddHostedService<MissouriBulkRefreshBackgroundService>();
+builder.Services.AddScoped<TennesseeVerifyImportService>();
+var tennesseeBulk = new TennesseeBulkCollectionOptions { WeeklyEnabled = false, RefreshDays = 30, StaleAfterDays = 32 };
+builder.Configuration.GetSection("TennesseeBulk").Bind(tennesseeBulk);
+tennesseeBulk.WeeklyEnabled = false;
+builder.Services.AddSingleton(tennesseeBulk);
+builder.Services.AddSingleton<Microsoft.Extensions.Options.IOptions<TennesseeBulkCollectionOptions>>(
+    Microsoft.Extensions.Options.Options.Create(tennesseeBulk));
+builder.Services.AddSingleton<TennesseeBulkCollectionService>();
+builder.Services.AddSingleton<BulkCollectionService>(services => services.GetRequiredService<TennesseeBulkCollectionService>());
+builder.Services.AddHttpClient("TennesseeBulk", client => client.Timeout = Timeout.InfiniteTimeSpan)
+    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
+builder.Services.AddScoped<NewMexicoRldCapture>();
+var newMexicoBulk = new NewMexicoBulkCollectionOptions { WeeklyEnabled = false, RefreshDays = 30, StaleAfterDays = 32 };
+builder.Configuration.GetSection("NewMexicoBulk").Bind(newMexicoBulk);
+newMexicoBulk.WeeklyEnabled = false;
+builder.Services.AddSingleton(newMexicoBulk);
+builder.Services.AddSingleton<Microsoft.Extensions.Options.IOptions<NewMexicoBulkCollectionOptions>>(
+    Microsoft.Extensions.Options.Options.Create(newMexicoBulk));
+builder.Services.AddSingleton<NewMexicoBulkCollectionService>();
+builder.Services.AddSingleton<BulkCollectionService>(services => services.GetRequiredService<NewMexicoBulkCollectionService>());
+builder.Services.AddHttpClient("New MexicoBulk", client => client.Timeout = Timeout.InfiniteTimeSpan)
+    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = true });
+builder.Services.AddScoped<GeorgiaGrecFirmImportService>();
+builder.Services.AddScoped<GeorgiaGrecRosterImportService>();
+var georgiaBulk = new GeorgiaBulkCollectionOptions { WeeklyEnabled = false, RefreshDays = 30, StaleAfterDays = 32 };
+builder.Configuration.GetSection("GeorgiaBulk").Bind(georgiaBulk);
+georgiaBulk.WeeklyEnabled = false;
+builder.Services.AddSingleton(georgiaBulk);
+builder.Services.AddSingleton<Microsoft.Extensions.Options.IOptions<GeorgiaBulkCollectionOptions>>(
+    Microsoft.Extensions.Options.Options.Create(georgiaBulk));
+builder.Services.AddSingleton<GeorgiaBulkCollectionService>();
+builder.Services.AddSingleton<BulkCollectionService>(services => services.GetRequiredService<GeorgiaBulkCollectionService>());
+builder.Services.AddHttpClient("GeorgiaBulk", client => client.Timeout = Timeout.InfiniteTimeSpan)
+    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = true });
+builder.Services.AddScoped<MississippiMrecImportService>();
+var mississippiBulk = new MississippiBulkCollectionOptions { WeeklyEnabled = false, RefreshDays = 30, StaleAfterDays = 32 };
+builder.Configuration.GetSection("MississippiBulk").Bind(mississippiBulk);
+mississippiBulk.WeeklyEnabled = false;
+builder.Services.AddSingleton(mississippiBulk);
+builder.Services.AddSingleton<Microsoft.Extensions.Options.IOptions<MississippiBulkCollectionOptions>>(
+    Microsoft.Extensions.Options.Options.Create(mississippiBulk));
+builder.Services.AddSingleton<MississippiBulkCollectionService>();
+builder.Services.AddSingleton<BulkCollectionService>(services => services.GetRequiredService<MississippiBulkCollectionService>());
+builder.Services.AddHttpClient("MississippiBulk", client => client.Timeout = Timeout.InfiniteTimeSpan)
+    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = true });
 builder.Services.AddScoped<IRegulatoryComplianceService, RegulatoryComplianceService>();
 builder.Services.AddSingleton<IBackgroundJobMonitor, BackgroundJobMonitor>();
 builder.Services.AddHostedService<DueDateReminderBackgroundService>();
@@ -493,6 +648,28 @@ using (var scope = app.Services.CreateScope())
     if (developmentCatalog.Enabled)
     {
         await DevelopmentStateCourseSeed.SeedAsync(dbContext);
+    }
+    if (!app.Environment.IsEnvironment("Testing") || !builder.Configuration.GetValue<bool>("Testing:SkipRegulatoryCaptureSeed"))
+    {
+        await FloridaDbprCaptureSeed.SeedAsync(dbContext);
+        await NcRecCaptureSeed.SeedAsync(dbContext);
+        await NcRecCharlotteCaptureSeed.SeedAsync(dbContext);
+        await NcRecNewLicenseCaptureSeed.SeedAsync(dbContext);
+        await StateRosterCaptureSeed.SeedAsync(dbContext);
+        await TexasTrecCaptureSeed.SeedAsync(dbContext);
+        await CaliforniaDreCaptureSeed.SeedAsync(dbContext);
+        await AlaskaCbplCaptureSeed.SeedAsync(dbContext);
+        await NevadaNredCaptureSeed.SeedAsync(dbContext);
+        await KansasKrecCaptureSeed.SeedAsync(dbContext);
+        await UtahDreCaptureSeed.SeedAsync(dbContext);
+        await NewHampshireOplcCaptureSeed.SeedAsync(dbContext);
+        await OregonOreaCaptureSeed.SeedAsync(dbContext);
+        await SouthDakotaCitySampleCaptureSeed.SeedAsync(dbContext);
+        await NorthDakotaFargoCaptureSeed.SeedAsync(dbContext);
+        await NorthDakotaBismarckCaptureSeed.SeedAsync(dbContext);
+        await IowaPlbCaptureSeed.SeedAsync(dbContext);
+        await MinnesotaPulseCaptureSeed.SeedAsync(dbContext);
+        await TennesseeCaptureSeed.SeedAsync(dbContext);
     }
     await CourseSeed.SeedEnrollmentsAsync(dbContext);
     if (developmentCertificatesEnabled)
@@ -641,6 +818,10 @@ app.Use(async (httpContext, next) =>
 
 app.MapRazorComponents<App>()
     .AddInteractiveServerRenderMode();
+app.MapTennesseeBulkCollectionExports();
+app.MapNewMexicoBulkCollectionExports();
+app.MapMississippiBulkCollectionExports();
+app.MapGeorgiaBulkCollectionExports();
 
 app.MapEmailJourney();
 app.MapPasswordRecovery();

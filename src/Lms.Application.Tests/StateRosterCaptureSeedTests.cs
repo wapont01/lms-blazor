@@ -365,6 +365,58 @@ public class StateRosterCaptureSeedTests
     }
 
     [Fact]
+    public async Task NewHampshireOplcBulkImport_ApprovesCurrentRosterAndIsIdempotent()
+    {
+        await using var fixture = await SeedFixture.CreateAsync(seedCaptureData: false);
+        var workbook = Path.Combine(fixture.WorkspaceRoot, "docs", "NEW HAMPSHIRE", "XLXS",
+            "real-estate-verification09212026.xlsx");
+        var archiveRoot = Path.Combine(Path.GetTempPath(), $"nh-roster-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(archiveRoot);
+        try
+        {
+            var stagedWorkbook = Path.Combine(archiveRoot, NewHampshireOplcBulkImportService.FileName);
+            File.Copy(workbook, stagedWorkbook);
+            var bytes = await File.ReadAllBytesAsync(stagedWorkbook);
+            var rows = NewHampshireOplcBulkImportService.CheckFile(stagedWorkbook);
+            var verifiedAt = new DateTimeOffset(2026, 11, 6, 12, 0, 0, TimeSpan.Zero);
+            var manifest = new[]
+            {
+                new FloridaBulkManifestEntry(NewHampshireOplcBulkImportService.FileName, rows, bytes.LongLength,
+                    Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)),
+                    NewHampshireOplcBulkImportService.SourcePage, verifiedAt, "Official OPLC workbook",
+                    new() { ["7"] = rows })
+            };
+            await File.WriteAllTextAsync(Path.Combine(archiveRoot, "manifest.json"),
+                System.Text.Json.JsonSerializer.Serialize(manifest));
+
+            var importer = new NewHampshireOplcBulkImportService(fixture.DbContext);
+            var id = await importer.ImportArchiveAsync(archiveRoot);
+            var snapshot = await fixture.DbContext.RegulatoryDataSnapshots.SingleAsync(candidate => candidate.Id == id);
+
+            Assert.Equal(RegulatorySnapshotStatuses.Approved, snapshot.Status);
+            Assert.Equal(NewHampshireOplcBulkImportService.ParserVersion, snapshot.ParserVersion);
+            Assert.Equal(verifiedAt.UtcDateTime, snapshot.RetrievedAtUtc);
+            Assert.Contains(NewHampshireOplcBulkImportService.FileName, snapshot.SourceName);
+            Assert.Equal(10_608, await fixture.DbContext.RegulatoryLicensees.CountAsync(record => record.SnapshotId == id));
+            Assert.Equal(1_541, await fixture.DbContext.RegulatoryFirms.CountAsync(record => record.SnapshotId == id));
+            Assert.Empty(await fixture.DbContext.RegulatoryFirmLicenseeAffiliations
+                .Where(record => record.SnapshotId == id)
+                .ToListAsync());
+
+            var repeatedId = await importer.ImportArchiveAsync(archiveRoot);
+            Assert.Equal(id, repeatedId);
+            Assert.Single(await fixture.DbContext.RegulatoryDataSnapshots
+                .Where(candidate => candidate.State == "New Hampshire"
+                    && candidate.ParserVersion == NewHampshireOplcBulkImportService.ParserVersion)
+                .ToListAsync());
+        }
+        finally
+        {
+            Directory.Delete(archiveRoot, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task OregonOreaCaptureSeed_ImportsCurrentLicenseesAndExplicitBusinessAffiliationsIdempotently()
     {
         await using var fixture = await SeedFixture.CreateAsync(seedCaptureData: false);
@@ -792,6 +844,67 @@ public class StateRosterCaptureSeedTests
             candidate.State == "Minnesota"
             && candidate.SourceUrl == snapshot.SourceUrl
             && candidate.RetrievedAtUtc == snapshot.RetrievedAtUtc));
+    }
+
+    [Fact]
+    public async Task MinnesotaPartialSample_PreservesApprovedBaselineAndComparesPerLicenseStatuses()
+    {
+        await using var fixture = await SeedFixture.CreateAsync(seedCaptureData: false);
+        await MinnesotaPulseCaptureSeed.SeedAsync(fixture.DbContext, fixture.WorkspaceRoot);
+        var baseline = await fixture.DbContext.RegulatoryDataSnapshots.SingleAsync(s => s.State == "Minnesota");
+        baseline.Status = RegulatorySnapshotStatuses.Approved;
+        await fixture.DbContext.SaveChangesAsync();
+
+        await MinnesotaPulsePartialSampleSeed.SeedAsync(fixture.DbContext, fixture.WorkspaceRoot);
+        await MinnesotaPulsePartialSampleSeed.SeedAsync(fixture.DbContext, fixture.WorkspaceRoot);
+
+        var sample = await fixture.DbContext.RegulatoryDataSnapshots.SingleAsync(s =>
+            s.ParserVersion == MinnesotaPulsePartialSampleSeed.ParserVersion);
+        Assert.Equal(RegulatorySnapshotStatuses.PendingReview, sample.Status);
+        Assert.Equal(RegulatorySnapshotStatuses.Approved, baseline.Status);
+        Assert.Equal(269, await fixture.DbContext.RegulatoryLicensees.CountAsync(l => l.SnapshotId == sample.Id));
+        Assert.False(await fixture.DbContext.RegulatoryFirms.AnyAsync(f => f.SnapshotId == sample.Id));
+        Assert.False(await fixture.DbContext.RegulatoryFirmLicenseeAffiliations.AnyAsync(f => f.SnapshotId == sample.Id));
+        var mixed = await fixture.DbContext.RegulatoryLicensees.Where(l =>
+            l.SnapshotId == sample.Id && (l.LicenseNumber == "20035732" || l.LicenseNumber == "40402336")).ToListAsync();
+        Assert.Equal("Inactive", mixed.Single(l => l.LicenseNumber == "20035732").LicenseStatus);
+        Assert.Equal("Active", mixed.Single(l => l.LicenseNumber == "40402336").LicenseStatus);
+        Assert.All(mixed, l => Assert.Equal("Parsons, Kimberly Jean", l.Name));
+
+        var stats = await new RegulatoryStatisticsService(fixture.DbContext).GetAsync("Minnesota", sample.Id);
+        Assert.Equal(baseline.Id, stats.Baseline!.Id);
+        Assert.Equal(sample.Id, stats.Incoming!.Id);
+        Assert.Equal(269, stats.Professions.Sum(r => r.Collected));
+        Assert.Equal(57, stats.Statuses.Single(r => r.Kind == "Licensees" && r.Status == "Active").Collected);
+        Assert.Equal(212, stats.Statuses.Single(r => r.Kind == "Licensees" && r.Status == "Inactive").Collected);
+        Assert.Equal(14, stats.Professions.Sum(r => r.Current));
+        Assert.False(RegulatoryRoster.HasBulkProvider("Minnesota"));
+    }
+
+    [Fact]
+    public async Task MinnesotaPartialSample_InvalidEvidenceDoesNotPersistAnySnapshot()
+    {
+        await using var fixture = await SeedFixture.CreateAsync(seedCaptureData: false);
+        var root = Path.Combine(Path.GetTempPath(), $"mn-sample-test-{Guid.NewGuid():N}");
+        var folder = Path.Combine(root, "docs", "MINNESOTA", "XLXS");
+        Directory.CreateDirectory(folder);
+        var target = Path.Combine(folder, MinnesotaPulsePartialSampleSeed.FileName);
+        try
+        {
+            var source = Path.Combine(fixture.WorkspaceRoot, "docs", "MINNESOTA", "XLXS", MinnesotaPulsePartialSampleSeed.FileName);
+            var json = await File.ReadAllTextAsync(source);
+            await File.WriteAllTextAsync(target, json.Replace("\"profileCount\": 221", "\"profileCount\": 220", StringComparison.Ordinal));
+            await Assert.ThrowsAsync<InvalidDataException>(() => MinnesotaPulsePartialSampleSeed.SeedAsync(fixture.DbContext, root));
+            Assert.False(await fixture.DbContext.RegulatoryDataSnapshots.AnyAsync(s => s.State == "Minnesota"));
+        }
+        finally
+        {
+            File.Delete(target);
+            Directory.Delete(folder);
+            Directory.Delete(Path.GetDirectoryName(folder)!);
+            Directory.Delete(Path.Combine(root, "docs"));
+            Directory.Delete(root);
+        }
     }
 
     [Fact]

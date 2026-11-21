@@ -1,0 +1,17 @@
+@baseUrl = http://localhost:5000
+@adminCookie = replace-with-your-local-admin-session-cookie
+
+### Last completed capture (404 until a complete capture is imported)
+GET {{baseUrl}}/admin/mississippi-bulk/exports/mississippi-mrec-capture.zip
+Cookie: Lms.Web.Auth={{adminCookie}}
+
+### Last completed acquisition manifest
+GET {{baseUrl}}/admin/mississippi-bulk/exports/manifest.json
+Cookie: Lms.Web.Auth={{adminCookie}}
+
+### Unknown export returns 404 to an authenticated administrator
+GET {{baseUrl}}/admin/mississippi-bulk/exports/unknown.json
+Cookie: Lms.Web.Auth={{adminCookie}}
+
+### Anonymous access requires administrator sign-in
+GET {{baseUrl}}/admin/mississippi-bulk/exports/manifest.json

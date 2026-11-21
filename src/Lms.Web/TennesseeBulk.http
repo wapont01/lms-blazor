@@ -1,0 +1,17 @@
+@baseUrl = http://127.0.0.1:5000
+@adminCookie = replace-with-current-admin-session-cookie
+
+### Original verified capture from the last completed manual import
+GET {{baseUrl}}/admin/tennessee-bulk/exports/tennessee-verify-capture.zip
+Cookie: Lms.Web.Auth={{adminCookie}}
+
+### Acquisition manifest
+GET {{baseUrl}}/admin/tennessee-bulk/exports/manifest.json
+Cookie: Lms.Web.Auth={{adminCookie}}
+
+### Unknown export returns 404 Problem Details
+GET {{baseUrl}}/admin/tennessee-bulk/exports/unknown.json
+Cookie: Lms.Web.Auth={{adminCookie}}
+
+### Anonymous request is challenged by admin authorization
+GET {{baseUrl}}/admin/tennessee-bulk/exports/manifest.json

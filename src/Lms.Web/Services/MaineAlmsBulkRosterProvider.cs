@@ -168,9 +168,8 @@ public sealed class MaineAlmsBulkRosterProvider : IBulkRosterProvider, IBulkRost
                 }
                 if (!response.IsSuccessStatusCode)
                 {
-                    var status = response.StatusCode;
-                    response.Dispose();
-                    throw new HttpRequestException("Maine ALMS request failed.", null, status);
+                    try { CollectionRequestRecovery.EnsureSuccess(response, "Maine"); }
+                    finally { response.Dispose(); }
                 }
                 return response;
             }

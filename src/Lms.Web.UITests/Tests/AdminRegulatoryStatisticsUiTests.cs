@@ -10,9 +10,56 @@ namespace Lms.Web.UITests.Tests;
 public sealed class AdminRegulatoryStatisticsUiTests(WebHostFixture fixture) : IClassFixture<WebHostFixture>
 {
     [UiFact]
+    public async Task DirectoryAndStatisticsStartWithoutASelectedStateAndCanClearSelection()
+    {
+        await using var context = await fixture.CreateBrowserContextAsync();
+        var page = await context.NewPageAsync();
+        await LoginAsync(page, "admin@wlr.com", "Admin123!");
+
+        foreach (var (route, label) in new[]
+        {
+            ("regulatory-directory", "Bulk roster state"),
+            ("regulatory-statistics", "Statistics state")
+        })
+        {
+            await page.GotoAsync($"{fixture.BaseUrl}/admin/{route}");
+            var selection = page.GetByLabel(label, new() { Exact = true });
+            await Assertions.Expect(selection).ToHaveValueAsync("");
+            await Assertions.Expect(selection.Locator("option:checked")).ToHaveTextAsync("Select state");
+            var collector = page.GetByRole(AriaRole.Region, new() { Name = "Florida bulk collection", Exact = true });
+            var history = page.GetByRole(AriaRole.Region, new() { Name = "Florida roster history", Exact = true });
+            var comparison = page.GetByRole(AriaRole.Region, new() { Name = "Comparison scope", Exact = true });
+            var progress = page.GetByRole(AriaRole.Region, new() { Name = "Live collection progress", Exact = true });
+            await Assertions.Expect(collector).ToHaveCountAsync(0);
+            await Assertions.Expect(history).ToHaveCountAsync(0);
+            await Assertions.Expect(comparison).ToHaveCountAsync(0);
+            await Assertions.Expect(progress).ToHaveCountAsync(0);
+
+            await selection.SelectOptionAsync("Florida");
+            await Assertions.Expect(collector).ToBeVisibleAsync();
+            if (route == "regulatory-statistics")
+                await Assertions.Expect(comparison).ToBeVisibleAsync();
+            else
+                await Assertions.Expect(history).ToBeVisibleAsync();
+
+            await selection.SelectOptionAsync("");
+            await Assertions.Expect(selection).ToHaveValueAsync("");
+            await Assertions.Expect(collector).ToHaveCountAsync(0);
+            await Assertions.Expect(history).ToHaveCountAsync(0);
+            await Assertions.Expect(comparison).ToHaveCountAsync(0);
+            await Assertions.Expect(progress).ToHaveCountAsync(0);
+            await page.WaitForTimeoutAsync(16_000);
+            await Assertions.Expect(comparison).ToHaveCountAsync(0);
+            await Assertions.Expect(page.GetByRole(AriaRole.Alert)).ToHaveCountAsync(0);
+        }
+    }
+
+    [UiFact]
     public async Task MontanaUsesManualCsvUploadAndComparesPreviousWithCurrent()
     {
-        var path = Path.Combine(Path.GetTempPath(), $"montana-ui-{Guid.NewGuid():N}.csv");
+        var folder = Path.Combine(Path.GetTempPath(), $"montana-ui-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(folder);
+        var path = Path.Combine(folder, "realty-regulation-licenses.csv");
         try
         {
             await using var context = await fixture.CreateBrowserContextAsync();
@@ -20,18 +67,15 @@ public sealed class AdminRegulatoryStatisticsUiTests(WebHostFixture fixture) : I
             await LoginAsync(page, "admin@wlr.com", "Admin123!");
             await page.GotoAsync($"{fixture.BaseUrl}/admin/regulatory-directory?state=Montana");
             var collector = page.GetByRole(AriaRole.Region, new() { Name = "Montana bulk collection", Exact = true });
-            await Assertions.Expect(collector.Locator("button")).ToHaveCountAsync(1);
-            await Assertions.Expect(collector).ToContainTextAsync("CAPTCHA");
+            await Assertions.Expect(collector.Locator("input[webkitdirectory]")).ToHaveCountAsync(1);
             var header = "License Number,License Type,Status,Expiration Date,Business Name,Last Name,First Name,City,State,Zip\n";
             await File.WriteAllTextAsync(path, header + "RRE-BRO-LIC-123,Broker License,Active,10/31/2027,,Test,Montana,HELENA,MT,59601\n");
-            await collector.Locator("input[type=file]").SetInputFilesAsync(path);
-            await collector.GetByRole(AriaRole.Button, new() { Name = "Import roster", Exact = true }).ClickAsync();
-            await Assertions.Expect(collector.GetByRole(AriaRole.Status)).ToContainTextAsync("Completed", new() { Timeout = 30_000 });
+            await collector.Locator("input[type=file]").SetInputFilesAsync(folder);
+            await Assertions.Expect(collector.GetByRole(AriaRole.Table)).ToContainTextAsync("Manually uploaded and validated", new() { Timeout = 30_000 });
             await Assertions.Expect(collector.Locator("input[type=file]")).ToBeEnabledAsync(new() { Timeout = 30_000 });
             await File.WriteAllTextAsync(path, header + "RRE-BRO-LIC-123,Broker License,Inactive,10/31/2027,,Test,Montana,HELENA,MT,59601\n"
                 + "RRE-RBS-LIC-456,Salesperson License,Active,10/31/2027,,Other,Montana,HELENA,MT,59601\n");
-            await collector.Locator("input[type=file]").SetInputFilesAsync(path);
-            await collector.GetByRole(AriaRole.Button, new() { Name = "Import roster", Exact = true }).ClickAsync();
+            await collector.Locator("input[type=file]").SetInputFilesAsync(folder);
             await Assertions.Expect(collector.GetByRole(AriaRole.Alert)).ToHaveCountAsync(0);
             await Assertions.Expect(page.GetByRole(AriaRole.Region, new() { Name = "Montana roster history", Exact = true })).ToContainTextAsync("2 licensees", new() { Timeout = 30_000 });
             await page.GotoAsync($"{fixture.BaseUrl}/admin/regulatory-statistics");
@@ -41,9 +85,9 @@ public sealed class AdminRegulatoryStatisticsUiTests(WebHostFixture fixture) : I
             await Assertions.Expect(comparison).ToContainTextAsync("Status changes");
             await Assertions.Expect(comparison.Locator(".summary-metrics strong")).ToHaveTextAsync(new[] { "1", "2", "1", "1", "0", "0" });
             await Assertions.Expect(page.GetByRole(AriaRole.Region, new() { Name = "Montana bulk collection", Exact = true })
-                .Locator("button")).ToHaveCountAsync(1);
+                .Locator("input[webkitdirectory]")).ToHaveCountAsync(1);
         }
-        finally { File.Delete(path); }
+        finally { Directory.Delete(folder, true); }
     }
 
     [UiFact]
@@ -89,7 +133,7 @@ public sealed class AdminRegulatoryStatisticsUiTests(WebHostFixture fixture) : I
                 await Assertions.Expect(page.GetByLabel("Bulk roster state", new() { Exact = true })).ToHaveValueAsync(state);
                 var collector = page.GetByRole(AriaRole.Region, new() { Name = state + " bulk collection", Exact = true });
                 await Assertions.Expect(collector.GetByRole(AriaRole.Button)).ToHaveCountAsync(1);
-                await Assertions.Expect(collector.GetByRole(AriaRole.Button, new() { Name = "Collect now", Exact = true })).ToBeEnabledAsync();
+                await Assertions.Expect(collector.GetByRole(AriaRole.Button, new() { Name = "Auto Collect", Exact = true })).ToBeEnabledAsync();
                 await Assertions.Expect(collector).ToContainTextAsync("Disabled");
                 var audit = new AuditLogService(db);
                 var roster = new RosterRegistrationService(db, new UserAccountService(db, audit),
@@ -136,7 +180,7 @@ public sealed class AdminRegulatoryStatisticsUiTests(WebHostFixture fixture) : I
             await page.GotoAsync($"{fixture.BaseUrl}/admin/regulatory-statistics");
             await page.GetByLabel("Statistics state", new() { Exact = true }).SelectOptionAsync("Nevada");
             var collector = page.GetByRole(AriaRole.Region, new() { Name = "Nevada bulk collection", Exact = true });
-            await Assertions.Expect(collector.GetByRole(AriaRole.Button, new() { Name = "Collect data", Exact = true })).ToBeEnabledAsync();
+            await Assertions.Expect(collector.GetByRole(AriaRole.Button, new() { Name = "Auto Collect", Exact = true })).ToBeEnabledAsync();
             await Assertions.Expect(collector.GetByRole(AriaRole.Button)).ToHaveCountAsync(1);
             var lookup = page.GetByRole(AriaRole.Region, new() { Name = "Nevada license lookup", Exact = true });
             await lookup.GetByLabel("Nevada name or license", new() { Exact = true }).FillAsync("s.ui123");
@@ -187,7 +231,7 @@ public sealed class AdminRegulatoryStatisticsUiTests(WebHostFixture fixture) : I
         await Assertions.Expect(nevadaCadence).ToContainTextAsync("Active Licensee Lists PORTAL.txt");
         // The link is inside <details>; an interactive re-render can collapse it, so check the anchor directly.
         await Assertions.Expect(nevadaCadence.Locator("a")).ToHaveAttributeAsync("href",
-            "https://red.nv.gov/Content/Administration/Active_Licensee_Lists/");
+            NevadaNredBulkImportService.SourceUrl);
         await Assertions.Expect(schedules.GetByLabel("Colorado publication cadence", new() { Exact = true }).Locator("summary"))
             .ToContainTextAsync("Not verified");
         await Assertions.Expect(schedules.GetByLabel("Texas publication cadence", new() { Exact = true }).Locator("summary"))
@@ -284,6 +328,7 @@ public sealed class AdminRegulatoryStatisticsUiTests(WebHostFixture fixture) : I
             var page = await context.NewPageAsync();
             await LoginAsync(page, "admin@wlr.com", "Admin123!");
             await page.GotoAsync($"{fixture.BaseUrl}/admin/regulatory-statistics");
+            await page.GetByLabel("Statistics state", new() { Exact = true }).SelectOptionAsync("Florida");
             var scope = page.GetByRole(AriaRole.Region, new() { Name = "Comparison scope", Exact = true });
             await Assertions.Expect(scope).ToContainTextAsync("Previous synthetic roster");
             await Assertions.Expect(scope).ToContainTextAsync("Current synthetic roster");
@@ -292,6 +337,7 @@ public sealed class AdminRegulatoryStatisticsUiTests(WebHostFixture fixture) : I
             await Assertions.Expect(page.GetByRole(AriaRole.Region, new() { Name = "Record comparison", Exact = true }))
                 .ToContainTextAsync("Previous and current roster");
             await page.GotoAsync($"{fixture.BaseUrl}/admin/regulatory-directory");
+            await page.GetByLabel("Bulk roster state", new() { Exact = true }).SelectOptionAsync("Florida");
             var snapshotsCard = page.GetByRole(AriaRole.Region, new() { Name = "Regulatory snapshots", Exact = true });
             await Assertions.Expect(snapshotsCard).ToContainTextAsync("Select a state to view its snapshots.");
             await Assertions.Expect(snapshotsCard.Locator("tbody tr")).ToHaveCountAsync(0);
@@ -313,6 +359,7 @@ public sealed class AdminRegulatoryStatisticsUiTests(WebHostFixture fixture) : I
             await Assertions.Expect(history).ToContainTextAsync("Roster restored.");
             await Assertions.Expect(history.Locator("tr").Filter(new() { HasText = previous.Id.ToString() })).ToContainTextAsync("Current roster");
             await page.GotoAsync($"{fixture.BaseUrl}/admin/regulatory-statistics");
+            await page.GetByLabel("Statistics state", new() { Exact = true }).SelectOptionAsync("Florida");
             await Assertions.Expect(scope).ToContainTextAsync("Previous synthetic roster");
             var currentSource = page.Locator("dt").Filter(new() { HasText = "Current roster" }).Locator("xpath=following-sibling::dd[1]");
             await Assertions.Expect(currentSource).ToContainTextAsync("Previous synthetic roster");
@@ -331,6 +378,7 @@ public sealed class AdminRegulatoryStatisticsUiTests(WebHostFixture fixture) : I
         var page = await context.NewPageAsync();
         await LoginAsync(page, "admin@wlr.com", "Admin123!");
         await page.GotoAsync($"{fixture.BaseUrl}/admin/regulatory-statistics");
+        await page.GetByLabel("Statistics state", new() { Exact = true }).SelectOptionAsync("Florida");
         var selection = page.GetByRole(AriaRole.Region, new() { Name = "Statistics selection", Exact = true });
         await Assertions.Expect(selection.GetByRole(AriaRole.Combobox)).ToHaveCountAsync(1);
         await Assertions.Expect(selection.GetByRole(AriaRole.Button)).ToHaveCountAsync(0);
@@ -346,7 +394,7 @@ public sealed class AdminRegulatoryStatisticsUiTests(WebHostFixture fixture) : I
         await Assertions.Expect(bulk).Not.ToContainTextAsync("bytes");
         await Assertions.Expect(bulk.GetByRole(AriaRole.Columnheader, new() { Name = "Size", Exact = true })).ToHaveCountAsync(0);
         await Assertions.Expect(bulk.GetByRole(AriaRole.Link, new() { Name = "Lookup for individual verification", Exact = true })).ToHaveCountAsync(0);
-        var action = bulk.GetByRole(AriaRole.Button, new() { Name = "Collect now", Exact = true });
+        var action = bulk.GetByRole(AriaRole.Button, new() { Name = "Auto Collect", Exact = true });
         await Assertions.Expect(action).ToBeEnabledAsync();
         await Assertions.Expect(bulk.GetByRole(AriaRole.Button)).ToHaveCountAsync(1);
         var collectBounds = await action.BoundingBoxAsync();
@@ -389,6 +437,7 @@ public sealed class AdminRegulatoryStatisticsUiTests(WebHostFixture fixture) : I
         await Assertions.Expect(page.GetByRole(AriaRole.Region, new() { Name = "Live collection progress", Exact = true }))
             .ToContainTextAsync("No live collection feed is configured for Alaska");
         await page.GotoAsync($"{fixture.BaseUrl}/admin/regulatory-directory");
+        await page.GetByLabel("Bulk roster state", new() { Exact = true }).SelectOptionAsync("Florida");
         await Assertions.Expect(bulk).ToBeVisibleAsync();
         await Assertions.Expect(page.GetByRole(AriaRole.Heading, new() { Name = "Other sources: import normalized snapshot", Exact = true })).ToBeVisibleAsync();
         await using var denied = await fixture.CreateBrowserContextAsync();
@@ -540,7 +589,7 @@ public sealed class AdminRegulatoryStatisticsUiTests(WebHostFixture fixture) : I
             await page.GetByLabel("Statistics state", new() { Exact = true }).SelectOptionAsync("Texas");
             var bulk = page.GetByRole(AriaRole.Region, new() { Name = "Texas bulk collection", Exact = true });
             await Assertions.Expect(bulk).ToBeVisibleAsync();
-            await Assertions.Expect(bulk.GetByRole(AriaRole.Button, new() { Name = "Collect now", Exact = true })).ToBeEnabledAsync();
+            await Assertions.Expect(bulk.GetByRole(AriaRole.Button, new() { Name = "Auto Collect", Exact = true })).ToBeEnabledAsync();
             await Assertions.Expect(bulk.GetByRole(AriaRole.Link, new() { Name = "Texas Real Estate Commission - bulk downloads" }))
                 .ToHaveAttributeAsync("href", "https://www.trec.texas.gov/public/high-value-data-sets");
             await Assertions.Expect(bulk).Not.ToContainTextAsync("bytes");
@@ -608,8 +657,8 @@ public sealed class AdminRegulatoryStatisticsUiTests(WebHostFixture fixture) : I
             await Assertions.Expect(bulk).ToContainTextAsync("The examinee list is separate and excluded.");
             await Assertions.Expect(bulk).Not.ToContainTextAsync("Education information only");
             await Assertions.Expect(bulk).Not.ToContainTextAsync("bytes");
-            await Assertions.Expect(bulk.GetByRole(AriaRole.Button, new() { Name = "Collect now", Exact = true })).ToBeEnabledAsync();
-            var action = bulk.GetByRole(AriaRole.Button, new() { Name = "Collect now", Exact = true });
+            await Assertions.Expect(bulk.GetByRole(AriaRole.Button, new() { Name = "Auto Collect", Exact = true })).ToBeEnabledAsync();
+            var action = bulk.GetByRole(AriaRole.Button, new() { Name = "Auto Collect", Exact = true });
             await Assertions.Expect(action).ToBeEnabledAsync();
             await Assertions.Expect(bulk.GetByRole(AriaRole.Button)).ToHaveCountAsync(1);
             var comparison = page.GetByRole(AriaRole.Region, new() { Name = "Record comparison", Exact = true });
@@ -648,19 +697,62 @@ public sealed class AdminRegulatoryStatisticsUiTests(WebHostFixture fixture) : I
 
     private async Task LoginAsync(IPage page, string email, string password)
     {
-        await page.GotoAsync($"{fixture.BaseUrl}/login");
-        var form = page.Context.APIRequest.CreateFormData();
-        form.Set("email", email);
-        form.Set("password", password);
-        form.Set("returnUrl", "/admin/regulatory-statistics");
-        var response = await page.Context.APIRequest.PostAsync($"{fixture.BaseUrl}/auth/login", new() { Form = form });
-        if (response.Status == 429)
-        {
-            await Task.Delay(TimeSpan.FromMinutes(1));
-            response = await page.Context.APIRequest.PostAsync($"{fixture.BaseUrl}/auth/login", new() { Form = form });
-        }
-        Assert.True(response.Ok && !response.Url.Contains("/login", StringComparison.Ordinal),
-            $"Test sign-in failed: {response.Status} {response.Url}");
-        await page.GotoAsync($"{fixture.BaseUrl}/admin/regulatory-statistics");
+        await fixture.SignInAsync(page, email, password, "/admin/regulatory-statistics");
     }
+}
+
+public sealed class MassachusettsArchivedSourceStatisticsUiTests(MassachusettsStatsWebHostFixture fixture)
+    : IClassFixture<MassachusettsStatsWebHostFixture>
+{
+    [UiFact]
+    public async Task ArchivedSourceStatisticsAreVisibleBeforeImport()
+    {
+        await using var context = await fixture.CreateBrowserContextAsync();
+        var page = await context.NewPageAsync();
+        await fixture.SignInAsync(page, "admin@wlr.com", "Admin123!", "/admin/regulatory-statistics");
+        await page.GotoAsync($"{fixture.BaseUrl}/admin/regulatory-statistics?state=Massachusetts");
+
+        await Assertions.Expect(page.GetByLabel("Statistics state", new() { Exact = true }))
+            .ToHaveValueAsync("Massachusetts");
+        var capture = page.GetByRole(AriaRole.Region, new() { Name = "Massachusetts captured source statistics", Exact = true });
+        await Assertions.Expect(capture).ToBeVisibleAsync();
+        await Assertions.Expect(capture).ToContainTextAsync("Partial search capture, not statewide totals.");
+        await Assertions.Expect(capture).ToContainTextAsync("254,540");
+        await Assertions.Expect(capture).ToContainTextAsync("254,535");
+        await Assertions.Expect(capture).ToContainTextAsync("117,493");
+        await Assertions.Expect(capture).ToContainTextAsync("100 of 100");
+        await Assertions.Expect(capture).ToContainTextAsync("have not been imported into the LMS");
+
+        await capture.GetByText("Additional captured license types", new() { Exact = true }).ClickAsync();
+        var additionalTypes = capture.GetByRole(AriaRole.Table,
+            new() { Name = "Massachusetts additional captured license types", Exact = true });
+        await Assertions.Expect(additionalTypes).ToContainTextAsync("12,056");
+        await Assertions.Expect(additionalTypes).ToContainTextAsync("5,683");
+        await Assertions.Expect(additionalTypes).ToContainTextAsync("3,614");
+
+        await capture.GetByText("Captured rows by source status", new() { Exact = true }).ClickAsync();
+        await Assertions.Expect(capture.GetByRole(AriaRole.Table,
+            new() { Name = "Massachusetts captured rows by source status", Exact = true }))
+            .ToContainTextAsync("103,351");
+    }
+}
+
+public sealed class MassachusettsStatsWebHostFixture : IAsyncLifetime
+{
+    private readonly WebHostFixture _host = new();
+
+    public string BaseUrl => _host.BaseUrl;
+
+    public Task<IBrowserContext> CreateBrowserContextAsync() => _host.CreateBrowserContextAsync();
+
+    public Task SignInAsync(IPage page, string email, string password, string returnUrl) =>
+        _host.SignInAsync(page, email, password, returnUrl);
+
+    public Task InitializeAsync()
+    {
+        _host.SkipRegulatoryCapturesBeforeStartup();
+        return _host.InitializeAsync();
+    }
+
+    public Task DisposeAsync() => _host.DisposeAsync();
 }

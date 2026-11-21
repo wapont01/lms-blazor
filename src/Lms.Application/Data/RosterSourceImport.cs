@@ -14,10 +14,11 @@ public sealed record RosterImportEvidence(string File, string Sha256, string Cov
 public sealed record RosterImportResult(string State, Guid SnapshotId, bool Imported, int Individuals, int Firms,
     int Affiliations, string Status, IReadOnlyList<RosterImportEvidence> Evidence);
 public sealed record RosterImportRecord(string State, string Number, string Name, string Type, string Status,
-    bool Business, DateOnly? Issued, DateOnly? Expires, string RelatedNumber, string RelatedName);
+    bool Business, DateOnly? Issued, DateOnly? Expires, string RelatedNumber, string RelatedName,
+    string? Level = null, bool BicEligible = false);
 public sealed record RosterImportBatch(string State, string SourceUrl, DateTime CapturedAt, string Fingerprint,
     IReadOnlyList<RosterImportRecord> Records, IReadOnlyList<RosterImportEvidence> Evidence,
-    IReadOnlyList<RosterImportRelationship>? Relationships = null);
+    IReadOnlyList<RosterImportRelationship>? Relationships = null, string? SourceName = null);
 public sealed record RosterImportRelationship(string FirmNumber, string PersonNumber, string PersonType, DateOnly? EffectiveDate);
 
 public static class RosterSourceImport
@@ -25,9 +26,13 @@ public static class RosterSourceImport
     private const string Version = "canonical-roster-v1";
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
 
-    public static List<RosterImportBatch> Prepare(string rosterRoot, IReadOnlyList<RosterImportSource>? sources = null)
+    public static List<RosterImportBatch> Prepare(string rosterRoot, IReadOnlyList<RosterImportSource>? sources = null,
+        string? stateFilter = null)
     {
         sources ??= RosterImportSources.Remaining;
+        if (stateFilter is not null)
+            sources = sources.Where(source => source.Jurisdiction == "multi-state"
+                || string.Equals(source.Jurisdiction, stateFilter, StringComparison.OrdinalIgnoreCase)).ToArray();
         var catalog = RosterSourceTable.Read(Path.Combine(rosterRoot, "source-catalog.csv")).ToList();
         var records = new Dictionary<string, List<RosterImportRecord>>(StringComparer.Ordinal);
         var evidence = new Dictionary<string, List<RosterImportEvidence>>(StringComparer.Ordinal);
@@ -64,6 +69,8 @@ public static class RosterSourceImport
             {
                 rowNumber++;
                 var state = source.Jurisdiction == "multi-state" ? Required(row, "State") : source.Jurisdiction;
+                if (stateFilter is not null && !string.Equals(state, stateFilter, StringComparison.OrdinalIgnoreCase))
+                    continue;
                 if (!DevelopmentCourseCatalog.States.Contains(state) && state != "Puerto Rico")
                     throw new InvalidDataException($"Unsupported source jurisdiction: {state}");
                 if (!records.ContainsKey(state))
@@ -194,10 +201,11 @@ public static class RosterSourceImport
             .FirstOrDefault(group => group.Count() > 1);
         if (duplicateFirms is not null)
             throw new InvalidDataException($"Distinct business records share a license number in {batch.State}; resolve before import.");
-        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        await using var transaction = db.Database.CurrentTransaction is null
+            ? await db.Database.BeginTransactionAsync(ct) : null;
         var snapshot = new RegulatoryDataSnapshot
         {
-            State = batch.State, SourceName = $"{batch.State} commission capture; see canonical roster manifest",
+            State = batch.State, SourceName = batch.SourceName ?? $"{batch.State} commission capture; see canonical roster manifest",
             SourceUrl = batch.SourceUrl, RetrievedAtUtc = batch.CapturedAt, ParserVersion = parser,
             Status = approveInterim ? RegulatorySnapshotStatuses.Approved : RegulatorySnapshotStatuses.PendingReview,
             ReviewedAtUtc = approveInterim ? DateTime.UtcNow : null
@@ -228,6 +236,7 @@ public static class RosterSourceImport
                     {
                         SnapshotId = snapshot.Id, State = record.State, LicenseNumber = record.Number, Name = record.Name,
                         LicenseType = record.Type, LicenseStatus = Null(record.Status), LicenseIssuedDate = record.Issued,
+                        LicenseLevel = record.Level, IsBicEligible = record.BicEligible,
                         OriginalLicenseDate = record.Issued, LicenseRenewalDate = record.Expires,
                         RelatedLicenseNumber = Null(record.RelatedNumber), RelatedLicenseName = Null(record.RelatedName)
                     };
@@ -282,7 +291,7 @@ public static class RosterSourceImport
             }, JsonOptions)
         });
         await db.SaveChangesAsync(ct);
-        await transaction.CommitAsync(ct);
+        if (transaction is not null) await transaction.CommitAsync(ct);
         db.ChangeTracker.Clear();
         return new(batch.State, snapshot.Id, true, people, firms, edgeKeys.Count, snapshot.Status, batch.Evidence);
     }
@@ -386,6 +395,17 @@ public static class RosterSourceImport
             source.Kind == "Ohio" ? Value(row, "Primary License: Name") :
                 Value(row, "EmployerLicNumber", "EmployerLicenseNumber", "ParentFirmLicenseNumber"),
             source.Kind == "Ohio" ? "" : Value(row, "EmployerLegalName", "EmployerName"));
+        if (source.Jurisdiction == "North Carolina")
+        {
+            var level = Value(row, "LicenseLevel");
+            var eligible = Value(row, "BicEligible");
+            if (level.Length is 0 or > 20 || eligible is not ("Yes" or "No"))
+            {
+                exclusion = "Missing or invalid published level or BIC eligibility; source retained for review";
+                return null;
+            }
+            record = record with { Level = Null(level), BicEligible = eligible == "Yes" };
+        }
         if (record.RelatedNumber.Length > 40 || record.RelatedName.Length > 160)
         {
             warning = "Published affiliation reference exceeds schema; reference retained in source, not truncated or linked";

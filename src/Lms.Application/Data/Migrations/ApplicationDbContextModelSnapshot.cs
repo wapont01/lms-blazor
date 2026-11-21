@@ -1514,6 +1514,61 @@ namespace Lms.Application.Data.Migrations
                     b.ToTable("Refunds");
                 });
 
+            modelBuilder.Entity("Lms.Domain.Entities.NewMexicoRosterFirm", b =>
+                {
+                    b.Property<Guid>("SnapshotId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("FirmId")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("SnapshotId", "FirmId");
+
+                    b.HasIndex("FirmId");
+
+                    b.ToTable("NewMexicoRosterFirms", (string)null);
+                });
+
+            modelBuilder.Entity("Lms.Domain.Entities.NewMexicoRosterLicensee", b =>
+                {
+                    b.Property<Guid>("SnapshotId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("LicenseeId")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("SnapshotId", "LicenseeId");
+
+                    b.HasIndex("LicenseeId");
+
+                    b.ToTable("NewMexicoRosterLicensees", (string)null);
+                });
+
+            modelBuilder.Entity("Lms.Domain.Entities.NewMexicoRosterSnapshot", b =>
+                {
+                    b.Property<Guid>("SnapshotId")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("SnapshotId");
+
+                    b.ToTable("NewMexicoRosterSnapshots", (string)null);
+                });
+
+            modelBuilder.Entity("Lms.Domain.Entities.NewMexicoRosterSource", b =>
+                {
+                    b.Property<Guid>("SnapshotId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("SourceRecordId")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("SnapshotId", "SourceRecordId");
+
+                    b.HasIndex("SourceRecordId");
+
+                    b.ToTable("NewMexicoRosterSources", (string)null);
+                });
+
             modelBuilder.Entity("Lms.Domain.Entities.RegulatoryDataSnapshot", b =>
                 {
                     b.Property<Guid>("Id")
@@ -2905,6 +2960,60 @@ namespace Lms.Application.Data.Migrations
                     b.Navigation("Learner");
 
                     b.Navigation("PaymentTransaction");
+                });
+
+            modelBuilder.Entity("Lms.Domain.Entities.NewMexicoRosterFirm", b =>
+                {
+                    b.HasOne("Lms.Domain.Entities.RegulatoryFirm", null)
+                        .WithMany()
+                        .HasForeignKey("FirmId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Lms.Domain.Entities.NewMexicoRosterSnapshot", null)
+                        .WithMany()
+                        .HasForeignKey("SnapshotId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Lms.Domain.Entities.NewMexicoRosterLicensee", b =>
+                {
+                    b.HasOne("Lms.Domain.Entities.RegulatoryLicensee", null)
+                        .WithMany()
+                        .HasForeignKey("LicenseeId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Lms.Domain.Entities.NewMexicoRosterSnapshot", null)
+                        .WithMany()
+                        .HasForeignKey("SnapshotId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Lms.Domain.Entities.NewMexicoRosterSnapshot", b =>
+                {
+                    b.HasOne("Lms.Domain.Entities.RegulatoryDataSnapshot", null)
+                        .WithMany()
+                        .HasForeignKey("SnapshotId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Lms.Domain.Entities.NewMexicoRosterSource", b =>
+                {
+                    b.HasOne("Lms.Domain.Entities.RegulatorySourceRecord", null)
+                        .WithMany()
+                        .HasForeignKey("SourceRecordId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Lms.Domain.Entities.NewMexicoRosterSnapshot", null)
+                        .WithMany()
+                        .HasForeignKey("SnapshotId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("Lms.Domain.Entities.PurchaseLine", b =>

@@ -1,5 +1,7 @@
 using System.Globalization;
 using System.IO.Compression;
+using System.Security.Cryptography;
+using System.Text;
 using System.Xml.Linq;
 using Lms.Domain.Entities;
 using Microsoft.EntityFrameworkCore;
@@ -13,6 +15,7 @@ public static class NewHampshireOplcCaptureSeed
     private const string SourceUrl = "https://www.oplc.nh.gov/list-oplc-licensees-and-their-license-types";
     private const string FileName = "real-estate-verification09212026.xlsx";
     private const string ParserVersion = "nh-oplc-real-estate-roster-v1-2026-09";
+    public const string BulkParserVersion = "nh-oplc-real-estate-roster-v1";
     private static readonly DateTime RetrievedAtUtc = new(2026, 9, 21, 0, 0, 0, DateTimeKind.Utc);
     private static readonly HashSet<string> IndividualLicenseTypes = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -65,14 +68,55 @@ public static class NewHampshireOplcCaptureSeed
             return;
         }
 
+        await ImportWorkbookAsync(dbContext, sourcePath, SourceName, SourceUrl, ParserVersion,
+            RetrievedAtUtc, RegulatorySnapshotStatuses.PendingReview, null, CancellationToken.None);
+    }
+
+    public static long CheckFile(string sourcePath)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(sourcePath);
+        var rows = ReadRecords(sourcePath).LongCount();
+        if (rows == 0)
+        {
+            throw new InvalidDataException("The New Hampshire OPLC roster contains no license records.");
+        }
+
+        return rows;
+    }
+
+    public static async Task<Guid> ImportBulkWorkbookAsync(ApplicationDbContext dbContext, string sourcePath,
+        DateTime retrievedAtUtc, CancellationToken cancellationToken = default, Action<long>? staged = null)
+    {
+        ArgumentNullException.ThrowIfNull(dbContext);
+        ArgumentException.ThrowIfNullOrWhiteSpace(sourcePath);
+        if (!File.Exists(sourcePath))
+        {
+            throw new FileNotFoundException("The New Hampshire OPLC real-estate roster workbook was not found.", sourcePath);
+        }
+
+        await using var workbook = File.OpenRead(sourcePath);
+        var contentHash = Convert.ToHexString(await SHA256.HashDataAsync(workbook, cancellationToken));
+        var idHash = SHA256.HashData(Encoding.UTF8.GetBytes(BulkParserVersion + ":" + contentHash));
+        var id = new Guid(idHash.AsSpan(0, 16));
+        var sourceName = $"{SourceName} ({Path.GetFileName(sourcePath)})";
+        return await ImportWorkbookAsync(dbContext, sourcePath, sourceName, SourceUrl, BulkParserVersion,
+            retrievedAtUtc, RegulatorySnapshotStatuses.Approved, id, cancellationToken, staged);
+    }
+
+    private static async Task<Guid> ImportWorkbookAsync(ApplicationDbContext dbContext, string sourcePath,
+        string sourceName, string sourceUrl, string parserVersion, DateTime retrievedAtUtc, string status,
+        Guid? snapshotId, CancellationToken cancellationToken, Action<long>? staged = null)
+    {
         var snapshot = new RegulatoryDataSnapshot
         {
+            Id = snapshotId ?? Guid.NewGuid(),
             State = State,
-            SourceName = SourceName,
-            SourceUrl = SourceUrl,
-            ParserVersion = ParserVersion,
-            RetrievedAtUtc = RetrievedAtUtc,
-            Status = RegulatorySnapshotStatuses.PendingReview
+            SourceName = sourceName,
+            SourceUrl = sourceUrl,
+            ParserVersion = parserVersion,
+            RetrievedAtUtc = retrievedAtUtc,
+            Status = status,
+            ActivatedAtUtc = status == RegulatorySnapshotStatuses.Approved ? DateTime.UtcNow : null
         };
         var licensees = new Dictionary<string, NewHampshireLicenseeBuilder>(StringComparer.OrdinalIgnoreCase);
         var firms = new Dictionary<string, NewHampshireFirmBuilder>(StringComparer.OrdinalIgnoreCase);
@@ -81,6 +125,7 @@ public static class NewHampshireOplcCaptureSeed
 
         foreach (var row in ReadRecords(sourcePath))
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (!row.LicenseStatus.StartsWith("Active", StringComparison.OrdinalIgnoreCase))
             {
                 continue;
@@ -172,13 +217,38 @@ public static class NewHampshireOplcCaptureSeed
 
         if (activeRowsMissingLicenseNumber > 0 || activeRowsMissingName > 0)
         {
-            snapshot.SourceName = $"{SourceName} ({activeRowsMissingLicenseNumber} missing license number; {activeRowsMissingName} missing name)";
+            snapshot.SourceName = $"{sourceName} ({activeRowsMissingLicenseNumber} missing license number; {activeRowsMissingName} missing name)";
         }
 
+        if (snapshotId is { } existingId)
+        {
+            var existing = await dbContext.RegulatoryDataSnapshots.SingleOrDefaultAsync(
+                candidate => candidate.Id == existingId, cancellationToken);
+            if (existing is not null)
+            {
+                if (existing.State != State
+                    || existing.ParserVersion != parserVersion
+                    || existing.SourceUrl != sourceUrl
+                    || (existing.Status != status
+                        && !(parserVersion == BulkParserVersion && existing.Status == RegulatorySnapshotStatuses.PendingReview))
+                    || await dbContext.RegulatoryLicensees.CountAsync(record => record.SnapshotId == existingId, cancellationToken) != licensees.Count
+                    || await dbContext.RegulatoryFirms.CountAsync(record => record.SnapshotId == existingId, cancellationToken) != firms.Count)
+                {
+                    throw new InvalidDataException("Existing New Hampshire snapshot does not match the validated roster workbook.");
+                }
+
+                return existingId;
+            }
+        }
+
+        await using var transaction = await dbContext.Database.BeginTransactionAsync(cancellationToken);
         dbContext.RegulatoryDataSnapshots.Add(snapshot);
         dbContext.RegulatoryLicensees.AddRange(licensees.Values.Select(builder => builder.Build()));
         dbContext.RegulatoryFirms.AddRange(firms.Values.Select(builder => builder.Firm));
-        await dbContext.SaveChangesAsync();
+        await dbContext.SaveChangesAsync(cancellationToken);
+        await Lms.Application.Services.BulkRosterPublicationGuard.CommitAsync(dbContext, transaction, snapshot.Id, cancellationToken);
+        staged?.Invoke(licensees.Count + firms.Count);
+        return snapshot.Id;
     }
 
     private static IEnumerable<NewHampshireLicenseRecord> ReadRecords(string sourcePath)

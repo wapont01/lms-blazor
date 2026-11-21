@@ -126,7 +126,7 @@ public sealed class MontanaRreBulkImportService(ApplicationDbContext db)
         var existing = await db.RegulatoryDataSnapshots.SingleOrDefaultAsync(row => row.Id == id, ct);
         if (existing is not null)
         {
-            if (existing.State != State || existing.ParserVersion != ParserVersion || existing.Status != RegulatorySnapshotStatuses.Approved
+            if (existing.State != State || existing.ParserVersion != ParserVersion || existing.Status is not (RegulatorySnapshotStatuses.Approved or RegulatorySnapshotStatuses.PendingReview)
                 || await db.RegulatorySourceRecords.CountAsync(row => row.SnapshotId == id, ct) != source.Count
                 || await db.RegulatoryLicensees.CountAsync(row => row.SnapshotId == id, ct) != people.Count
                 || await db.RegulatoryFirms.AnyAsync(row => row.SnapshotId == id, ct)
@@ -136,7 +136,7 @@ public sealed class MontanaRreBulkImportService(ApplicationDbContext db)
             var current = await RegulatoryRoster.Published(db.RegulatoryDataSnapshots.Where(row => row.State == State))
                 .Select(row => row.Id).FirstAsync(ct);
             if (current != id) { existing.ActivatedAtUtc = DateTime.UtcNow; await db.SaveChangesAsync(ct); }
-            await transaction.CommitAsync(ct);
+            await BulkRosterPublicationGuard.CommitAsync(db, transaction, id, ct, alreadyCurrent: current == id);
             return id;
         }
         var connection = db.Database.GetDbConnection();
@@ -169,7 +169,7 @@ public sealed class MontanaRreBulkImportService(ApplicationDbContext db)
             total += group.Length; staged?.Invoke(total);
         }
         ct.ThrowIfCancellationRequested();
-        await transaction.CommitAsync(ct);
+        await BulkRosterPublicationGuard.CommitAsync(db, transaction, id, ct);
         return id;
     }
 

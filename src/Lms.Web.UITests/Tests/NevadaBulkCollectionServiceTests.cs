@@ -13,6 +13,117 @@ namespace Lms.Web.UITests.Tests;
 public sealed class NevadaBulkCollectionServiceTests
 {
     [Fact]
+    public void UsesCurrentNredActiveLicenseWorkbookUrls()
+    {
+        var sourceFiles = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["NRED-ACTIVE-AMC.xlsx"] = "amc.xlsx",
+            ["NRED-ACTIVE-APPRAISERS.xlsx"] = "appraiser.xlsx",
+            ["NRED-ACTIVE-BROKERS.xlsx"] = "broker.xlsx",
+            ["NRED-ACTIVE-BROKER-SALESPERSONS.xlsx"] = "broker-salesperson.xlsx",
+            ["NRED-ACTIVE-BUSINESS-BROKERS.xlsx"] = "business-broker.xlsx",
+            ["NRED-ACTIVE-CAM.xlsx"] = "cam.xlsx",
+            ["NRED-ACTIVE-ENERGY-AUDITORS.xlsx"] = "energy-auditor.xlsx",
+            ["NRED-ACTIVE-HOA.xlsx"] = "hoa.xlsx",
+            ["NRED-ACTIVE-IOS.xlsx"] = "ios.xlsx",
+            ["NRED-ACTIVE-PROPERTY-MANAGERS.xlsx"] = "property-manager.xlsx",
+            ["NRED-ACTIVE-SALESPERSONS.xlsx"] = "salesperson.xlsx",
+            ["NRED-ACTIVE-TIMESHARE-AGENTS.xlsx"] = "timeshare-agent.xlsx"
+        };
+
+        Assert.Equal(sourceFiles.Count, NevadaNredBulkImportService.Definitions.Count);
+        foreach (var definition in NevadaNredBulkImportService.Definitions)
+        {
+            Assert.Equal(
+                $"https://www.red.nv.gov/siteassets/administration/public-records/{sourceFiles[definition.Name]}",
+                definition.Url);
+        }
+    }
+
+    [Fact]
+    public async Task ManualUploadReportsLiveProgressAndPreventsOverlappingCollection()
+    {
+        await using var fixture = await FloridaBulkTestFixture.CreateAsync(false);
+        var source = await CreateSourceAsync(fixture.Root, "slow-upload", "Manual synthetic licensee");
+        await using var collection = fixture.NewNevadaCollection();
+        var requested = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var uploads = collection.RequiredFiles.Select((definition, index) =>
+        {
+            var path = Path.Combine(source, definition.Name);
+            return new BulkRosterUpload(definition.Name, definition.Name, new FileInfo(path).Length,
+                () => index == 0 ? new WaitingUpload(File.ReadAllBytes(path), requested, release) : File.OpenRead(path));
+        }).ToArray();
+        var task = collection.ImportFilesAsync(uploads, DateTimeOffset.UtcNow.AddDays(-1));
+        try
+        {
+            await requested.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            var progress = await collection.GetStatusAsync();
+            Assert.Equal("Validating", progress.State);
+            Assert.Contains(uploads[0].FileName, progress.Files[0].State);
+            Assert.Equal(uploads[0].Size, progress.Files[0].ExpectedBytes);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => collection.CollectAsync());
+            release.TrySetResult();
+            await task;
+            Assert.All((await collection.GetStatusAsync()).Files,
+                file => Assert.Equal("Manually uploaded and validated", file.State));
+        }
+        finally { release.TrySetResult(); await task; }
+    }
+
+    private sealed class WaitingUpload(byte[] bytes, TaskCompletionSource requested, TaskCompletionSource release)
+        : MemoryStream(bytes)
+    {
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken ct = default)
+        {
+            requested.TrySetResult();
+            await release.Task.WaitAsync(ct);
+            return await base.ReadAsync(buffer, ct);
+        }
+    }
+
+    [Fact]
+    public async Task ManualWorkbooksUseTheExistingArchiveValidationWithoutDownloadingOrChangingLocalFiles()
+    {
+        await using var fixture = await FloridaBulkTestFixture.CreateAsync(false);
+        var source = await CreateSourceAsync(fixture.Root, "manual-source", "Manual synthetic licensee");
+        await using var collection = fixture.NewNevadaCollection();
+        var uploads = NevadaNredBulkImportService.Definitions.Select(definition =>
+        {
+            var path = Path.Combine(source, definition.Name);
+            return new BulkRosterUpload(definition.Name, definition.Name, new FileInfo(path).Length,
+                () => File.OpenRead(path));
+        }).ToArray();
+        await Assert.ThrowsAsync<InvalidDataException>(() => collection.ImportFilesAsync(uploads[..^1], DateTimeOffset.UtcNow.AddDays(-1)));
+        await Assert.ThrowsAsync<InvalidDataException>(() => collection.ImportFilesAsync(
+            uploads.Select((upload, index) => index == 0 ? upload with { FileName = "not-a-workbook.csv" } : upload).ToArray(),
+            DateTimeOffset.UtcNow.AddDays(-1)));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => collection.ImportFilesAsync(uploads,
+            DateTimeOffset.UtcNow.AddDays(-1), new CancellationToken(true)));
+        Assert.Null((await collection.GetStatusAsync()).SnapshotId);
+        await collection.ImportFilesAsync(uploads, DateTimeOffset.UtcNow.AddDays(-1));
+        var status = await collection.GetStatusAsync();
+        Assert.Equal("Completed", status.State);
+        Assert.Equal(0, fixture.Handler.Calls);
+        Assert.Equal(12, status.Files.Count);
+        Assert.All(uploads, upload => Assert.True(File.Exists(Path.Combine(source, upload.FileName))));
+        var originalExport = await collection.GetExportPathAsync(uploads[0].TargetName);
+        Assert.Equal(await File.ReadAllBytesAsync(Path.Combine(source, uploads[0].FileName)),
+            await File.ReadAllBytesAsync(originalExport!));
+        await Assert.ThrowsAsync<InvalidDataException>(() => collection.ImportFilesAsync(
+            uploads.Select((upload, index) => index == 0 ? upload with { Size = upload.Size - 1 } : upload).ToArray(),
+            DateTimeOffset.UtcNow.AddDays(-1)));
+        await File.WriteAllTextAsync(Path.Combine(source, uploads[0].FileName), "not an Excel workbook");
+        var invalid = uploads.Select((upload, index) => index == 0
+            ? upload with { Size = new FileInfo(Path.Combine(source, upload.FileName)).Length } : upload).ToArray();
+        await Assert.ThrowsAsync<InvalidDataException>(() => collection.ImportFilesAsync(invalid, DateTimeOffset.UtcNow.AddDays(-1)));
+        Assert.Equal(status.SnapshotId, (await collection.GetStatusAsync()).SnapshotId);
+        Assert.Equal(originalExport, await collection.GetExportPathAsync(uploads[0].TargetName));
+        var uploadRoot = Path.Combine(fixture.Root, "nevada-stored", "uploads");
+        if (Directory.Exists(uploadRoot)) Assert.Empty(Directory.GetFileSystemEntries(uploadRoot));
+    }
+
+    [Fact]
     public async Task DownloadsAllWorkbooksActivatesComparesAndPreservesCurrentOnFailure()
     {
         await using var fixture = await FloridaBulkTestFixture.CreateAsync(false);
@@ -137,7 +248,7 @@ public sealed class NevadaBulkCollectionServiceTests
         Assert.Equal(2, await checkDb.RegulatoryDataSnapshots.CountAsync());
     }
 
-    private static async Task<string> CreateSourceAsync(string root, string folder, string name)
+    internal static async Task<string> CreateSourceAsync(string root, string folder, string name)
     {
         var path = Path.Combine(root, folder);
         Directory.CreateDirectory(path);

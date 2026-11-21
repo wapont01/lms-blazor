@@ -84,6 +84,10 @@ public sealed class WyomingWrecBulkRosterProvider : IBulkRosterProvider, IBulkRo
                 };
                 request.Headers.Accept.ParseAdd("application/json");
                 using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+                if (!response.IsSuccessStatusCode
+                    && !CollectionRequestRecovery.IsTransientStatus(response.StatusCode))
+                    throw new InvalidDataException("Wyoming API returned a non-transient HTTP status.");
+                CollectionRequestRecovery.EnsureSuccess(response, "Wyoming");
                 if (response.StatusCode != HttpStatusCode.OK
                     || response.RequestMessage?.RequestUri is { } finalUri && finalUri.AbsoluteUri != url
                     || response.Content.Headers.ContentType?.MediaType is not { } mediaType

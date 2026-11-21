@@ -11,6 +11,31 @@ namespace Lms.Web.UITests.Tests;
 
 public sealed class FloridaBulkAlertServiceTests
 {
+    [Fact]
+    public async Task ScheduledReviewHoldNotifiesOnceWithoutReportingPublicationSuccess()
+    {
+        await using var fixture = await FloridaBulkTestFixture.CreateAsync();
+        await using var scope = fixture.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        db.UserAccounts.Add(new() { Role = "Admin", Email = "admin@example.invalid", IsActive = true });
+        await db.SaveChangesAsync();
+        var email = new FakeEmail();
+        var service = new FloridaBulkAlertService(db, email, new AuditLogService(db),
+            new FloridaBulkCollectionOptions(), NullLogger<FloridaBulkAlertService>.Instance);
+        var status = new FloridaBulkCollectionStatus("NeedsReview", null, DateTime.UtcNow, null, null, Guid.NewGuid(), [])
+        {
+            ScheduledRun = true, ReviewSnapshotId = Guid.NewGuid(), ReviewMessage = "20 to 18 licensees; 10% decrease."
+        };
+
+        await service.CheckAsync(status);
+        await service.CheckAsync(status);
+
+        var notification = await db.SystemNotifications.SingleAsync();
+        Assert.Equal("Florida roster held for review", notification.Title);
+        Assert.Contains(status.ReviewSnapshotId!.Value.ToString(), notification.Message);
+        Assert.Single(email.Messages);
+    }
+
     [Theory]
     [InlineData("Florida", "America/New_York", "2026-11-02 05:00")]
     [InlineData("Texas", "America/Chicago", "2026-11-02 04:00")]

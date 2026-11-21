@@ -40,6 +40,8 @@ public static class FloridaBulkCollectionEndpoints
             .Select(file => file.Name).Append("manifest.json"), StringComparer.Ordinal));
         MapExports(app, "Montana", new(Lms.Application.Services.MontanaRreBulkImportService.Definitions
             .Select(file => file.Name).Append("manifest.json"), StringComparer.Ordinal));
+        MapExports(app, "Alaska", new(Lms.Application.Services.AlaskaCbplBulkImportService.Definitions
+            .Select(file => file.Name).Append("manifest.json"), StringComparer.Ordinal));
         MapExports(app, "Idaho", new(Lms.Application.Services.IdahoDoplBulkImportService.Definitions
             .Select(file => file.Name).Append("manifest.json"), StringComparer.Ordinal));
         MapExports(app, "Kentucky", new(Lms.Application.Services.KentuckyOopBulkImportService.Definitions
@@ -50,7 +52,44 @@ public static class FloridaBulkCollectionEndpoints
             .Select(file => file.Name).Append("manifest.json"), StringComparer.Ordinal));
         MapExports(app, "West Virginia", new(Lms.Application.Services.WestVirginiaRecBulkImportService.Definitions
             .Select(file => file.Name).Append("manifest.json"), StringComparer.Ordinal));
+        MapExports(app, "Ohio", new(Lms.Application.Services.OhioBulkImportService.Definitions
+            .Select(file => file.Name).Append("manifest.json"), StringComparer.Ordinal));
+        MapExports(app, "New Hampshire", new(Lms.Application.Services.NewHampshireOplcBulkImportService.Definitions
+            .Select(file => file.Name).Append("manifest.json"), StringComparer.Ordinal));
+        MapExports(app, "Arkansas", new(Lms.Application.Services.ArkansasArecBulkImportService.Definitions
+            .Select(file => file.Name).Append("manifest.json"), StringComparer.Ordinal));
+        MapExports(app, "North Dakota", new(Lms.Application.Services.NorthDakotaNdrecBulkImportService.Definitions
+            .Select(file => file.Name).Append("manifest.json"), StringComparer.Ordinal));
+        MapExports(app, "Kansas", new(Lms.Application.Services.KansasKrecBulkImportService.Definitions
+            .Select(file => file.Name).Append("manifest.json"), StringComparer.Ordinal));
+        MapExports(app, "Utah", new(Lms.Application.Services.UtahDreBulkImportService.Definitions
+            .Select(file => file.Name).Append("manifest.json"), StringComparer.Ordinal));
+        MapExports(app, "Iowa", new(Lms.Application.Services.IowaPlbBulkImportService.Definitions
+            .Select(file => file.Name).Append("manifest.json"), StringComparer.Ordinal));
+        MapExports(app, "South Dakota", new(Lms.Application.Services.SouthDakotaSdrecBulkImportService.Definitions
+            .Select(file => file.Name).Append("manifest.json"), StringComparer.Ordinal));
+        MapExports(app, "Missouri", new(Lms.Application.Services.MissouriMoproBulkImportService.Definitions
+            .Select(file => file.Name).Append("manifest.json"), StringComparer.Ordinal));
+        app.MapTennesseeBulkCollectionExports();
+        app.MapMississippiBulkCollectionExports();
+        app.MapGeorgiaBulkCollectionExports();
     }
+
+    public static void MapTennesseeBulkCollectionExports(this WebApplication app) =>
+        MapExports(app, "Tennessee", new(Lms.Application.Services.TennesseeVerifyImportService.Definitions
+            .Select(file => file.Name).Append("manifest.json"), StringComparer.Ordinal));
+
+    public static void MapNewMexicoBulkCollectionExports(this WebApplication app) =>
+        MapExports(app, "New Mexico", new(Lms.Application.Services.NewMexicoRldCapture.Definitions
+            .Select(file => file.Name).Append("manifest.json"), StringComparer.Ordinal));
+
+    public static void MapMississippiBulkCollectionExports(this WebApplication app) =>
+        MapExports(app, "Mississippi", new(Lms.Application.Services.MississippiMrecCapture.Definitions
+            .Select(file => file.Name).Append("manifest.json"), StringComparer.Ordinal));
+
+    public static void MapGeorgiaBulkCollectionExports(this WebApplication app) =>
+        MapExports(app, "Georgia", new(StringComparer.Ordinal)
+            { Lms.Application.Services.GeorgiaGrecRosterImportService.ZipFileName, "manifest.json" });
 
     private static void MapExports(WebApplication app, string state, HashSet<string> files)
     {
@@ -63,6 +102,14 @@ public static class FloridaBulkCollectionEndpoints
                     return TypedResults.Problem(statusCode: StatusCodes.Status404NotFound, title: "Unknown bulk export.");
                 BulkCollectionService collection = state switch
                 {
+                    "Utah" => services.GetRequiredService<UtahBulkCollectionService>(),
+                    "Iowa" => services.GetRequiredService<IowaBulkCollectionService>(),
+                    "South Dakota" => services.GetRequiredService<SouthDakotaBulkCollectionService>(),
+                    "Missouri" => services.GetRequiredService<MissouriBulkCollectionService>(),
+                    "Tennessee" => services.GetRequiredService<TennesseeBulkCollectionService>(),
+                    "New Mexico" => services.GetRequiredService<NewMexicoBulkCollectionService>(),
+                    "Mississippi" => services.GetRequiredService<MississippiBulkCollectionService>(),
+                    "Georgia" => services.GetRequiredService<GeorgiaBulkCollectionService>(),
                     "California" => services.GetRequiredService<CaliforniaBulkCollectionService>(),
                     "Texas" => services.GetRequiredService<TexasBulkCollectionService>(),
                     "Colorado" => services.GetRequiredService<ColoradoDoraBulkCollectionService>(),
@@ -78,11 +125,17 @@ public static class FloridaBulkCollectionEndpoints
                     "Maine" => services.GetRequiredService<MaineBulkCollectionService>(),
                     "Vermont" => services.GetRequiredService<VermontBulkCollectionService>(),
                     "Montana" => services.GetRequiredService<MontanaBulkCollectionService>(),
+                    "Alaska" => services.GetRequiredService<AlaskaBulkCollectionService>(),
                     "Idaho" => services.GetRequiredService<IdahoBulkCollectionService>(),
                     "Kentucky" => services.GetRequiredService<KentuckyBulkCollectionService>(),
                     "Wyoming" => services.GetRequiredService<WyomingBulkCollectionService>(),
                     "Rhode Island" => services.GetRequiredService<RhodeIslandBulkCollectionService>(),
                     "West Virginia" => services.GetRequiredService<WestVirginiaBulkCollectionService>(),
+                    "Ohio" => services.GetRequiredService<OhioBulkCollectionService>(),
+                    "New Hampshire" => services.GetRequiredService<NewHampshireBulkCollectionService>(),
+                    "Arkansas" => services.GetRequiredService<ArkansasBulkCollectionService>(),
+                    "North Dakota" => services.GetRequiredService<NorthDakotaBulkCollectionService>(),
+                    "Kansas" => services.GetRequiredService<KansasBulkCollectionService>(),
                     _ => services.GetRequiredService<FloridaBulkCollectionService>()
                 };
                 string? path;

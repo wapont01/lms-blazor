@@ -253,19 +253,13 @@ public sealed class FloridaBulkImportService(ApplicationDbContext db)
             if (existing.State != "Florida" || existing.ParserVersion != ParserVersion
                 || existing.Status is not (RegulatorySnapshotStatuses.PendingReview or RegulatorySnapshotStatuses.Approved))
                 throw new InvalidDataException("The validated bulk archive conflicts with an existing snapshot.");
-            if (existing.Status == RegulatorySnapshotStatuses.PendingReview)
-            {
-                existing.Status = RegulatorySnapshotStatuses.Approved;
-                existing.ReviewedAtUtc = DateTime.UtcNow;
-                existing.ReviewedByUserId = null;
-            }
             var currentId = await RegulatoryRoster.Published(db.RegulatoryDataSnapshots.AsNoTracking()
                 .Where(snapshot => snapshot.State == "Florida")).Select(snapshot => (Guid?)snapshot.Id)
                 .FirstOrDefaultAsync(cancellationToken);
             if (currentId != snapshotId || existing.ActivatedAtUtc is null)
                 existing.ActivatedAtUtc = DateTime.UtcNow;
             await db.SaveChangesAsync(cancellationToken);
-            await transaction.CommitAsync(cancellationToken);
+            await BulkRosterPublicationGuard.CommitAsync(db, transaction, snapshotId, cancellationToken, alreadyCurrent: currentId == snapshotId);
             return snapshotId;
         }
         await InsertBatch(connection, transaction.GetDbTransaction(), "RegulatoryDataSnapshots",
@@ -330,7 +324,7 @@ public sealed class FloridaBulkImportService(ApplicationDbContext db)
         }
         stagingProgress?.Invoke(stagedRecords);
         cancellationToken.ThrowIfCancellationRequested();
-        await transaction.CommitAsync(cancellationToken);
+        await BulkRosterPublicationGuard.CommitAsync(db, transaction, snapshotId, cancellationToken);
         return snapshotId;
     }
 

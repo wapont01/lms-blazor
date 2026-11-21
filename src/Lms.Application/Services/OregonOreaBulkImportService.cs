@@ -315,7 +315,7 @@ public sealed class OregonOreaBulkImportService(ApplicationDbContext db)
         var existing = await db.RegulatoryDataSnapshots.SingleOrDefaultAsync(snapshot => snapshot.Id == id, ct);
         if (existing is not null)
         {
-            if (existing.State != State || existing.ParserVersion != ParserVersion || existing.Status != RegulatorySnapshotStatuses.Approved)
+            if (existing.State != State || existing.ParserVersion != ParserVersion || existing.Status is not (RegulatorySnapshotStatuses.Approved or RegulatorySnapshotStatuses.PendingReview))
                 throw new InvalidDataException("Oregon OREA archive conflicts with an existing snapshot.");
             if (await db.RegulatoryLicensees.CountAsync(record => record.SnapshotId == id, ct) != people.Count
                 || await db.RegulatoryFirms.CountAsync(record => record.SnapshotId == id, ct) != firms.Count
@@ -324,7 +324,7 @@ public sealed class OregonOreaBulkImportService(ApplicationDbContext db)
             var current = await RegulatoryRoster.Published(db.RegulatoryDataSnapshots.Where(snapshot => snapshot.State == State))
                 .Select(snapshot => snapshot.Id).FirstAsync(ct);
             if (current != id) { existing.ActivatedAtUtc = DateTime.UtcNow; await db.SaveChangesAsync(ct); }
-            await transaction.CommitAsync(ct);
+            await BulkRosterPublicationGuard.CommitAsync(db, transaction, id, ct, alreadyCurrent: current == id);
             return id;
         }
 
@@ -425,7 +425,7 @@ public sealed class OregonOreaBulkImportService(ApplicationDbContext db)
         }
 
         ct.ThrowIfCancellationRequested();
-        await transaction.CommitAsync(ct);
+        await BulkRosterPublicationGuard.CommitAsync(db, transaction, id, ct);
         staged?.Invoke(total);
         return id;
     }

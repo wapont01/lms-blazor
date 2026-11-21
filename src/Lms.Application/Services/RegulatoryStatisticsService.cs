@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json;
 using Lms.Application.Data;
 using Lms.Domain.Entities;
 using Microsoft.EntityFrameworkCore;
@@ -108,7 +109,7 @@ public sealed class RegulatoryStatisticsService(ApplicationDbContext db, Regulat
             .ThenByDescending(snapshot => snapshot.Id).ToList();
         var baseline = snapshots.FirstOrDefault(snapshot => snapshot.Status == RegulatorySnapshotStatuses.Approved);
         var pending = snapshots.Where(snapshot => snapshot.Status == RegulatorySnapshotStatuses.PendingReview
-            && (!bulkOnly || snapshot.ParserVersion == RegulatoryRoster.BulkParser(state))).ToList();
+            && (!bulkOnly || state == "New Mexico" || snapshot.ParserVersion == RegulatoryRoster.BulkParser(state))).ToList();
         var incoming = !bulkOnly && incomingId.HasValue
             ? pending.SingleOrDefault(snapshot => snapshot.Id == incomingId.Value)
                 ?? throw new InvalidOperationException("The selected incoming snapshot is no longer pending review for this state. Refresh the page.")
@@ -118,16 +119,22 @@ public sealed class RegulatoryStatisticsService(ApplicationDbContext db, Regulat
             var published = snapshots.Where(snapshot => snapshot.Status == RegulatorySnapshotStatuses.Approved)
                 .OrderByDescending(snapshot => ToUtc(snapshot.ActivatedAtUtc ?? snapshot.RetrievedAtUtc))
                 .ThenByDescending(snapshot => ToUtc(snapshot.ImportedAtUtc)).ThenBy(snapshot => snapshot.Id).ToList();
-            incoming = published.FirstOrDefault(snapshot => snapshot.ParserVersion == RegulatoryRoster.BulkParser(state));
+            var held = incomingId.HasValue ? pending.SingleOrDefault(snapshot => snapshot.Id == incomingId.Value)
+                ?? (state == "New Mexico" ? throw new InvalidOperationException("The selected incoming snapshot is no longer pending review for this state. Refresh the page.") : null)
+                : state == "New Mexico" ? pending.FirstOrDefault() : null;
+            incoming = held ?? published.FirstOrDefault(snapshot => snapshot.ParserVersion == RegulatoryRoster.BulkParser(state));
             baseline = incoming is null ? baseline : published.FirstOrDefault(snapshot => snapshot.Id != incoming.Id);
             // These states compare only against earlier bulk rosters, not manual or canonical captures with other fields.
-            var sameParserOnly = state is "Nevada" or "New York" or "Arizona" or "Connecticut" or "Oregon" or "Delaware" or "Virginia" or "Illinois" or "Michigan" or "West Virginia" or "Maine" or "Vermont" or "Montana" or "Idaho" or "Kentucky" or "Wyoming" or "Rhode Island";
+            var sameParserOnly = state is "Alaska" or "Nevada" or "New York" or "Arizona" or "Connecticut" or "Oregon" or "Delaware" or "Virginia" or "Illinois" or "Michigan" or "West Virginia" or "Maine" or "Vermont" or "Montana" or "Idaho" or "Kentucky" or "Wyoming" or "Rhode Island" or "Ohio" or "New Hampshire" or "Arkansas" or "North Dakota" or "Kansas" or "Utah" or "Iowa" or "South Dakota" or "Tennessee" or "Mississippi" or "Georgia";
             if (sameParserOnly)
                 baseline = incoming is null ? null : published.FirstOrDefault(snapshot =>
                     snapshot.Id != incoming.Id && snapshot.ParserVersion == RegulatoryRoster.BulkParser(state));
+            if (held is not null)
+                baseline = published.FirstOrDefault(snapshot => snapshot.ParserVersion == held.ParserVersion)
+                    ?? (state == "New Mexico" ? published.FirstOrDefault() : null);
             // Compare the last collection run with the roster current before it; an identical download reuses
             // the same snapshot, so previous and current are then the same roster.
-            if (incoming is not null && lastRuns is not null
+            if (held is null && incoming is not null && lastRuns is not null
                 && await lastRuns.GetAsync(state) is { PreviousSnapshotId: { } previousId } lastRun
                 && lastRun.SnapshotId == incoming.Id
                 && published.FirstOrDefault(snapshot => snapshot.Id == previousId) is { } previous
@@ -152,6 +159,29 @@ public sealed class RegulatoryStatisticsService(ApplicationDbContext db, Regulat
         var professionNames = new Dictionary<string, string>(StringComparer.Ordinal);
         var (current, excludedCurrent) = await ReadAsync(baselineId, professionNames);
         var (collected, excludedCollected) = await ReadAsync(incomingId, professionNames);
+        if (incomingId.HasValue && await db.RegulatoryDataSnapshots.AsNoTracking().AnyAsync(snapshot =>
+                snapshot.Id == incomingId && snapshot.State == MississippiMrecCapture.State
+                && snapshot.ParserVersion == MississippiMrecCapture.ParserVersion))
+        {
+            await foreach (var record in db.RegulatorySourceRecords.AsNoTracking().Where(record =>
+                record.SnapshotId == incomingId && record.LicenseStatus != "Active").AsAsyncEnumerable())
+            {
+                using var document = JsonDocument.Parse(record.SourceRecordJson);
+                var observation = document.RootElement.GetProperty("statusObservation")
+                    .Deserialize<MississippiStatusObservation>(MississippiMrecCapture.JsonOptions)
+                    ?? throw new InvalidDataException("Missing Mississippi status comparison evidence.");
+                if (observation.Status is null) continue;
+                var kind = observation.Kind is "S" or "B" ? "Licensees" : "Firms / offices";
+                foreach (var (identity, previous) in current.Where(pair =>
+                    pair.Key.Kind == kind && pair.Key.Number == Normalize(observation.Number)))
+                {
+                    var values = previous.Values.ToArray();
+                    values[kind == "Licensees" ? 3 : 2] = Normalize(observation.Status);
+                    if (!collected.TryAdd(identity, new(previous.Kind, previous.Profession, observation.Status, values)))
+                        throw new InvalidDataException("Mississippi status observation conflicts with an Active roster row.");
+                }
+            }
+        }
         var records = new List<RegulatoryRecordComparison>(collected.Count + (incomingId.HasValue ? current.Count : 0));
         foreach (var (identity, observed) in collected)
         {
@@ -229,9 +259,10 @@ public sealed class RegulatoryStatisticsService(ApplicationDbContext db, Regulat
             return (records, 0);
 
         var excluded = 0;
+        var incremental = await NewMexicoRosterQueries.IsIncrementalAsync(db, snapshotId.Value);
         // Streamed so a large roster is not held twice (as entities and as observations).
-        await foreach (var record in db.RegulatoryLicensees.AsNoTracking()
-            .Where(record => record.SnapshotId == snapshotId.Value).AsAsyncEnumerable())
+        await foreach (var record in NewMexicoRosterQueries.Licensees(db, snapshotId.Value, incremental)
+            .AsNoTracking().AsAsyncEnumerable())
         {
             var profession = Profession(record.State, record.LicenseType);
             Add("Licensees", record.State == "Texas" ? TexasBulkImportService.CredentialKey(record.LicenseNumber) : record.LicenseNumber, profession, record.LicenseStatus,
@@ -248,8 +279,8 @@ public sealed class RegulatoryStatisticsService(ApplicationDbContext db, Regulat
                 record.PostlicensingHours?.ToString(CultureInfo.InvariantCulture) ?? "", record.IsBicEligible.ToString()
             ]);
         }
-        await foreach (var record in db.RegulatoryFirms.AsNoTracking()
-            .Where(record => record.SnapshotId == snapshotId.Value).AsAsyncEnumerable())
+        await foreach (var record in NewMexicoRosterQueries.Firms(db, snapshotId.Value, incremental)
+            .AsNoTracking().AsAsyncEnumerable())
         {
             Add("Firms / offices", record.State == "Texas" ? TexasBulkImportService.CredentialKey(record.LicenseNumber) : record.LicenseNumber, "Firm / office", record.LicenseStatus, "Firm / office",
             [
@@ -258,6 +289,10 @@ public sealed class RegulatoryStatisticsService(ApplicationDbContext db, Regulat
                 Normalize(record.Address), Normalize(record.QualifyingBrokerName)
             ]);
         }
+        if (await db.RegulatoryDataSnapshots.AsNoTracking().AnyAsync(snapshot => snapshot.Id == snapshotId
+                && snapshot.State == MississippiMrecCapture.State && snapshot.ParserVersion == MississippiMrecCapture.ParserVersion))
+            excluded += await db.RegulatorySourceRecords.CountAsync(record => record.SnapshotId == snapshotId
+                && (record.LicenseNumber == null || record.LicenseNumber == ""));
         return (records, excluded);
 
         void Add(string kind, string number, string profession, string? status, string identityType, string[] values)

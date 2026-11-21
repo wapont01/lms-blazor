@@ -234,8 +234,7 @@ public sealed class RhodeIslandDbrBulkRosterProvider : IBulkRosterProvider, IBul
                     current = next;
                     continue;
                 }
-                if (!response.IsSuccessStatusCode)
-                    throw new HttpRequestException("Rhode Island official public API request failed.", null, response.StatusCode);
+                CollectionRequestRecovery.EnsureSuccess(response, "Rhode Island");
                 if (response.Content.Headers.ContentType?.MediaType is not ("application/json" or "application/problem+json"))
                     throw new InvalidDataException("Rhode Island public API did not return JSON.");
                 var length = response.Content.Headers.ContentLength;

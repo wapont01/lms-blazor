@@ -18,11 +18,16 @@
     </header>
     <section class="card filters" aria-label="Statistics selection">
         <select aria-label="Statistics state" value="@_state" @onchange="ChangeStateAsync" disabled="@(_loading || !_interactive)">
+            <option value="">Select state</option>
             @foreach (var state in _states)
             {
                 <option value="@state">@state</option>
             }
         </select>
+        @if (StateLicensingReferenceService.FindState(_state) is { } licensing)
+        {
+            <a href="@($"/state-licensing?state={licensing.Slug}")">@licensing.Name licensing regulations</a>
+        }
     </section>
 
     @if (_state == "Colorado")
@@ -48,9 +53,10 @@
 
     @if (IsBulkState)
     {
-        @if (_state == "Montana")
+        @if (_state == "Alaska")
         {
-            <Lms.Web.Components.Shared.Admin.AdminMontanaCollection @key="_state" SnapshotCompleted="OnBulkSnapshotCompletedAsync" />
+            <Lms.Web.Components.Shared.Admin.AdminFloridaBulkCollection @key="_state" State="@_state" SnapshotCompleted="OnBulkSnapshotCompletedAsync" />
+            <Lms.Web.Components.Shared.Admin.AdminAlaskaBulkBrowse @key="_progressVersion" />
         }
         else
         {
@@ -73,9 +79,74 @@
             <Lms.Web.Components.Shared.Admin.AdminNevadaBulkBrowse @key="_progressVersion" />
         }
     }
-    else
+    else if (!string.IsNullOrEmpty(_state))
     {
         <Lms.Web.Components.Shared.Admin.AdminCollectionProgress @key="(_state, _incomingId, _progressVersion)" State="@_state" SnapshotId="@_incomingId" />
+    }
+    @if (!string.IsNullOrEmpty(_state) && !IsBulkState)
+    {
+        <p role="status">Native Auto Collect and raw-folder import are not implemented for @_state. <a href="@($"/admin/regulatory-directory?state={Uri.EscapeDataString(_state)}")">Normalized snapshot import and review</a> remain available. Imported records are not evidence of statewide completeness.</p>
+        <Lms.Web.Components.Shared.Admin.AdminCollectionPowerSettings />
+    }
+    @if (!string.IsNullOrEmpty(_state))
+    {
+        @if (_state == "North Carolina")
+        {
+            <Lms.Web.Components.Shared.Admin.AdminNorthCarolinaDiscrepancies />
+        }
+        else
+        {
+            <Lms.Web.Components.Shared.Admin.AdminCampaignDetailGaps @key="_state" State="@_state" />
+        }
+    }
+    @if (_state == "Minnesota")
+    {
+        <p role="status" aria-label="Minnesota sample coverage"><strong>Partial samples, not statewide totals.</strong> Compare the stopped PULSE crawl with the earlier Saint Paul sample. Their coverage differs; new-to-baseline records are not necessarily newly issued, and unobserved records are not removals. The latest sample remains unpublished pending review. Official roster request is deferred.</p>
+    }
+    @if (_state == "Massachusetts")
+    {
+        <section class="card" aria-label="Massachusetts captured source statistics">
+            <h2>Massachusetts source capture</h2>
+            <p role="status"><strong>Partial search capture, not statewide totals.</strong> Counts below describe archived eLIPSE exports for selected license types and number suffixes. They are not counts of unique people or statewide active licenses.</p>
+            <div class="summary-metrics" aria-label="Massachusetts captured totals">
+                <div><span>Salesperson source rows</span><strong>@Number(254540)</strong></div>
+                <div><span>Distinct salesperson license numbers</span><strong>@Number(254535)</strong></div>
+                <div><span>Duplicate-number rows retained for review</span><strong>@Number(5)</strong></div>
+                <div><span>Broker source rows (chunks 00-99)</span><strong>@Number(117493)</strong></div>
+                <div><span>Distinct broker license numbers</span><strong>@Number(117493)</strong></div>
+                <div><span>Broker suffix chunks archived</span><strong>100 of 100</strong></div>
+            </div>
+            <details>
+                <summary>Additional captured license types</summary>
+                <div class="table-wrap">
+                    <table aria-label="Massachusetts additional captured license types">
+                        <thead><tr><th>License type</th><th>Source rows</th><th>Distinct license numbers</th><th>Duplicate-number rows</th></tr></thead>
+                        <tbody>
+                            @foreach (var entry in MassachusettsAdditionalCaptureTotals)
+                            {
+                                <tr><th scope="row">@entry.LicenseType</th><td>@Number(entry.Rows)</td><td>@Number(entry.DistinctNumbers)</td><td>@Number(entry.DuplicateRows)</td></tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            </details>
+            <details>
+                <summary>Captured rows by source status</summary>
+                <p class="muted-text">Status counts are source-export rows, not statewide status totals.</p>
+                <div class="table-wrap">
+                    <table aria-label="Massachusetts captured rows by source status">
+                        <thead><tr><th>License type</th><th>Source status</th><th>Captured rows</th></tr></thead>
+                        <tbody>
+                            @foreach (var entry in MassachusettsSourceStatuses)
+                            {
+                                <tr><th scope="row">@entry.LicenseType</th><td>@entry.Status</td><td>@Number(entry.Rows)</td></tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            </details>
+            <p class="muted-text">The November 14 import staged 385,101 individual credentials for review; 18 review-hold source rows remain outside that import. Older individual and firm snapshots were preserved. This is not approval or publication; current database review status and counts appear below.</p>
+        </section>
     }
 
     @if (_error is not null)
@@ -86,7 +157,7 @@
     {
         <section class="card" aria-label="Comparison scope">
             <h2>@stats.State</h2>
-            @if (!IsBulkState)
+            @if (!IsBulkState || IsHeldReview)
             {
             <div class="comparison-actions" aria-label="Comparison selection">
                 @if (stats.PendingSnapshots.Count > 0)
@@ -98,8 +169,8 @@
                         }
                     </select>
                 }
-                <span class="muted-text">Updates automatically every @AutoRefreshSeconds seconds.</span>
-                <a href="/admin/regulatory-directory">Review snapshots</a>
+                <span class="muted-text">@(IsHeldReview ? "Held roster is not published. The approved roster remains active." : $"Updates automatically every {AutoRefreshSeconds} seconds.")</span>
+                <a href="@($"/admin/regulatory-directory?state={Uri.EscapeDataString(_state)}&review={stats.Incoming?.Id}#regulatory-snapshots")">Review snapshots</a>
             </div>
             }
             <div class="summary-metrics" aria-label="State totals">
@@ -139,7 +210,7 @@
                 </dd>
                 <dt>@CollectionLabel</dt>
                 <dd>@(stats.Incoming?.SourceName ?? (IsBulkState ? "No synchronized roster" : "No pending collection"))
-                    @if (stats.Incoming is { } incoming) { <span class="muted-text"> · Retrieved @Utc(incoming.RetrievedAtUtc) · @(IsBulkState ? "Synchronized" : "Pending review")</span> }
+                    @if (stats.Incoming is { } incoming) { <span class="muted-text"> · Retrieved @Utc(incoming.RetrievedAtUtc) · @(IsBulkState && !IsHeldReview ? "Synchronized" : "Pending review")</span> }
                 </dd>
                 <dt>Statistics checked</dt>
                 <dd>@Utc(stats.CheckedAtUtc)</dd>
@@ -148,8 +219,8 @@
             </details>
         </section>
         <section class="card" aria-label="Record comparison">
-            <h2>@(IsBulkState ? "Previous and current roster" : "Current and incoming records")</h2>
-            <p class="muted-text">Counts are licenses, not unique people. @(IsBulkState ? "Current roster means the latest validated synchronization, not an active license status. New to baseline counts license identities absent from the previous roster." : "Current means approved in the LMS, not an active license status. New to baseline counts identities absent from the approved snapshot.") It does not mean newly issued licenses. Counts are based on matched records, not subtraction of snapshot totals.</p>
+            <h2>@(IsBulkState && !IsHeldReview ? "Previous and current roster" : "Current and incoming records")</h2>
+            <p class="muted-text">Counts are licenses, not unique people. @(IsBulkState && !IsHeldReview ? "Current roster means the latest validated synchronization, not an active license status. New to baseline counts license identities absent from the previous roster." : "Current means approved in the LMS, not an active license status. New to baseline counts identities absent from the approved snapshot.") It does not mean newly issued licenses. Counts are based on matched records, not subtraction of snapshot totals.</p>
             <div class="table-wrap">
                 <table>
                     <thead><tr><th>Record group</th><th>Profession / type</th><th>@BaselineLabel</th><th>@CollectionLabel</th><th>New to baseline</th><th>Changed</th><th>Unchanged</th></tr></thead>
@@ -179,7 +250,7 @@
             <h2>Published license statuses</h2>
             <div class="table-wrap">
                 <table aria-label="Source status transitions">
-                    <thead><tr><th>Record group</th><th>@(IsBulkState ? "Source status: previous → current" : "Source status: approved → incoming")</th><th>Matched licenses</th></tr></thead>
+                    <thead><tr><th>Record group</th><th>@(IsBulkState && !IsHeldReview ? "Source status: previous → current" : "Source status: approved → incoming")</th><th>Matched licenses</th></tr></thead>
                     <tbody>
                         @{
                             var transitions = stats.Records.Where(record => record.Classification == "Status changed")
@@ -219,7 +290,7 @@
         </section>
         <section class="card" aria-label="License reconciliation">
             <h2>License reconciliation</h2>
-            <p class="muted-text">Match by license identity against the @(IsBulkState ? "previous roster" : "approved baseline"). Not observed means unverified, not removed. Status-changed records include any other changed fields. Values below are normalized for comparison; blank means not reported. Bulk reports update when synchronization completes.</p>
+            <p class="muted-text">Match by license identity against the @(IsBulkState && !IsHeldReview ? "previous roster" : "approved baseline"). Not observed means unverified, not removed. Status-changed records include any other changed fields. Values below are normalized for comparison; blank means not reported. Bulk reports update when synchronization completes.</p>
             @if (stats.Incoming is null)
             {
                 <p>No incoming snapshot available for reconciliation.</p>
@@ -265,11 +336,15 @@
 </div>
 
 @code {
+    [SupplyParameterFromQuery(Name = "state")] public string? RequestedState { get; set; }
+    [SupplyParameterFromQuery(Name = "review")] public Guid? RequestedReview { get; set; }
     private bool IsBulkState => RegulatoryRoster.HasBulkProvider(_state);
-    private string BaselineLabel => IsBulkState ? "Previous roster" : "Current approved";
-    private string CollectionLabel => IsBulkState ? "Current roster" : "Incoming collected";
+    private bool IsHeldReview => IsBulkState && _statistics?.Incoming is { } incoming
+        && _statistics.PendingSnapshots.Any(snapshot => snapshot.Id == incoming.Id);
+    private string BaselineLabel => IsBulkState && !IsHeldReview ? "Previous roster" : "Current approved";
+    private string CollectionLabel => !IsBulkState ? "Incoming collected" : IsHeldReview ? "Held for review" : "Current roster";
     private List<string> _states = [];
-    private string _state = "Florida";
+    private string _state = string.Empty;
     private Guid? _incomingId;
     private RegulatoryStateStatistics? _statistics;
     private bool _loading;
@@ -277,6 +352,103 @@
     private string? _error;
     private int _progressVersion;
     private static readonly string[] Classifications = ["Status changed", "Other updates", "New license", "Unchanged", "Not observed"];
+    private static readonly (string LicenseType, string Status, int Rows)[] MassachusettsSourceStatuses =
+    [
+        ("Salesperson", "Active", 39010),
+        ("Salesperson", "Closed", 3867),
+        ("Salesperson", "Current", 7),
+        ("Salesperson", "Expired", 207804),
+        ("Salesperson", "Inactive", 3382),
+        ("Salesperson", "Lapsed", 12),
+        ("Salesperson", "Null and Void", 24),
+        ("Salesperson", "Revoked", 205),
+        ("Salesperson", "Suspended", 179),
+        ("Salesperson", "Surrendered by Discipline", 49),
+        ("Salesperson", "Voluntary Surrender", 1),
+        ("Real Estate Broker", "Active", 11081),
+        ("Real Estate Broker", "Closed", 2036),
+        ("Real Estate Broker", "Current", 2),
+        ("Real Estate Broker", "Expired", 103351),
+        ("Real Estate Broker", "Inactive", 678),
+        ("Real Estate Broker", "Lapsed", 10),
+        ("Real Estate Broker", "Null and Void", 5),
+        ("Real Estate Broker", "Revoked", 234),
+        ("Real Estate Broker", "Suspended", 64),
+        ("Real Estate Broker", "Surrendered by Discipline", 32),
+        ("Real Estate Attorney Broker", "Active", 1799),
+        ("Real Estate Attorney Broker", "Closed", 39),
+        ("Real Estate Attorney Broker", "Current", 1051),
+        ("Real Estate Attorney Broker", "Expired", 9029),
+        ("Real Estate Attorney Broker", "Inactive", 31),
+        ("Real Estate Attorney Broker", "Lapsed", 8),
+        ("Real Estate Attorney Broker", "Null and Void", 1),
+        ("Real Estate Attorney Broker", "Revoked", 64),
+        ("Real Estate Attorney Broker", "Suspended", 13),
+        ("Real Estate Attorney Broker", "Surrendered by Discipline", 21),
+        ("Real Estate School Instructor", "Active", 545),
+        ("Real Estate School Instructor", "Closed", 2),
+        ("Real Estate School Instructor", "Current", 2),
+        ("Real Estate School Instructor", "Expired", 359),
+        ("Real Estate School Instructor", "Inactive", 18),
+        ("Real Estate School Instructor", "Lapsed", 56),
+        ("Real Estate School Instructor", "Null and Void", 1),
+        ("Real Estate School Instructor", "Revoked", 7),
+        ("Real Estate School Instructor", "Suspended", 1),
+        ("Real Estate School Instructor", "Surrendered by Discipline", 1),
+        ("Real Estate Salesperson Reciprocal", "Active", 27),
+        ("Real Estate Salesperson Reciprocal", "Null and Void", 1),
+        ("Real Estate Broker Reciprocal", "Active", 7),
+        ("Real Estate School", "Active", 58),
+        ("Real Estate School", "Closed", 1),
+        ("Real Estate School", "Closed - Inactive", 1),
+        ("Real Estate School", "Current", 58),
+        ("Real Estate School", "Expired", 270),
+        ("Real Estate School", "Null and Void", 1),
+        ("Real Estate School", "Revoked", 1),
+        ("Real Estate Corporation", "Active", 517),
+        ("Real Estate Corporation", "Closed", 130),
+        ("Real Estate Corporation", "Closed - Inactive", 4),
+        ("Real Estate Corporation", "Current", 683),
+        ("Real Estate Corporation", "Expired", 1487),
+        ("Real Estate Corporation", "Lapsed", 6),
+        ("Real Estate Corporation", "Null and Void", 3),
+        ("Real Estate Corporation", "Revoked", 6),
+        ("Real Estate Corporation", "Surrendered by Discipline", 5),
+        ("Real Estate Corporation", "Suspended", 2),
+        ("Real Estate Limited Liability Company (LLC)", "Active", 874),
+        ("Real Estate Limited Liability Company (LLC)", "Closed", 129),
+        ("Real Estate Limited Liability Company (LLC)", "Closed - Inactive", 8),
+        ("Real Estate Limited Liability Company (LLC)", "Current", 1106),
+        ("Real Estate Limited Liability Company (LLC)", "Expired", 1468),
+        ("Real Estate Limited Liability Company (LLC)", "Lapsed", 8),
+        ("Real Estate Limited Liability Company (LLC)", "Null and Void", 3),
+        ("Real Estate Limited Liability Company (LLC)", "Out of Business", 1),
+        ("Real Estate Limited Liability Company (LLC)", "Revoked", 9),
+        ("Real Estate Limited Liability Company (LLC)", "Surrendered by Discipline", 6),
+        ("Real Estate Limited Liability Company (LLC)", "Suspended", 2),
+        ("Real Estate General Partnership", "Active", 92),
+        ("Real Estate General Partnership", "Closed", 120),
+        ("Real Estate General Partnership", "Closed - Inactive", 2),
+        ("Real Estate General Partnership", "Current", 125),
+        ("Real Estate General Partnership", "Expired", 5338),
+        ("Real Estate General Partnership", "Revoked", 4),
+        ("Real Estate General Partnership", "Suspended", 2),
+        ("Real Estate Limited Partnership", "Active", 3),
+        ("Real Estate Limited Partnership", "Current", 4),
+        ("Real Estate Limited Partnership", "Expired", 12)
+    ];
+    private static readonly (string LicenseType, int Rows, int DistinctNumbers, int DuplicateRows)[] MassachusettsAdditionalCaptureTotals =
+    [
+        ("Real Estate Attorney Broker", 12056, 12056, 0),
+        ("Real Estate School Instructor", 992, 992, 0),
+        ("Real Estate Salesperson Reciprocal", 28, 28, 0),
+        ("Real Estate Broker Reciprocal", 7, 7, 0),
+        ("Real Estate School", 390, 383, 7),
+        ("Real Estate Corporation", 2843, 2842, 1),
+        ("Real Estate Limited Liability Company (LLC)", 3614, 3610, 4),
+        ("Real Estate General Partnership", 5683, 5683, 0),
+        ("Real Estate Limited Partnership", 19, 19, 0)
+    ];
     private string _classification = "Status changed";
     private int _recordPage;
     private void ResetRecordPage() => _recordPage = 0;
@@ -284,7 +456,12 @@
     private const int AutoRefreshSeconds = 15;
     private readonly CancellationTokenSource _disposed = new();
 
-    protected override Task OnInitializedAsync() => RefreshAsync();
+    protected override Task OnInitializedAsync()
+    {
+        _state = RequestedState ?? string.Empty;
+        _incomingId = RequestedReview;
+        return RefreshAsync();
+    }
 
     protected override void OnAfterRender(bool firstRender)
     {
@@ -305,7 +482,7 @@
             {
                 await InvokeAsync(async () =>
                 {
-                    if (_loading || (IsBulkState && _error is null)) return;
+                    if (_loading || string.IsNullOrEmpty(_state) || (IsBulkState && _error is null)) return;
                     await ReloadInPlaceAsync();
                     StateHasChanged();
                 });
@@ -352,7 +529,7 @@
 
     private async Task ChangeStateAsync(ChangeEventArgs args)
     {
-        _state = args.Value?.ToString() ?? "Florida";
+        _state = args.Value?.ToString() ?? string.Empty;
         _incomingId = null;
         await RefreshAsync();
     }
@@ -379,6 +556,7 @@
         try
         {
             _states = await Statistics.GetStatesAsync();
+            if (string.IsNullOrEmpty(_state)) return;
             _statistics = await Statistics.GetAsync(_state, _incomingId, bulkOnly: IsBulkState);
             _incomingId = _statistics.Incoming?.Id;
         }

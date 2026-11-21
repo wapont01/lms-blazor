@@ -24,7 +24,7 @@
                         <td>@(row.SnapshotId == _currentId ? "Current roster" : "Historical roster")</td>
                         <td>
                             <button type="button" class="secondary-btn" @onclick="() => SelectAsync(row)" disabled="@Disabled">View version @row.SnapshotId</button>
-                            @if (row.SnapshotId != _currentId)
+                            @if (row.SnapshotId != _currentId && CanRestore(row))
                             {
                                 <button type="button" class="secondary-btn" @onclick="() => SelectAsync(row)" disabled="@Disabled">Restore version @row.SnapshotId</button>
                             }
@@ -55,7 +55,7 @@
                 <span>Records page @_recordPage</span>
                 <button type="button" class="secondary-btn" @onclick="NextRecordsAsync" disabled="@(Disabled || _records.Count <= 25)">Next version records</button>
             </div>
-            @if (selected.SnapshotId != _currentId)
+            @if (selected.SnapshotId != _currentId && CanRestore(selected))
             {
             <p>Restore this version with @selected.LicenseeCount.ToString("N0") licensees and @selected.FirmCount.ToString("N0") firms?</p>
             <label>Restore reason <input aria-label="Restore reason" maxlength="1000" @bind="_reason" disabled="@Disabled" /></label>
@@ -85,6 +85,7 @@
     private bool _busy;
     private bool _interactive;
     private bool Disabled => _busy || !_interactive;
+    private bool CanRestore(RegulatorySnapshotSummary row) => row.ParserVersion == RegulatoryRoster.BulkParser(State);
     private bool _confirmed;
     private string _reason = "";
     private string? _error;

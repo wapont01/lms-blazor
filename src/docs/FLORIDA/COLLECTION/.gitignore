@@ -1,0 +1,6 @@
+# Raw regulatory data and user reference originals are local research files.
+*.csv
+*.json
+*.pdf
+*.html
+*.partial

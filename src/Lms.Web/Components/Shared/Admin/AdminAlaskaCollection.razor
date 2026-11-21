@@ -1,0 +1,74 @@
+@using Lms.Application.Services
+@using Lms.Web.Services
+@inject AlaskaBulkCollectionService Collection
+@inject ILogger<AdminAlaskaCollection> Logger
+
+<section class="card" aria-label="Alaska bulk collection">
+    <h2>Alaska roster import</h2>
+    <p>Open CBPL Database Downloads and save the full Professional License Download CSV, then upload it here. Automatic requests are currently blocked at both the official portal and CSV endpoint (HTTP 403); no bot protection is bypassed.</p>
+    <a href="@AlaskaCbplBulkImportService.SourcePage" target="_blank" rel="noopener noreferrer">Alaska official database downloads</a>
+    <fieldset disabled="@(_busy || !_interactive)">
+        <label>Official Alaska CSV <InputFile @key="_fileVersion" OnChange="SelectFile" accept=".csv" /></label>
+        <label>Acquired date (UTC) <input type="date" @bind="_acquiredDate" /></label>
+    </fieldset>
+    <button type="button" disabled="@(_busy || !_interactive || _file is null)" @onclick="ImportAsync">@(_busy ? "Importing..." : "Import roster")</button>
+    @if (_error is not null) { <p role="alert" class="auth-error">@_error</p> }
+    @if (_status is { } status)
+    {
+        <p role="status">@status.State · Last completed: @(status.CompletedAtUtc?.ToString("yyyy-MM-dd HH:mm") ?? "Not yet available") UTC · Automatic collection unavailable</p>
+        @if (status.SnapshotId.HasValue)
+        {
+            <a href="/admin/alaska-bulk/exports/ProfessionalLicenseDownload.csv">Last imported original CSV</a>
+            <a href="/admin/alaska-bulk/exports/manifest.json">Archive manifest</a>
+        }
+    }
+    <details>
+        <summary>Sources and coverage</summary>
+        <a href="@AlaskaCbplBulkImportService.DownloadUrl" target="_blank" rel="noopener noreferrer">Official professional license CSV</a>
+        <p>The complete original CSV is archived, including unrelated professions. Real Estate licensees (Broker, Associate Broker, Salesperson) and Real Estate Office main/branch licenses are imported with all published statuses. The older October 3 capture excluded suspended and inactive licensees; comparisons use only versions of this full-status importer. No broker-office or main-branch relationship is inferred. Issue dates are not original-license dates. Acquisition dates are not publication dates, and CBPL publication frequency is unverified. Upload only the official CSV without editing or filtering it; format validation cannot independently prove statewide completeness.</p>
+    </details>
+</section>
+
+@code {
+    [Parameter] public EventCallback<Guid> SnapshotCompleted { get; set; }
+    private IBrowserFile? _file;
+    private int _fileVersion;
+    private DateTime _acquiredDate = DateTime.UtcNow.Date;
+    private bool _busy, _interactive;
+    private string? _error;
+    private FloridaBulkCollectionStatus? _status;
+    protected override async Task OnInitializedAsync()
+    {
+        try { _status = await Collection.GetStatusAsync(); }
+        catch (Exception ex) when (ex is IOException or System.Text.Json.JsonException)
+        {
+            Logger.LogError(ex, "Alaska collection status could not be loaded");
+            _error = ex.Message;
+        }
+    }
+    protected override void OnAfterRender(bool firstRender)
+    {
+        if (firstRender) { _interactive = true; StateHasChanged(); }
+    }
+    private void SelectFile(InputFileChangeEventArgs args) { _file = args.File; _error = null; }
+    private async Task ImportAsync()
+    {
+        if (_file is null) return;
+        _busy = true; _error = null;
+        try
+        {
+            await using var stream = _file.OpenReadStream(AlaskaBulkCollectionService.MaxUploadBytes);
+            await Collection.ImportFileAsync(stream, new DateTimeOffset(DateTime.SpecifyKind(_acquiredDate.Date, DateTimeKind.Utc)));
+            _status = await Collection.GetStatusAsync();
+            _file = null; _fileVersion++;
+            if (_status.SnapshotId is { } id) await SnapshotCompleted.InvokeAsync(id);
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or InvalidOperationException or System.Text.Json.JsonException or System.Data.Common.DbException)
+        {
+            Logger.LogError(ex, "Alaska roster upload failed");
+            _error = ex.Message;
+            _status = await Collection.GetStatusAsync();
+        }
+        finally { _busy = false; }
+    }
+}
