@@ -1576,9 +1576,13 @@ public sealed class WebHostFixture : IAsyncLifetime
     private readonly string _startupProjectDirectory;
     private string _databasePath;
     private string? _californiaArchiveToImport;
+    private bool _skipRegulatoryCaptures;
 
     public string BaseUrl { get; private set; } = "http://127.0.0.1:5000";
     public string DatabasePath => _databasePath;
+    internal int StartupAttempts { get; init; } = 60;
+    public string NorthCarolinaCaptureArchiveDirectory => Path.Combine(Path.GetDirectoryName(DatabasePath)!,
+        Path.GetFileNameWithoutExtension(DatabasePath) + "-nc-captures");
     public string CaliforniaArchiveDirectory => Path.Combine(Path.GetDirectoryName(DatabasePath)!,
         Path.GetFileNameWithoutExtension(DatabasePath) + "-california-bulk");
     private string NevadaArchiveDirectory => Path.Combine(Path.GetDirectoryName(DatabasePath)!,
@@ -1609,6 +1613,8 @@ public sealed class WebHostFixture : IAsyncLifetime
         Path.GetFileNameWithoutExtension(DatabasePath) + "-vermont-bulk");
     private string MontanaArchiveDirectory => Path.Combine(Path.GetDirectoryName(DatabasePath)!,
         Path.GetFileNameWithoutExtension(DatabasePath) + "-montana-bulk");
+    private string AlaskaArchiveDirectory => Path.Combine(Path.GetDirectoryName(DatabasePath)!,
+        Path.GetFileNameWithoutExtension(DatabasePath) + "-alaska-bulk");
     private string IdahoArchiveDirectory => Path.Combine(Path.GetDirectoryName(DatabasePath)!,
         Path.GetFileNameWithoutExtension(DatabasePath) + "-idaho-bulk");
     private string KentuckyArchiveDirectory => Path.Combine(Path.GetDirectoryName(DatabasePath)!,
@@ -1617,6 +1623,22 @@ public sealed class WebHostFixture : IAsyncLifetime
         Path.GetFileNameWithoutExtension(DatabasePath) + "-wyoming-bulk");
     private string RhodeIslandArchiveDirectory => Path.Combine(Path.GetDirectoryName(DatabasePath)!,
         Path.GetFileNameWithoutExtension(DatabasePath) + "-rhode-island-bulk");
+    private string KansasArchiveDirectory => Path.Combine(Path.GetDirectoryName(DatabasePath)!,
+        Path.GetFileNameWithoutExtension(DatabasePath) + "-kansas-bulk");
+    private string UtahArchiveDirectory => Path.Combine(Path.GetDirectoryName(DatabasePath)!,
+        Path.GetFileNameWithoutExtension(DatabasePath) + "-utah-bulk");
+    private string IowaArchiveDirectory => Path.Combine(Path.GetDirectoryName(DatabasePath)!,
+        Path.GetFileNameWithoutExtension(DatabasePath) + "-iowa-bulk");
+    private string SouthDakotaArchiveDirectory => Path.Combine(Path.GetDirectoryName(DatabasePath)!,
+        Path.GetFileNameWithoutExtension(DatabasePath) + "-south-dakota-bulk");
+    private string MissouriArchiveDirectory => Path.Combine(Path.GetDirectoryName(DatabasePath)!,
+        Path.GetFileNameWithoutExtension(DatabasePath) + "-missouri-bulk");
+    private string TennesseeArchiveDirectory => Path.Combine(Path.GetDirectoryName(DatabasePath)!,
+        Path.GetFileNameWithoutExtension(DatabasePath) + "-tennessee-bulk");
+    private string MississippiArchiveDirectory => Path.Combine(Path.GetDirectoryName(DatabasePath)!,
+        Path.GetFileNameWithoutExtension(DatabasePath) + "-mississippi-bulk");
+    private string GeorgiaArchiveDirectory => Path.Combine(Path.GetDirectoryName(DatabasePath)!,
+        Path.GetFileNameWithoutExtension(DatabasePath) + "-georgia-bulk");
 
     internal void ImportCaliforniaArchiveBeforeStartup(string archivePath)
     {
@@ -1626,6 +1648,13 @@ public sealed class WebHostFixture : IAsyncLifetime
         }
 
         _californiaArchiveToImport = Path.GetFullPath(archivePath);
+    }
+
+    internal void SkipRegulatoryCapturesBeforeStartup()
+    {
+        if (_process is not null)
+            throw new InvalidOperationException("Configure regulatory seeding before the web host starts.");
+        _skipRegulatoryCaptures = true;
     }
 
     public WebHostFixture()
@@ -1697,6 +1726,24 @@ public sealed class WebHostFixture : IAsyncLifetime
         return await _browser.NewContextAsync();
     }
 
+    internal async Task SignInAsync(IPage page, string email, string password, string returnUrl)
+    {
+        await page.GotoAsync($"{BaseUrl}/login");
+        var form = page.Context.APIRequest.CreateFormData();
+        form.Set("email", email);
+        form.Set("password", password);
+        form.Set("returnUrl", returnUrl);
+        var response = await page.Context.APIRequest.PostAsync($"{BaseUrl}/auth/login", new() { Form = form });
+        if (response.Status == 429)
+        {
+            await Task.Delay(TimeSpan.FromMinutes(1));
+            response = await page.Context.APIRequest.PostAsync($"{BaseUrl}/auth/login", new() { Form = form });
+        }
+        Assert.True(response.Ok && !response.Url.Contains("/login", StringComparison.Ordinal),
+            $"Test sign-in failed: {response.Status} {response.Url}");
+        await page.GotoAsync($"{BaseUrl}{returnUrl}");
+    }
+
     private async Task ImportCaliforniaArchiveAsync(string archivePath)
     {
         _process = StartWebHostProcess($"--california-bulk-import-archive \"{archivePath}\"");
@@ -1741,6 +1788,8 @@ public sealed class WebHostFixture : IAsyncLifetime
         process.StartInfo.Environment["ASPNETCORE_ENVIRONMENT"] = "Testing";
         process.StartInfo.Environment["LMS_DATABASE_PATH"] = DatabasePath;
         process.StartInfo.Environment["LMS_TEST_SHORTCUT"] = "1";
+        process.StartInfo.Environment["Testing__SkipRegulatoryCaptureSeed"] = _skipRegulatoryCaptures.ToString();
+        process.StartInfo.Environment["NorthCarolinaCollection__ArchiveDirectory"] = NorthCarolinaCaptureArchiveDirectory;
         process.StartInfo.Environment["FloridaBulk__WeeklyEnabled"] = "false";
         process.StartInfo.Environment["TexasBulk__WeeklyEnabled"] = "false";
         process.StartInfo.Environment["CaliforniaBulk__WeeklyEnabled"] = "false";
@@ -1769,6 +1818,7 @@ public sealed class WebHostFixture : IAsyncLifetime
         process.StartInfo.Environment["VermontBulk__WeeklyEnabled"] = "false";
         process.StartInfo.Environment["VermontBulk__ArchiveDirectory"] = VermontArchiveDirectory;
         process.StartInfo.Environment["MontanaBulk__ArchiveDirectory"] = MontanaArchiveDirectory;
+        process.StartInfo.Environment["AlaskaBulk__ArchiveDirectory"] = AlaskaArchiveDirectory;
         process.StartInfo.Environment["IdahoBulk__WeeklyEnabled"] = "false";
         process.StartInfo.Environment["IdahoBulk__ArchiveDirectory"] = IdahoArchiveDirectory;
         process.StartInfo.Environment["KentuckyBulk__WeeklyEnabled"] = "false";
@@ -1777,6 +1827,19 @@ public sealed class WebHostFixture : IAsyncLifetime
         process.StartInfo.Environment["WyomingBulk__ArchiveDirectory"] = WyomingArchiveDirectory;
         process.StartInfo.Environment["RhodeIslandBulk__WeeklyEnabled"] = "false";
         process.StartInfo.Environment["RhodeIslandBulk__ArchiveDirectory"] = RhodeIslandArchiveDirectory;
+        process.StartInfo.Environment["KansasBulk__WeeklyEnabled"] = "false";
+        process.StartInfo.Environment["KansasBulk__ArchiveDirectory"] = KansasArchiveDirectory;
+        process.StartInfo.Environment["UtahBulk__WeeklyEnabled"] = "false";
+        process.StartInfo.Environment["UtahBulk__ArchiveDirectory"] = UtahArchiveDirectory;
+        process.StartInfo.Environment["IowaBulk__WeeklyEnabled"] = "false";
+        process.StartInfo.Environment["IowaBulk__ArchiveDirectory"] = IowaArchiveDirectory;
+        process.StartInfo.Environment["SouthDakotaBulk__WeeklyEnabled"] = "false";
+        process.StartInfo.Environment["SouthDakotaBulk__ArchiveDirectory"] = SouthDakotaArchiveDirectory;
+        process.StartInfo.Environment["MissouriBulk__WeeklyEnabled"] = "false";
+        process.StartInfo.Environment["MissouriBulk__ArchiveDirectory"] = MissouriArchiveDirectory;
+        process.StartInfo.Environment["TennesseeBulk__ArchiveDirectory"] = TennesseeArchiveDirectory;
+        process.StartInfo.Environment["MississippiBulk__ArchiveDirectory"] = MississippiArchiveDirectory;
+        process.StartInfo.Environment["GeorgiaBulk__ArchiveDirectory"] = GeorgiaArchiveDirectory;
         // A fresh test database triggers the Colorado baseline bootstrap; keep its archive out of the real App_Data.
         // A fresh test database would otherwise download the full DORA dataset and hold SQLite's write lock for minutes.
         process.StartInfo.Environment["ColoradoDoraBulk__BaselineBootstrapEnabled"] = "false";
@@ -1784,6 +1847,8 @@ public sealed class WebHostFixture : IAsyncLifetime
         process.StartInfo.Environment["ColoradoDoraBulk__ArchiveDirectory"] = ColoradoDoraArchiveDirectory;
         process.StartInfo.Environment["BulkCollectionSchedules__FilePath"] = Path.Combine(
             Path.GetDirectoryName(DatabasePath)!, Path.GetFileNameWithoutExtension(DatabasePath) + "-schedules.json");
+        process.StartInfo.Environment["CollectionPower__SettingsFilePath"] = Path.Combine(
+            Path.GetDirectoryName(DatabasePath)!, Path.GetFileNameWithoutExtension(DatabasePath) + "-power.json");
         process.StartInfo.Environment["CaliforniaBulk__ArchiveDirectory"] = CaliforniaArchiveDirectory;
         process.StartInfo.Environment["TexasBulk__ArchiveDirectory"] = Path.Combine(
             Path.GetDirectoryName(DatabasePath)!, Path.GetFileNameWithoutExtension(DatabasePath) + "-texas-bulk");
@@ -1812,7 +1877,7 @@ public sealed class WebHostFixture : IAsyncLifetime
     {
         using var http = new HttpClient();
 
-        for (var attempt = 0; attempt < 60; attempt++)
+        for (var attempt = 0; attempt < StartupAttempts; attempt++)
         {
             if (_process is not null && _process.HasExited)
             {
@@ -1878,6 +1943,17 @@ public sealed class WebHostFixture : IAsyncLifetime
             return;
         }
 
+        var powerSettingsFile = Path.Combine(Path.GetDirectoryName(DatabasePath)!,
+            Path.GetFileNameWithoutExtension(DatabasePath) + "-power.json");
+        try
+        {
+            File.Delete(powerSettingsFile);
+            File.Delete(powerSettingsFile + ".next");
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            Console.Error.WriteLine($"Could not clean up collection power test settings: {exception.Message}");
+        }
         var californiaArchiveDirectory = CaliforniaArchiveDirectory;
         try
         {
@@ -1915,7 +1991,7 @@ public sealed class WebHostFixture : IAsyncLifetime
         {
             Console.Error.WriteLine($"Could not clean up Oregon test archive {OregonArchiveDirectory}: {exception.Message}");
         }
-        foreach (var directory in new[] { DelawareArchiveDirectory, VirginiaArchiveDirectory, IllinoisArchiveDirectory, MichiganArchiveDirectory, WestVirginiaArchiveDirectory, MaineArchiveDirectory, VermontArchiveDirectory, MontanaArchiveDirectory, IdahoArchiveDirectory, KentuckyArchiveDirectory, WyomingArchiveDirectory, RhodeIslandArchiveDirectory })
+        foreach (var directory in new[] { DelawareArchiveDirectory, VirginiaArchiveDirectory, IllinoisArchiveDirectory, MichiganArchiveDirectory, WestVirginiaArchiveDirectory, MaineArchiveDirectory, VermontArchiveDirectory, MontanaArchiveDirectory, AlaskaArchiveDirectory, IdahoArchiveDirectory, KentuckyArchiveDirectory, WyomingArchiveDirectory, RhodeIslandArchiveDirectory, KansasArchiveDirectory, UtahArchiveDirectory, IowaArchiveDirectory, SouthDakotaArchiveDirectory, MissouriArchiveDirectory, TennesseeArchiveDirectory, MississippiArchiveDirectory, GeorgiaArchiveDirectory })
         {
             try
             {
