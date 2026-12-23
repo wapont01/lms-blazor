@@ -15,9 +15,9 @@
 </div>
 
 @code {
-    private readonly IReadOnlyList<ExamAttemptHistoryItem> _sampleAttempts = CreateSampleAttempts();
+    private readonly IReadOnlyList<AssessmentAttemptHistoryItem> _sampleAttempts = CreateSampleAttempts();
 
-    private static IReadOnlyList<ExamAttemptHistoryItem> CreateSampleAttempts()
+    private static IReadOnlyList<AssessmentAttemptHistoryItem> CreateSampleAttempts()
     {
         var now = DateTime.Now;
         var failedSubmittedAt = now.Date.AddDays(-2).AddHours(11).AddMinutes(40);
@@ -25,13 +25,13 @@
 
         return
         [
-            new ExamAttemptHistoryItem(
+            new AssessmentAttemptHistoryItem(
                 2,
                 passedSubmittedAt,
                 90m,
                 true,
                 [
-                    new ExamAttemptAnswerReview(
+                    new AssessmentAttemptAnswerReview(
                         "Which comparable is the strongest starting point?",
                         "A",
                         "A",
@@ -41,7 +41,7 @@
                         "A distant listing with a higher asking price",
                         "A sale from several years ago",
                         "A property with a different use"),
-                    new ExamAttemptAnswerReview(
+                    new AssessmentAttemptAnswerReview(
                         "What should an agent do when a comparable differs materially?",
                         "C",
                         "C",
@@ -56,13 +56,13 @@
                 Guid.Parse("4f280d4d-6e38-4b66-8cac-716d8ad72c62"),
                 "Preparing a Market Analysis - Best Practices Final Exam",
                 StartedAt: passedSubmittedAt.AddMinutes(-18)),
-            new ExamAttemptHistoryItem(
+            new AssessmentAttemptHistoryItem(
                 1,
                 failedSubmittedAt,
                 60m,
                 false,
                 [
-                    new ExamAttemptAnswerReview(
+                    new AssessmentAttemptAnswerReview(
                         "Which comparable is the strongest starting point?",
                         "B",
                         "A",
@@ -72,7 +72,7 @@
                         "A distant listing with a higher asking price",
                         "A sale from several years ago",
                         "A property with a different use"),
-                    new ExamAttemptAnswerReview(
+                    new AssessmentAttemptAnswerReview(
                         "What should an agent do when a comparable differs materially?",
                         "C",
                         "C",

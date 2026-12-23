@@ -193,6 +193,24 @@ public sealed class NorthDakotaRosterDownloaderTests
         Assert.False(File.Exists(fixture.Output));
     }
 
+    [Fact]
+    public async Task ReportsPermanentRedirectLocationWithoutFollowingIt()
+    {
+        using var fixture = new Fixture();
+        using var handler = new DirectoryHandler { Fault = "moved" };
+        using var client = new HttpClient(handler);
+
+        var error = await Assert.ThrowsAsync<HttpRequestException>(() =>
+            fixture.Provider.DownloadFileAsync(client, fixture.Output, fixture.Provider.Files[0],
+                CancellationToken.None, (_, _) => { }));
+
+        Assert.Equal(HttpStatusCode.MovedPermanently, error.StatusCode);
+        Assert.Contains("/directory/", error.Message);
+        Assert.Contains("/directory-v2/", error.Message);
+        Assert.Equal(0, handler.ResultCalls);
+        Assert.False(File.Exists(fixture.Output));
+    }
+
     [Theory]
     [InlineData("detail")]
     [InlineData("bad-detail-date")]
@@ -204,7 +222,8 @@ public sealed class NorthDakotaRosterDownloaderTests
         var error = await Assert.ThrowsAsync<InvalidDataException>(() => fixture.Provider.DownloadFileAsync(
             client, fixture.Output, fixture.Provider.Files[0], default, (_, _) => { }));
         Assert.Contains("1 unresolved", error.Message);
-        Assert.Equal(3, bad.DetailCalls.Count(index => index == 0));
+        // Three bounded attempts in the main pass plus three in the end-of-run retry pass.
+        Assert.Equal(6, bad.DetailCalls.Count(index => index == 0));
         Assert.Contains(20, bad.DetailCalls);
         Assert.False(File.Exists(fixture.Output));
         var checkpoint = JsonSerializer.Deserialize<NorthDakotaNdrecBulkRosterProvider.Checkpoint>(
@@ -247,6 +266,9 @@ public sealed class NorthDakotaRosterDownloaderTests
         var checkpoint = JsonSerializer.Deserialize<NorthDakotaNdrecBulkRosterProvider.Checkpoint>(
             await File.ReadAllTextAsync(fixture.Checkpoint))!;
         Assert.Equal(2, checkpoint.Details.Count);
+        Assert.Equal(2, checkpoint.CombinedFingerprints!.Count);
+        Assert.All(checkpoint.CombinedFingerprints.Values, fingerprint =>
+            Assert.Equal(64, fingerprint.Length));
     }
 
     private sealed class Fixture : IDisposable
@@ -281,6 +303,12 @@ public sealed class NorthDakotaRosterDownloaderTests
             if (path == "/directory/")
             {
                 var response = Html("<html>Directory</html>");
+                if (Fault == "moved")
+                {
+                    response.StatusCode = HttpStatusCode.MovedPermanently;
+                    response.Headers.Location = new Uri("/directory-v2/", UriKind.Relative);
+                    return response;
+                }
                 response.Headers.Add("Set-Cookie", "session=example; path=/; secure");
                 return response;
             }

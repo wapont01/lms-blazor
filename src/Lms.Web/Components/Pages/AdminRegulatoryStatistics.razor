@@ -55,12 +55,12 @@
     {
         @if (_state == "Alaska")
         {
-            <Lms.Web.Components.Shared.Admin.AdminFloridaBulkCollection @key="_state" State="@_state" SnapshotCompleted="OnBulkSnapshotCompletedAsync" />
+            <Lms.Web.Components.Shared.Admin.AdminFloridaBulkCollection @key="@("bulk-" + _state)" State="@_state" SnapshotCompleted="OnBulkSnapshotCompletedAsync" />
             <Lms.Web.Components.Shared.Admin.AdminAlaskaBulkBrowse @key="_progressVersion" />
         }
         else
         {
-            <Lms.Web.Components.Shared.Admin.AdminFloridaBulkCollection @key="_state" State="@_state" SnapshotCompleted="OnBulkSnapshotCompletedAsync" />
+            <Lms.Web.Components.Shared.Admin.AdminFloridaBulkCollection @key="@("bulk-" + _state)" State="@_state" SnapshotCompleted="OnBulkSnapshotCompletedAsync" />
         }
         @if (_state == "Florida")
         {
@@ -96,7 +96,7 @@
         }
         else
         {
-            <Lms.Web.Components.Shared.Admin.AdminCampaignDetailGaps @key="_state" State="@_state" />
+            <Lms.Web.Components.Shared.Admin.AdminCampaignDetailGaps @key="@("gaps-" + _state)" State="@_state" />
         }
     }
     @if (_state == "Minnesota")

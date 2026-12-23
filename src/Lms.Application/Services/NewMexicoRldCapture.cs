@@ -211,7 +211,8 @@ public sealed class NewMexicoRldCapture(ApplicationDbContext db)
             throw new InvalidDataException("Invalid New Mexico acquisition manifest.");
         var path = FloridaBulkImportService.ArchiveFile(root, CaptureFileName);
         var archive = await ValidateAsync(path, ct);
-        if (new FileInfo(path).Length != entries[0].Bytes || archive.Hash != entries[0].Sha256
+        if (new FileInfo(path).Length != entries[0].Bytes
+            || !archive.Hash.Equals(entries[0].Sha256, StringComparison.OrdinalIgnoreCase)
             || archive.Rows.Count != entries[0].Rows)
             throw new InvalidDataException("New Mexico capture differs from its acquisition manifest.");
         progress?.Invoke(CaptureFileName, archive.Rows.Count, entries[0].Bytes);

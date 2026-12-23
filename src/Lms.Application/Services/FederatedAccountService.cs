@@ -9,14 +9,16 @@ public sealed class FederatedSignInException(string message) : InvalidOperationE
 
 public interface IFederatedAccountService
 {
-    Task<UserAccount> ResolveAsync(string issuer, string subject, string? email, string? name, CancellationToken ct = default);
+    Task<UserAccount> ResolveAsync(string issuer, string subject, string? email, string? name,
+        CancellationToken ct = default, bool emailVerified = false);
 }
 
 public sealed class FederatedAccountService(
     ApplicationDbContext db, IUserAccountService accounts, IAuditLogService audit) : IFederatedAccountService
 {
     public async Task<UserAccount> ResolveAsync(
-        string issuer, string subject, string? email, string? name, CancellationToken ct = default)
+        string issuer, string subject, string? email, string? name, CancellationToken ct = default,
+        bool emailVerified = false)
     {
         if (!Uri.TryCreate(issuer, UriKind.Absolute, out var uri) || uri.Scheme != "https" || issuer.Length > 200
             || string.IsNullOrWhiteSpace(subject) || subject.Length > 255)
@@ -42,6 +44,13 @@ public sealed class FederatedAccountService(
             user = await accounts.UpsertExternalUserAsync(normalizedEmail,
                 string.IsNullOrWhiteSpace(name) ? "Guest" : name.Trim()[..Math.Min(name.Trim().Length, 120)]);
             db.ExternalIdentities.Add(new ExternalIdentity { Issuer = issuer, Subject = subject, UserAccountId = user.Id });
+            await db.SaveChangesAsync(ct);
+        }
+        if (emailVerified && user.EmailVerifiedAtUtc is null
+            && string.Equals(user.Email, email?.Trim(),
+                StringComparison.OrdinalIgnoreCase))
+        {
+            user.EmailVerifiedAtUtc = DateTime.UtcNow;
             await db.SaveChangesAsync(ct);
         }
         if (!user.IsActive || user.LockoutEndUtc > DateTime.UtcNow || user.ForcePasswordChange || user.EmailTwoStepEnabled)

@@ -10,6 +10,25 @@ namespace Lms.Application.Tests.Services;
 public sealed class RegulatoryStatisticsServiceTests
 {
     [Fact]
+    public async Task SnapshotDeltaReportsAddedChangedUnchangedAndRemoved()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var previous = fixture.Snapshot("Nevada", RegulatorySnapshotStatuses.Approved, 1);
+        var current = fixture.Snapshot("Nevada", RegulatorySnapshotStatuses.PendingReview, 2);
+        fixture.License(previous, "updated", name: "Previous");
+        fixture.License(current, "updated", name: "Current");
+        fixture.License(previous, "unchanged");
+        fixture.License(current, "unchanged");
+        fixture.License(previous, "removed");
+        fixture.License(current, "added");
+        await fixture.Db.SaveChangesAsync();
+
+        var delta = await fixture.Service.GetDeltaAsync(previous.Id, current.Id);
+
+        Assert.Equal(new RegulatoryRosterDelta(1, 1, 1, 1), delta);
+    }
+
+    [Fact]
     public async Task NewMexicoBulkModePreservesEarlierPendingSnapshotsAndApprovedBaseline()
     {
         await using var fixture = await Fixture.CreateAsync();

@@ -5,7 +5,7 @@ namespace Lms.Application.Data;
 
 public static class CourseSeed
 {
-    private const string GettingStartedUnitTitle = "Getting Started";
+    private const string GettingStartedModuleTitle = "Getting Started";
     private const string WelcomeLessonTitle = "Welcome";
     private const string WelcomeLessonText = """
         Welcome!
@@ -18,15 +18,17 @@ public static class CourseSeed
         """;
     private static readonly string[] DeprecatedNavigationTitles = ["Navigation", "How to navigate this course"];
     private static readonly Guid RealEstateLicensingBasicsCourseId = Guid.Parse("64cc1cbb-45fc-4a76-b3b4-de399cb3830f");
+    private static readonly Guid AdvancedBrokerageComplianceCourseId = Guid.Parse("5bc4b74b-71ac-40fe-8bc9-1daf5a922782");
     private static readonly Guid PropertyMarketingCourseId = Guid.Parse("c2a11379-8fb4-479a-9209-45441a56d812");
     private static readonly Guid TransactionCoordinationCourseId = Guid.Parse("f5e5df5f-5b7a-4d8c-aafd-0cd1745311e4");
     private static readonly Guid ClientCommunicationCourseId = Guid.Parse("9f4f6d8c-2f7a-4b6c-9a53-5b7a2d4e1c90");
     private static readonly Guid FloridaDistanceLearningCourseId = Guid.Parse("f1a6e7d8-c9b0-4a12-8e34-56789abcdef0");
+    private static readonly Guid DraftCourseId = Guid.Parse("b9c7d0ef-3b89-4c1d-9e5e-6de7ce5585a1");
     private static readonly Guid[] LegacyMockCourseIds =
     [
         RealEstateLicensingBasicsCourseId,
-        Guid.Parse("5bc4b74b-71ac-40fe-8bc9-1daf5a922782"),
-        Guid.Parse("b9c7d0ef-3b89-4c1d-9e5e-6de7ce5585a1"),
+        AdvancedBrokerageComplianceCourseId,
+        DraftCourseId,
         PropertyMarketingCourseId,
         TransactionCoordinationCourseId,
         ClientCommunicationCourseId
@@ -36,25 +38,8 @@ public static class CourseSeed
     {
         await FloridaCoreLawCourseSeed.EnsureAsync(dbContext, FloridaDistanceLearningCourseId);
         await RemoveLegacyMockCoursesAsync(dbContext);
-        await AdditionalCourseSeed.EnsureAsync(dbContext);
-        await FloridaBrokeragePostlicensingCourseSeed.EnsureAsync(dbContext);
-        await FloridaFinancePostlicensingCourseSeed.EnsureAsync(dbContext);
-        await CourseExamContentSeed.SeedAsync(dbContext);
         await EnsureCourseReviewStatusBackfilledAsync(dbContext);
         await EnsureCourseOwnershipBackfilledAsync(dbContext);
-    }
-
-    private static async Task RemoveLegacyMockCoursesAsync(ApplicationDbContext dbContext)
-    {
-        var mockCourses = await dbContext.Courses
-            .Where(course => LegacyMockCourseIds.Contains(course.Id)).ToListAsync();
-        if (mockCourses.Count == 0)
-        {
-            return;
-        }
-
-        dbContext.Courses.RemoveRange(mockCourses);
-        await dbContext.SaveChangesAsync();
     }
 
     private static async Task LegacyMockSeedAsync(ApplicationDbContext dbContext)
@@ -108,17 +93,17 @@ public static class CourseSeed
             await dbContext.SaveChangesAsync();
         }
 
-        if (!await dbContext.Units.AnyAsync())
+        if (!await dbContext.Modules.AnyAsync())
         {
-            dbContext.Units.AddRange(
-            new Unit
+            dbContext.Modules.AddRange(
+            new Module
             {
                 Id = Guid.Parse("d4b7f3d1-4d60-4c7f-9190-4d41d1b8f0d1"),
                 CourseId = Guid.Parse("64cc1cbb-45fc-4a76-b3b4-de399cb3830f"),
                 Title = "Getting Started",
                 OrderIndex = 1
             },
-            new Unit
+            new Module
             {
                 Id = Guid.Parse("c3c0f6aa-5c55-40a1-bf33-0edb77f7a901"),
                 CourseId = Guid.Parse("5bc4b74b-71ac-40fe-8bc9-1daf5a922782"),
@@ -135,7 +120,7 @@ public static class CourseSeed
                 new Lesson
                 {
                     Id = Guid.Parse("a8b6e232-11ad-4c08-8d2d-8a6f9f00a101"),
-                    UnitId = Guid.Parse("d4b7f3d1-4d60-4c7f-9190-4d41d1b8f0d1"),
+                    ModuleId = Guid.Parse("d4b7f3d1-4d60-4c7f-9190-4d41d1b8f0d1"),
                     Title = "Welcome",
                     ContentType = "Text",
                     TextContent = WelcomeLessonText,
@@ -146,7 +131,7 @@ public static class CourseSeed
                 new Lesson
                 {
                     Id = Guid.Parse("b9e4f47d-3a20-4a32-9be7-0cd54f0d9101"),
-                    UnitId = Guid.Parse("c3c0f6aa-5c55-40a1-bf33-0edb77f7a901"),
+                    ModuleId = Guid.Parse("c3c0f6aa-5c55-40a1-bf33-0edb77f7a901"),
                     Title = "Broker supervision rules",
                     ContentType = "Text",
                     TextContent = """
@@ -175,7 +160,7 @@ public static class CourseSeed
                 new Lesson
                 {
                     Id = Guid.Parse("d9a1f5b2-7fd4-4ce4-b973-9e5e1f7b2201"),
-                    UnitId = Guid.Parse("c3c0f6aa-5c55-40a1-bf33-0edb77f7a901"),
+                    ModuleId = Guid.Parse("c3c0f6aa-5c55-40a1-bf33-0edb77f7a901"),
                     Title = "Disclosure timing and material facts",
                     ContentType = "Text",
                     TextContent = """
@@ -204,7 +189,7 @@ public static class CourseSeed
                 new Lesson
                 {
                     Id = Guid.Parse("f1c48cb6-3f25-4c5d-96d3-f0b936de4202"),
-                    UnitId = Guid.Parse("c3c0f6aa-5c55-40a1-bf33-0edb77f7a901"),
+                    ModuleId = Guid.Parse("c3c0f6aa-5c55-40a1-bf33-0edb77f7a901"),
                     Title = "Advertising and record retention controls",
                     ContentType = "Text",
                     TextContent = """
@@ -233,7 +218,7 @@ public static class CourseSeed
                 new Lesson
                 {
                     Id = Guid.Parse("98e37e1e-9ca5-4e4a-944b-4f3a454e5503"),
-                    UnitId = Guid.Parse("c3c0f6aa-5c55-40a1-bf33-0edb77f7a901"),
+                    ModuleId = Guid.Parse("c3c0f6aa-5c55-40a1-bf33-0edb77f7a901"),
                     Title = "Incident response and corrective action",
                     ContentType = "Text",
                     TextContent = """
@@ -264,9 +249,11 @@ public static class CourseSeed
         }
 
         await EnsureAdditionalMockCoursesAsync(dbContext);
+        await EnsureCourseStatesAsync(dbContext);
+        await FloridaCoreLawCourseSeed.EnsureAsync(dbContext, FloridaDistanceLearningCourseId);
         await EnsureWelcomeLessonTitleAsync(dbContext);
         await RemoveLicensingChecklistLessonAsync(dbContext);
-        await RemoveCoreLicensingConceptsUnitAsync(dbContext);
+        await RemoveCoreLicensingConceptsModuleAsync(dbContext);
         await EnsureRealEstateLicensingMockDataAsync(dbContext);
         await EnsureIntroStructureForAllCoursesAsync(dbContext);
         await EnsureCourseReviewStatusBackfilledAsync(dbContext);
@@ -297,8 +284,7 @@ public static class CourseSeed
         var instructors = await dbContext.UserAccounts
             .Where(user =>
                 user.Role == "Instructor" &&
-                user.IsActive &&
-                (user.Email == "instructor@lms.com" || user.Email == "instructor2@lms.com" || user.Email == "instructor3@lms.com"))
+                user.IsActive)
             .OrderBy(user => user.Email)
             .ToListAsync();
 
@@ -325,20 +311,37 @@ public static class CourseSeed
         await dbContext.SaveChangesAsync();
     }
 
+    private static async Task RemoveLegacyMockCoursesAsync(ApplicationDbContext dbContext)
+    {
+        var mockCourses = await dbContext.Courses
+            .Where(course => LegacyMockCourseIds.Contains(course.Id))
+            .ToListAsync();
+        if (mockCourses.Count == 0)
+        {
+            return;
+        }
+
+        dbContext.Courses.RemoveRange(mockCourses);
+        await dbContext.SaveChangesAsync();
+    }
+
     public static Task SeedEnrollmentsAsync(ApplicationDbContext dbContext) => Task.CompletedTask;
 
     private static async Task LegacyMockEnrollmentsAsync(ApplicationDbContext dbContext)
     {
         var learnersByEmail = await dbContext.UserAccounts
             .Where(user =>
-                user.Email == "learner@lms.com" ||
-                user.Email == "learner2@lms.com" ||
-                user.Email == "learner3@lms.com")
+                user.Email == "william.learner@wlr.com" ||
+                user.Email == "maya.thompson@wlr.com" ||
+                user.Email == "ethan.brooks@wlr.com" ||
+                user.Email == "sofia.martinez.fl@wlr.com" ||
+                user.Email == "noah.williams.fl@wlr.com" ||
+                user.Email == "ava.johnson.fl@wlr.com")
             .ToDictionaryAsync(user => user.Email);
 
         var enrollmentSeeds = new List<EnrollmentSeed>();
 
-        if (learnersByEmail.TryGetValue("learner@lms.com", out var primaryLearner))
+        if (learnersByEmail.TryGetValue("william.learner@wlr.com", out var primaryLearner))
         {
             enrollmentSeeds.AddRange(
             [
@@ -348,7 +351,7 @@ public static class CourseSeed
             ]);
         }
 
-        if (learnersByEmail.TryGetValue("learner2@lms.com", out var secondaryLearner))
+        if (learnersByEmail.TryGetValue("maya.thompson@wlr.com", out var secondaryLearner))
         {
             enrollmentSeeds.AddRange(
             [
@@ -357,13 +360,28 @@ public static class CourseSeed
             ]);
         }
 
-        if (learnersByEmail.TryGetValue("learner3@lms.com", out var tertiaryLearner))
+        if (learnersByEmail.TryGetValue("ethan.brooks@wlr.com", out var tertiaryLearner))
         {
             enrollmentSeeds.AddRange(
             [
                 new EnrollmentSeed(tertiaryLearner.Id, Guid.Parse("c2a11379-8fb4-479a-9209-45441a56d812"), 20m, -6),
                 new EnrollmentSeed(tertiaryLearner.Id, Guid.Parse("9f4f6d8c-2f7a-4b6c-9a53-5b7a2d4e1c90"), 0m, -2)
             ]);
+        }
+
+        if (learnersByEmail.TryGetValue("sofia.martinez.fl@wlr.com", out var floridaSalesAssociate))
+        {
+            enrollmentSeeds.Add(new EnrollmentSeed(floridaSalesAssociate.Id, FloridaDistanceLearningCourseId, 0m, -1));
+        }
+
+        if (learnersByEmail.TryGetValue("noah.williams.fl@wlr.com", out var floridaBrokerAssociate))
+        {
+            enrollmentSeeds.Add(new EnrollmentSeed(floridaBrokerAssociate.Id, FloridaDistanceLearningCourseId, 0m, -1));
+        }
+
+        if (learnersByEmail.TryGetValue("ava.johnson.fl@wlr.com", out var floridaBrokerLearner))
+        {
+            enrollmentSeeds.Add(new EnrollmentSeed(floridaBrokerLearner.Id, FloridaDistanceLearningCourseId, 0m, -1));
         }
 
         if (enrollmentSeeds.Count == 0)
@@ -407,23 +425,73 @@ public static class CourseSeed
         }
 
         await SeedBrokerAssignmentsAsync(dbContext);
+        await SeedFloridaBrokerAssignmentsAsync(dbContext);
         await SeedBrokerCoursePurchasesAsync(dbContext);
+        await EnsureFloridaPilotRosterScenarioAsync(dbContext);
         await EnsureLearnerThreeCanReceiveRealEstateLicensingBasicsAsync(dbContext);
     }
 
     private sealed record EnrollmentSeed(Guid UserAccountId, Guid CourseId, decimal ProgressPercent, int EnrolledDaysAgo);
 
+    private static async Task EnsureFloridaPilotRosterScenarioAsync(ApplicationDbContext dbContext)
+    {
+        var rosterUsers = await dbContext.UserAccounts
+            .Where(user => user.IsActive &&
+                (user.Email == "william.learner@wlr.com" ||
+                 user.Email == "maya.thompson@wlr.com" ||
+                 user.Email == "ethan.brooks@wlr.com" ||
+                 user.Email == "william.broker@wlr.com" ||
+                 user.Email == "clara.broker@wlr.com" ||
+                 user.Email == "jordan.lee@wlr.com" ||
+                 user.Email == "clara.aponte@wlr.com" ||
+                 user.Email == "susan.malloy@wlr.com" ||
+                 user.Email == "william.aponte@wlr.com"))
+            .ToDictionaryAsync(user => user.Email);
+
+        if (!await dbContext.Courses.AnyAsync(course => course.Id == FloridaDistanceLearningCourseId))
+        {
+            return;
+        }
+
+        var pilotLearners = new[] { "william.learner@wlr.com", "maya.thompson@wlr.com", "ethan.brooks@wlr.com" };
+        var pilotBrokers = new[] { "william.broker@wlr.com", "clara.broker@wlr.com" };
+        var existingEnrollments = await dbContext.Enrollments
+            .Where(enrollment => enrollment.CourseId == FloridaDistanceLearningCourseId)
+            .Select(enrollment => enrollment.UserAccountId)
+            .ToListAsync();
+
+        foreach (var email in pilotLearners.Concat(pilotBrokers))
+        {
+            if (rosterUsers.TryGetValue(email, out var user) && !existingEnrollments.Contains(user.Id))
+            {
+                dbContext.Enrollments.Add(new Enrollment
+                {
+                    UserAccountId = user.Id,
+                    CourseId = FloridaDistanceLearningCourseId,
+                    EnrollmentSource = user.Role == "Broker" ? "BrokerSponsored" : "LearnerPurchase",
+                    SponsoredByBrokerUserId = user.Role == "Broker" ? null : rosterUsers.GetValueOrDefault("william.broker@wlr.com")?.Id,
+                    ConsentStatus = "NotRequired",
+                    EnrolledAt = DateTime.UtcNow,
+                    ProgressPercent = 0,
+                    Completed = false
+                });
+            }
+        }
+
+        await dbContext.SaveChangesAsync();
+    }
+
     private static async Task SeedBrokerAssignmentsAsync(ApplicationDbContext dbContext)
     {
         var brokerIds = await dbContext.UserAccounts
             .AsNoTracking()
-            .Where(user => user.Role == "Broker" && user.IsActive)
+            .Where(user => user.Role == "Broker" && user.IsActive && !user.Email.EndsWith(".fl@wlr.com"))
             .Select(user => user.Id)
             .ToListAsync();
 
         var learnerIds = await dbContext.UserAccounts
             .AsNoTracking()
-            .Where(user => user.Role == "Learner" && user.IsActive)
+            .Where(user => user.Role == "Learner" && user.IsActive && !user.Email.EndsWith(".fl@wlr.com"))
             .Select(user => user.Id)
             .ToListAsync();
 
@@ -469,13 +537,69 @@ public static class CourseSeed
         }
     }
 
+    private static async Task SeedFloridaBrokerAssignmentsAsync(ApplicationDbContext dbContext)
+    {
+        var floridaBrokerEmails = new[] { "marcus.reed.fl@wlr.com", "elena.rossi.fl@wlr.com" };
+        var floridaLearnerEmails = new[] { "sofia.martinez.fl@wlr.com", "noah.williams.fl@wlr.com", "ava.johnson.fl@wlr.com" };
+        var floridaUsers = await dbContext.UserAccounts
+            .AsNoTracking()
+            .Where(user => floridaBrokerEmails.Contains(user.Email) || floridaLearnerEmails.Contains(user.Email))
+            .ToDictionaryAsync(user => user.Email);
+
+        if (floridaUsers.Count == 0)
+        {
+            return;
+        }
+
+        var floridaUserIds = floridaUsers.Values.Select(user => user.Id).ToList();
+        var staleAssignments = await dbContext.BrokerLearnerAssignments
+            .Where(assignment => floridaUserIds.Contains(assignment.BrokerUserId)
+                || floridaUserIds.Contains(assignment.LearnerUserId))
+            .ToListAsync();
+        if (staleAssignments.Count > 0)
+        {
+            dbContext.BrokerLearnerAssignments.RemoveRange(staleAssignments);
+            await dbContext.SaveChangesAsync();
+        }
+
+        var assignments = new[]
+        {
+            (Broker: "marcus.reed.fl@wlr.com", Learner: "sofia.martinez.fl@wlr.com"),
+            (Broker: "marcus.reed.fl@wlr.com", Learner: "noah.williams.fl@wlr.com"),
+            (Broker: "elena.rossi.fl@wlr.com", Learner: "ava.johnson.fl@wlr.com")
+        };
+
+        foreach (var assignment in assignments)
+        {
+            if (!floridaUsers.TryGetValue(assignment.Broker, out var broker)
+                || !floridaUsers.TryGetValue(assignment.Learner, out var learner))
+            {
+                continue;
+            }
+
+            var exists = await dbContext.BrokerLearnerAssignments.AnyAsync(existing =>
+                existing.BrokerUserId == broker.Id && existing.LearnerUserId == learner.Id);
+            if (!exists)
+            {
+                dbContext.BrokerLearnerAssignments.Add(new BrokerLearnerAssignment
+                {
+                    BrokerUserId = broker.Id,
+                    LearnerUserId = learner.Id,
+                    AssignedAt = DateTime.UtcNow
+                });
+            }
+        }
+
+        await dbContext.SaveChangesAsync();
+    }
+
     private static async Task SeedBrokerCoursePurchasesAsync(ApplicationDbContext dbContext)
     {
         var brokers = await dbContext.UserAccounts
             .Where(user =>
                 user.Role == "Broker" &&
                 user.IsActive &&
-                (user.Email == "broker@lms.com" || user.Email == "broker2@lms.com"))
+                (user.Email == "william.broker@wlr.com" || user.Email == "clara.broker@wlr.com"))
             .OrderBy(user => user.Email)
             .ToListAsync();
 
@@ -502,7 +626,7 @@ public static class CourseSeed
         var plannedPurchases = new List<(Guid BrokerUserId, Guid CourseId)>();
         foreach (var broker in brokers)
         {
-            var selectedCourses = broker.Email == "broker@lms.com" ? brokerOneCourseIds : brokerTwoCourseIds;
+            var selectedCourses = broker.Email == "william.broker@wlr.com" ? brokerOneCourseIds : brokerTwoCourseIds;
             plannedPurchases.AddRange(selectedCourses.Select(courseId => (broker.Id, courseId)));
         }
 
@@ -555,7 +679,7 @@ public static class CourseSeed
     private static async Task EnsureLearnerThreeCanReceiveRealEstateLicensingBasicsAsync(ApplicationDbContext dbContext)
     {
         var learner = await dbContext.UserAccounts
-            .SingleOrDefaultAsync(user => user.Email == "learner3@lms.com" && user.Role == "Learner" && user.IsActive);
+            .SingleOrDefaultAsync(user => user.Email == "ethan.brooks@wlr.com" && user.Role == "Learner" && user.IsActive);
 
         if (learner is null)
         {
@@ -605,7 +729,7 @@ public static class CourseSeed
 
         var lessonIds = await dbContext.Lessons
             .AsNoTracking()
-            .Where(lesson => lesson.Unit!.CourseId == RealEstateLicensingBasicsCourseId)
+            .Where(lesson => lesson.Module!.CourseId == RealEstateLicensingBasicsCourseId)
             .Select(lesson => lesson.Id)
             .ToListAsync();
 
@@ -630,42 +754,47 @@ public static class CourseSeed
     private static async Task EnsureIntroStructureForAllCoursesAsync(ApplicationDbContext dbContext)
     {
         var courses = await dbContext.Courses
-            .Include(course => course.Units)
-                .ThenInclude(unit => unit.Lessons)
+            .Include(course => course.Modules)
+                .ThenInclude(module => module.Lessons)
             .ToListAsync();
 
         var hasChanges = false;
 
         foreach (var course in courses)
         {
-            var orderedUnits = course.Units
-                .OrderBy(unit => unit.OrderIndex)
+            if (course.Id == FloridaDistanceLearningCourseId)
+            {
+                continue;
+            }
+
+            var orderedModules = course.Modules
+                .OrderBy(module => module.OrderIndex)
                 .ToList();
 
-            var introUnit = orderedUnits
-                .FirstOrDefault(unit => string.Equals(unit.Title, GettingStartedUnitTitle, StringComparison.OrdinalIgnoreCase));
+            var introModule = orderedModules
+                .FirstOrDefault(module => string.Equals(module.Title, GettingStartedModuleTitle, StringComparison.OrdinalIgnoreCase));
 
-            if (introUnit is null)
+            if (introModule is null)
             {
-                foreach (var unit in orderedUnits)
+                foreach (var module in orderedModules)
                 {
-                    unit.OrderIndex += 1;
+                    module.OrderIndex += 1;
                 }
 
-                introUnit = new Unit
+                introModule = new Module
                 {
                     Id = Guid.NewGuid(),
                     CourseId = course.Id,
-                    Title = GettingStartedUnitTitle,
+                    Title = GettingStartedModuleTitle,
                     OrderIndex = 1
                 };
 
-                dbContext.Units.Add(introUnit);
-                orderedUnits.Insert(0, introUnit);
+                dbContext.Modules.Add(introModule);
+                orderedModules.Insert(0, introModule);
                 hasChanges = true;
             }
 
-            var introLessons = introUnit.Lessons.OrderBy(lesson => lesson.OrderIndex).ToList();
+            var introLessons = introModule.Lessons.OrderBy(lesson => lesson.OrderIndex).ToList();
 
             var welcomeLesson = introLessons.FirstOrDefault(lesson => string.Equals(lesson.Title, WelcomeLessonTitle, StringComparison.OrdinalIgnoreCase));
             if (welcomeLesson is null)
@@ -673,7 +802,7 @@ public static class CourseSeed
                 dbContext.Lessons.Add(new Lesson
                 {
                     Id = Guid.NewGuid(),
-                    UnitId = introUnit.Id,
+                    ModuleId = introModule.Id,
                     Title = WelcomeLessonTitle,
                     ContentType = "Text",
                     TextContent = WelcomeLessonText,
@@ -699,8 +828,8 @@ public static class CourseSeed
                 }
             }
 
-            var deprecatedNavigationLessons = orderedUnits
-                .SelectMany(unit => unit.Lessons)
+            var deprecatedNavigationLessons = orderedModules
+                .SelectMany(module => module.Lessons)
                 .Where(lesson =>
                     DeprecatedNavigationTitles.Any(title => string.Equals(lesson.Title, title, StringComparison.OrdinalIgnoreCase)))
                 .ToList();
@@ -711,6 +840,164 @@ public static class CourseSeed
                 hasChanges = true;
             }
 
+        }
+
+        if (hasChanges)
+        {
+            await dbContext.SaveChangesAsync();
+        }
+    }
+
+    private static async Task EnsureFloridaDistanceLearningCourseAsync(ApplicationDbContext dbContext)
+    {
+        var floridaInstructorId = await dbContext.UserAccounts
+            .Where(user => user.Email == "william.aponte@wlr.com" && user.Role == "Instructor" && user.IsActive)
+            .Select(user => (Guid?)user.Id)
+            .FirstOrDefaultAsync();
+
+        if (await dbContext.Courses.AnyAsync(course => course.Id == FloridaDistanceLearningCourseId))
+        {
+            var existingCourse = await dbContext.Courses.FirstAsync(course => course.Id == FloridaDistanceLearningCourseId);
+            var hasChanges = false;
+            if (existingCourse.CommissionCourseNumber != "0023061")
+            {
+                existingCourse.CommissionCourseNumber = "0023061";
+                hasChanges = true;
+            }
+            if (floridaInstructorId.HasValue && existingCourse.OwnerInstructorId != floridaInstructorId)
+            {
+                existingCourse.OwnerInstructorId = floridaInstructorId;
+                hasChanges = true;
+            }
+            if (!string.Equals(existingCourse.State, "Florida", StringComparison.OrdinalIgnoreCase))
+            {
+                existingCourse.State = "Florida";
+                hasChanges = true;
+            }
+            if (hasChanges)
+            {
+                await dbContext.SaveChangesAsync();
+            }
+
+            return;
+        }
+
+        var course = new Course
+        {
+            Id = FloridaDistanceLearningCourseId,
+            Title = "Florida Real Estate Distance Learning Fundamentals",
+            Slug = "florida-real-estate-distance-learning-fundamentals",
+            Description = "A six-lesson Florida-focused mock course covering licensing foundations, online provider compliance, professional practice, and renewal readiness.",
+            Level = "Beginner",
+            DurationHours = 8,
+            CreditHours = 6,
+            ComplianceType = CourseComplianceTypes.Prelicensing,
+            DeliveryMethod = CourseDeliveryMethods.DistanceEducation,
+            CommissionCourseNumber = "0023061",
+            State = "Florida",
+            OwnerInstructorId = floridaInstructorId,
+            CompletionWindowDays = 180,
+            RequiresProctoredExam = false,
+            RequiredInstructionalMinutes = 360,
+            MinimumPassingPercent = 75,
+            MinimumAttendancePercent = 80,
+            Price = 0m,
+            IsPublished = true,
+            CreatedAt = DateTime.UtcNow
+        };
+
+        var modules = new[]
+        {
+            new Module { Id = Guid.Parse("f1a6e7d8-c9b0-4a12-8e34-56789abcdef1"), CourseId = course.Id, Title = "Licensing Foundations", OrderIndex = 1 },
+            new Module { Id = Guid.Parse("f1a6e7d8-c9b0-4a12-8e34-56789abcdef2"), CourseId = course.Id, Title = "Professional Practice and Legal Responsibilities", OrderIndex = 2 }
+        };
+
+        var lessons = new[]
+        {
+            new Lesson { Id = Guid.Parse("f1a6e7d8-c9b0-4a12-8e34-56789abcde01"), ModuleId = modules[0].Id, Title = "Florida Licensing Foundations", DurationMinutes = 60, OrderIndex = 1, TextContent = "Objectives\n- Identify the Florida licensing and regulatory framework.\n- Distinguish licensure preparation from postlicensure and continuing education.\n\nFlorida real estate education must be matched to the learner's license pathway and the provider's approved course requirements. Treat this mock course as instructional content, not as a substitute for current guidance from the Florida Real Estate Commission or the Department of Business and Professional Regulation." },
+            new Lesson { Id = Guid.Parse("f1a6e7d8-c9b0-4a12-8e34-56789abcde02"), ModuleId = modules[0].Id, Title = "Distance Learning, Provider Rules, and Compliance", DurationMinutes = 60, OrderIndex = 2, TextContent = "Objectives\n- Describe the controls expected in an online course.\n- Identify provider, identity, progress, assessment, and records obligations.\n\nAn online provider should maintain accurate course descriptions, learner identity controls, progress records, assessment results, completion evidence, and a clear process for support and complaints. Course approval and provider approval must be verified against current Florida requirements before deployment." },
+            new Lesson { Id = Guid.Parse("f1a6e7d8-c9b0-4a12-8e34-56789abcde03"), ModuleId = modules[0].Id, Title = "Postlicensure Education, Continuing Education, and Renewal", DurationMinutes = 60, OrderIndex = 3, TextContent = "Objectives\n- Separate initial licensing education from renewal education.\n- Build a renewal-readiness checklist.\n\nTrack the learner's license status, required education category, completion date, provider documentation, and renewal deadline independently. Completing an LMS course does not by itself renew a license." },
+            new Lesson { Id = Guid.Parse("f1a6e7d8-c9b0-4a12-8e34-56789abcde04"), ModuleId = modules[1].Id, Title = "Brokerage Relationships and Disclosure", DurationMinutes = 60, OrderIndex = 1, TextContent = "Objectives\n- Recognize the importance of agency and brokerage disclosures.\n- Apply a timely, documented disclosure workflow.\n\nA defensible transaction file records the relationship selected, disclosures delivered, material facts communicated, and consumer acknowledgments. Escalate uncertainty instead of relying on informal assumptions." },
+            new Lesson { Id = Guid.Parse("f1a6e7d8-c9b0-4a12-8e34-56789abcde05"), ModuleId = modules[1].Id, Title = "Contracts, Trust Funds, and Transaction Compliance", DurationMinutes = 60, OrderIndex = 2, TextContent = "Objectives\n- Identify controls for contracts, deposits, and transaction records.\n- Explain why reconciliation and escalation matter.\n\nUse approved forms and documented review checkpoints. Trust funds require prompt handling, accurate ledgers, reconciliation, and escalation of discrepancies. Preserve drafts, approvals, communications, and final documents according to the provider and brokerage retention policies." },
+            new Lesson { Id = Guid.Parse("f1a6e7d8-c9b0-4a12-8e34-56789abcde06"), ModuleId = modules[1].Id, Title = "Final Assessment and Renewal Readiness", DurationMinutes = 60, OrderIndex = 3, TextContent = "Objectives\n- Demonstrate course completion readiness.\n- Assemble a renewal and compliance evidence packet.\n\nBefore completion, confirm every required lesson and activity is complete, the assessment result is recorded, identity and integrity checks are satisfied, and the certificate data is accurate. Recheck current Florida rules before using this mock course for a regulated offering." }
+        };
+
+        dbContext.Courses.Add(course);
+        dbContext.Modules.AddRange(modules);
+        dbContext.Lessons.AddRange(lessons);
+        await dbContext.SaveChangesAsync();
+    }
+
+    private static async Task EnsureFloridaFinalAssessmentAsync(ApplicationDbContext dbContext)
+    {
+        var assessment = await dbContext.CourseAssessments
+            .Include(existing => existing.Questions)
+            .FirstOrDefaultAsync(existing => existing.CourseId == FloridaDistanceLearningCourseId && existing.IsRequired);
+        var isNewAssessment = assessment is null;
+
+        if (assessment is not null && assessment.Questions.Count > 0)
+        {
+            return;
+        }
+
+        assessment ??= new CourseAssessment
+        {
+            Id = Guid.Parse("f1a6e7d8-c9b0-4a12-8e34-56789abcdef7"),
+            CourseId = FloridaDistanceLearningCourseId,
+            Title = "Florida Distance Learning Fundamentals Final Assessment",
+            PassPercent = 75m,
+            IsRequired = true,
+            RetakeCooldownMinutes = 0
+        };
+
+        assessment.Title = "Florida Distance Learning Fundamentals Final Assessment";
+        assessment.PassPercent = 75m;
+        assessment.IsRequired = true;
+        assessment.Questions =
+        [
+            new AssessmentQuestion { Id = Guid.Parse("f1a6e7d8-c9b0-4a12-8e34-56789abcde11"), Prompt = "Which Florida license category is the appropriate mapping for an NC provisional broker in a Florida scenario?", OptionA = "Sales Associate", OptionB = "Provisional Broker", OptionC = "BIC", OptionD = "Broker-in-Charge", CorrectOption = "A", OrderIndex = 1 },
+            new AssessmentQuestion { Id = Guid.Parse("f1a6e7d8-c9b0-4a12-8e34-56789abcde12"), Prompt = "What should an online provider retain to support a course completion record?", OptionA = "Only the learner's name", OptionB = "Progress, assessment, identity, and completion evidence", OptionC = "Only the payment receipt", OptionD = "A verbal confirmation", CorrectOption = "B", OrderIndex = 2 },
+            new AssessmentQuestion { Id = Guid.Parse("f1a6e7d8-c9b0-4a12-8e34-56789abcde13"), Prompt = "What does completing an LMS course establish by itself?", OptionA = "Automatic license renewal", OptionB = "A broker designation", OptionC = "Completion of the configured course requirements", OptionD = "A license transfer", CorrectOption = "C", OrderIndex = 3 },
+            new AssessmentQuestion { Id = Guid.Parse("f1a6e7d8-c9b0-4a12-8e34-56789abcde14"), Prompt = "When should a material fact and its delivery be documented?", OptionA = "Only after closing", OptionB = "As soon as verified and before key decisions", OptionC = "Only if requested twice", OptionD = "At the next renewal", CorrectOption = "B", OrderIndex = 4 },
+            new AssessmentQuestion { Id = Guid.Parse("f1a6e7d8-c9b0-4a12-8e34-56789abcde15"), Prompt = "Which control best supports trust-fund compliance?", OptionA = "Unrecorded verbal approvals", OptionB = "Deleting transaction drafts", OptionC = "Accurate ledgers and reconciliation with escalation", OptionD = "Deferring review until year-end", CorrectOption = "C", OrderIndex = 5 },
+            new AssessmentQuestion { Id = Guid.Parse("f1a6e7d8-c9b0-4a12-8e34-56789abcde16"), Prompt = "What should a learner verify before claiming Florida renewal readiness?", OptionA = "Only that the course page loaded", OptionB = "Course completion, assessment result, identity evidence, and current regulator requirements", OptionC = "Only the tuition balance", OptionD = "That an NC PB label was used", CorrectOption = "B", OrderIndex = 6 }
+        ];
+
+        if (isNewAssessment)
+        {
+            dbContext.CourseAssessments.Add(assessment);
+        }
+
+        await dbContext.SaveChangesAsync();
+    }
+
+    private static async Task EnsureCourseStatesAsync(ApplicationDbContext dbContext)
+    {
+        var stateByCourseId = new Dictionary<Guid, string>
+        {
+            [RealEstateLicensingBasicsCourseId] = "North Carolina",
+            [AdvancedBrokerageComplianceCourseId] = "North Carolina",
+            [PropertyMarketingCourseId] = "Florida",
+            [TransactionCoordinationCourseId] = "North Carolina",
+            [ClientCommunicationCourseId] = "Florida",
+            [Guid.Parse("b9c7d0ef-3b89-4c1d-9e5e-6de7ce5585a1")] = "North Carolina"
+        };
+
+        var courses = await dbContext.Courses
+            .Where(course => stateByCourseId.Keys.Contains(course.Id)
+                || course.Title == "Advanced Brokerage Compliance")
+            .ToListAsync();
+        var hasChanges = false;
+        foreach (var course in courses)
+        {
+            var state = course.Title == "Advanced Brokerage Compliance"
+                ? "North Carolina"
+                : stateByCourseId[course.Id];
+            if (!string.Equals(course.State, state, StringComparison.OrdinalIgnoreCase))
+            {
+                course.State = state;
+                hasChanges = true;
+            }
         }
 
         if (hasChanges)
@@ -783,18 +1070,18 @@ public static class CourseSeed
             hasChanges = true;
         }
 
-        var pmUnitCampaignsId = Guid.Parse("454a1c4d-70a8-4d9e-8970-bbe4f6a8e77f");
-        var pmUnitLeadsId = Guid.Parse("f5d174c1-e1e4-46e1-b422-f023915e14c9");
-        var tcUnitScheduleId = Guid.Parse("a791083d-b4af-4024-a93d-7d99d2f0915f");
-        var tcUnitClosingId = Guid.Parse("0fd3c5e1-3406-4ef2-bf95-21f5fb7557de");
-        var ccUnitDiscoveryId = Guid.Parse("6c02b698-7884-4588-9aaf-2da5a9304b9c");
-        var ccUnitNegotiationId = Guid.Parse("1a5d2f97-22fe-4faf-a9c1-1949f0f55764");
+        var pmModuleCampaignsId = Guid.Parse("454a1c4d-70a8-4d9e-8970-bbe4f6a8e77f");
+        var pmModuleLeadsId = Guid.Parse("f5d174c1-e1e4-46e1-b422-f023915e14c9");
+        var tcModuleScheduleId = Guid.Parse("a791083d-b4af-4024-a93d-7d99d2f0915f");
+        var tcModuleClosingId = Guid.Parse("0fd3c5e1-3406-4ef2-bf95-21f5fb7557de");
+        var ccModuleDiscoveryId = Guid.Parse("6c02b698-7884-4588-9aaf-2da5a9304b9c");
+        var ccModuleNegotiationId = Guid.Parse("1a5d2f97-22fe-4faf-a9c1-1949f0f55764");
 
-        if (!await dbContext.Units.AnyAsync(unit => unit.Id == pmUnitCampaignsId))
+        if (!await dbContext.Modules.AnyAsync(module => module.Id == pmModuleCampaignsId))
         {
-            dbContext.Units.Add(new Unit
+            dbContext.Modules.Add(new Module
             {
-                Id = pmUnitCampaignsId,
+                Id = pmModuleCampaignsId,
                 CourseId = PropertyMarketingCourseId,
                 Title = "Campaign Planning Fundamentals",
                 OrderIndex = 1
@@ -802,11 +1089,11 @@ public static class CourseSeed
             hasChanges = true;
         }
 
-        if (!await dbContext.Units.AnyAsync(unit => unit.Id == pmUnitLeadsId))
+        if (!await dbContext.Modules.AnyAsync(module => module.Id == pmModuleLeadsId))
         {
-            dbContext.Units.Add(new Unit
+            dbContext.Modules.Add(new Module
             {
-                Id = pmUnitLeadsId,
+                Id = pmModuleLeadsId,
                 CourseId = PropertyMarketingCourseId,
                 Title = "Lead Qualification and Follow-Up",
                 OrderIndex = 2
@@ -814,11 +1101,11 @@ public static class CourseSeed
             hasChanges = true;
         }
 
-        if (!await dbContext.Units.AnyAsync(unit => unit.Id == tcUnitScheduleId))
+        if (!await dbContext.Modules.AnyAsync(module => module.Id == tcModuleScheduleId))
         {
-            dbContext.Units.Add(new Unit
+            dbContext.Modules.Add(new Module
             {
-                Id = tcUnitScheduleId,
+                Id = tcModuleScheduleId,
                 CourseId = TransactionCoordinationCourseId,
                 Title = "Schedule and Milestone Control",
                 OrderIndex = 1
@@ -826,11 +1113,11 @@ public static class CourseSeed
             hasChanges = true;
         }
 
-        if (!await dbContext.Units.AnyAsync(unit => unit.Id == tcUnitClosingId))
+        if (!await dbContext.Modules.AnyAsync(module => module.Id == tcModuleClosingId))
         {
-            dbContext.Units.Add(new Unit
+            dbContext.Modules.Add(new Module
             {
-                Id = tcUnitClosingId,
+                Id = tcModuleClosingId,
                 CourseId = TransactionCoordinationCourseId,
                 Title = "Closing Readiness and File Audit",
                 OrderIndex = 2
@@ -838,11 +1125,11 @@ public static class CourseSeed
             hasChanges = true;
         }
 
-        if (!await dbContext.Units.AnyAsync(unit => unit.Id == ccUnitDiscoveryId))
+        if (!await dbContext.Modules.AnyAsync(module => module.Id == ccModuleDiscoveryId))
         {
-            dbContext.Units.Add(new Unit
+            dbContext.Modules.Add(new Module
             {
-                Id = ccUnitDiscoveryId,
+                Id = ccModuleDiscoveryId,
                 CourseId = ClientCommunicationCourseId,
                 Title = "Discovery, Framing, and Expectation Setting",
                 OrderIndex = 1
@@ -850,11 +1137,11 @@ public static class CourseSeed
             hasChanges = true;
         }
 
-        if (!await dbContext.Units.AnyAsync(unit => unit.Id == ccUnitNegotiationId))
+        if (!await dbContext.Modules.AnyAsync(module => module.Id == ccModuleNegotiationId))
         {
-            dbContext.Units.Add(new Unit
+            dbContext.Modules.Add(new Module
             {
-                Id = ccUnitNegotiationId,
+                Id = ccModuleNegotiationId,
                 CourseId = ClientCommunicationCourseId,
                 Title = "Negotiation Scenarios and Deal Alignment",
                 OrderIndex = 2
@@ -867,7 +1154,7 @@ public static class CourseSeed
             new()
             {
                 Id = Guid.Parse("e0f8182b-3fa3-40e2-b6ec-f829ed3f9e81"),
-                UnitId = pmUnitCampaignsId,
+                ModuleId = pmModuleCampaignsId,
                 Title = "Audience-first campaign setup",
                 ContentType = "Text",
                 TextContent = """
@@ -884,7 +1171,7 @@ public static class CourseSeed
             new()
             {
                 Id = Guid.Parse("ec0f8116-3d0e-4d9c-afaf-96f39bbf3f4a"),
-                UnitId = pmUnitCampaignsId,
+                ModuleId = pmModuleCampaignsId,
                 Title = "Listing copy that converts",
                 ContentType = "Text",
                 TextContent = """
@@ -905,7 +1192,7 @@ public static class CourseSeed
             new()
             {
                 Id = Guid.Parse("a1f4b2c6-c0ce-4cef-b23a-6ef8cf2f5e50"),
-                UnitId = pmUnitLeadsId,
+                ModuleId = pmModuleLeadsId,
                 Title = "Lead scoring and response windows",
                 ContentType = "Text",
                 TextContent = """
@@ -922,7 +1209,7 @@ public static class CourseSeed
             new()
             {
                 Id = Guid.Parse("db83958f-84f7-4720-a0c3-82f29bdb3938"),
-                UnitId = pmUnitLeadsId,
+                ModuleId = pmModuleLeadsId,
                 Title = "Follow-up sequences that keep momentum",
                 ContentType = "Text",
                 TextContent = """
@@ -939,7 +1226,7 @@ public static class CourseSeed
             new()
             {
                 Id = Guid.Parse("8e39807a-6e6a-41fb-8dea-8f1632e2dc56"),
-                UnitId = tcUnitScheduleId,
+                ModuleId = tcModuleScheduleId,
                 Title = "Milestone mapping for active files",
                 ContentType = "Text",
                 TextContent = """
@@ -956,7 +1243,7 @@ public static class CourseSeed
             new()
             {
                 Id = Guid.Parse("5ef8b5a9-cac6-4e01-a8d6-b4f5a3f31d59"),
-                UnitId = tcUnitScheduleId,
+                ModuleId = tcModuleScheduleId,
                 Title = "Escalation triggers and exception handling",
                 ContentType = "Text",
                 TextContent = """
@@ -973,7 +1260,7 @@ public static class CourseSeed
             new()
             {
                 Id = Guid.Parse("a8b53c03-48c7-4e39-b67b-a4453f3f2faa"),
-                UnitId = tcUnitClosingId,
+                ModuleId = tcModuleClosingId,
                 Title = "Pre-closing document verification",
                 ContentType = "Text",
                 TextContent = """
@@ -990,7 +1277,7 @@ public static class CourseSeed
             new()
             {
                 Id = Guid.Parse("ab1bf2ee-64d8-4cd8-8cd0-338d4f56ef9c"),
-                UnitId = tcUnitClosingId,
+                ModuleId = tcModuleClosingId,
                 Title = "Post-close handoff and archive standards",
                 ContentType = "Text",
                 TextContent = """
@@ -1007,7 +1294,7 @@ public static class CourseSeed
             new()
             {
                 Id = Guid.Parse("e2f1e9f5-39fb-48e7-8bf3-8cf7fc188402"),
-                UnitId = ccUnitDiscoveryId,
+                ModuleId = ccModuleDiscoveryId,
                 Title = "Client discovery interviews that surface priorities",
                 ContentType = "Text",
                 TextContent = """
@@ -1026,7 +1313,7 @@ public static class CourseSeed
             new()
             {
                 Id = Guid.Parse("4bdca25f-61f8-43b1-8ddd-0c8600f0ab96"),
-                UnitId = ccUnitDiscoveryId,
+                ModuleId = ccModuleDiscoveryId,
                 Title = "Messaging frameworks for difficult conversations",
                 ContentType = "Text",
                 TextContent = """
@@ -1045,7 +1332,7 @@ public static class CourseSeed
             new()
             {
                 Id = Guid.Parse("7da8e5f0-67f1-46ea-90a1-a89de4dfaf8f"),
-                UnitId = ccUnitNegotiationId,
+                ModuleId = ccModuleNegotiationId,
                 Title = "Offer strategy and concession planning",
                 ContentType = "Text",
                 TextContent = """
@@ -1064,7 +1351,7 @@ public static class CourseSeed
             new()
             {
                 Id = Guid.Parse("a347ac9e-f98c-4bdf-b3fe-5745b5c06103"),
-                UnitId = ccUnitNegotiationId,
+                ModuleId = ccModuleNegotiationId,
                 Title = "Multi-party alignment and closing communication",
                 ContentType = "Text",
                 TextContent = """
@@ -1097,18 +1384,18 @@ public static class CourseSeed
         }
     }
 
-    private static async Task RemoveCoreLicensingConceptsUnitAsync(ApplicationDbContext dbContext)
+    private static async Task RemoveCoreLicensingConceptsModuleAsync(ApplicationDbContext dbContext)
     {
-        var coreLicensingConceptsUnits = await dbContext.Units
-            .Where(unit => unit.CourseId == RealEstateLicensingBasicsCourseId && unit.Title == "Core Licensing Concepts")
+        var coreLicensingConceptsModules = await dbContext.Modules
+            .Where(module => module.CourseId == RealEstateLicensingBasicsCourseId && module.Title == "Core Licensing Concepts")
             .ToListAsync();
 
-        if (coreLicensingConceptsUnits.Count == 0)
+        if (coreLicensingConceptsModules.Count == 0)
         {
             return;
         }
 
-        dbContext.Units.RemoveRange(coreLicensingConceptsUnits);
+        dbContext.Modules.RemoveRange(coreLicensingConceptsModules);
         await dbContext.SaveChangesAsync();
     }
 
@@ -1151,15 +1438,15 @@ public static class CourseSeed
 
         var hasChanges = false;
 
-        var licensingRequirementsUnitId = Guid.Parse("1d7dbd76-2e6f-4f07-8f7d-7260ea61b8a1");
-        var agencyAndContractsUnitId = Guid.Parse("623f95fd-2398-4c9e-bb7f-c07ece9e0190");
-        var examReadinessUnitId = Guid.Parse("3a4d15bb-284f-4a10-b3e7-53bf5ba0261a");
+        var licensingRequirementsModuleId = Guid.Parse("1d7dbd76-2e6f-4f07-8f7d-7260ea61b8a1");
+        var agencyAndContractsModuleId = Guid.Parse("623f95fd-2398-4c9e-bb7f-c07ece9e0190");
+        var examReadinessModuleId = Guid.Parse("3a4d15bb-284f-4a10-b3e7-53bf5ba0261a");
 
-        if (!await dbContext.Units.AnyAsync(unit => unit.Id == licensingRequirementsUnitId))
+        if (!await dbContext.Modules.AnyAsync(module => module.Id == licensingRequirementsModuleId))
         {
-            dbContext.Units.Add(new Unit
+            dbContext.Modules.Add(new Module
             {
-                Id = licensingRequirementsUnitId,
+                Id = licensingRequirementsModuleId,
                 CourseId = RealEstateLicensingBasicsCourseId,
                 Title = "Licensing Requirements and Eligibility",
                 OrderIndex = 2
@@ -1167,11 +1454,11 @@ public static class CourseSeed
             hasChanges = true;
         }
 
-        if (!await dbContext.Units.AnyAsync(unit => unit.Id == agencyAndContractsUnitId))
+        if (!await dbContext.Modules.AnyAsync(module => module.Id == agencyAndContractsModuleId))
         {
-            dbContext.Units.Add(new Unit
+            dbContext.Modules.Add(new Module
             {
-                Id = agencyAndContractsUnitId,
+                Id = agencyAndContractsModuleId,
                 CourseId = RealEstateLicensingBasicsCourseId,
                 Title = "Agency, Disclosure, and Contracts",
                 OrderIndex = 3
@@ -1179,11 +1466,11 @@ public static class CourseSeed
             hasChanges = true;
         }
 
-        if (!await dbContext.Units.AnyAsync(unit => unit.Id == examReadinessUnitId))
+        if (!await dbContext.Modules.AnyAsync(module => module.Id == examReadinessModuleId))
         {
-            dbContext.Units.Add(new Unit
+            dbContext.Modules.Add(new Module
             {
-                Id = examReadinessUnitId,
+                Id = examReadinessModuleId,
                 CourseId = RealEstateLicensingBasicsCourseId,
                 Title = "Exam Readiness and First Transactions",
                 OrderIndex = 4
@@ -1196,7 +1483,7 @@ public static class CourseSeed
             new()
             {
                 Id = Guid.Parse("f9bb3a77-8701-42d8-b8ec-72ecf7f3d6bf"),
-                UnitId = licensingRequirementsUnitId,
+                ModuleId = licensingRequirementsModuleId,
                 Title = "License pathways and schedules",
                 ContentType = "Text",
                 TextContent = """
@@ -1222,7 +1509,7 @@ public static class CourseSeed
             new()
             {
                 Id = Guid.Parse("6630c0eb-83d5-4e3f-9833-5cdbda2be7f9"),
-                UnitId = licensingRequirementsUnitId,
+                ModuleId = licensingRequirementsModuleId,
                 Title = "Education hour tracking and compliance records",
                 ContentType = "Text",
                 TextContent = """
@@ -1241,7 +1528,7 @@ public static class CourseSeed
             new()
             {
                 Id = Guid.Parse("26d5d194-b5d8-4ac4-aabc-2a2710f3cb7c"),
-                UnitId = agencyAndContractsUnitId,
+                ModuleId = agencyAndContractsModuleId,
                 Title = "Agency relationships and fiduciary duties",
                 ContentType = "Text",
                 TextContent = """
@@ -1268,7 +1555,7 @@ public static class CourseSeed
             new()
             {
                 Id = Guid.Parse("d896b637-9a5c-4f0f-8cd6-abbb60529799"),
-                UnitId = agencyAndContractsUnitId,
+                ModuleId = agencyAndContractsModuleId,
                 Title = "Contract basics and contingency checkpoints",
                 ContentType = "Text",
                 TextContent = """
@@ -1287,7 +1574,7 @@ public static class CourseSeed
             new()
             {
                 Id = Guid.Parse("7e11b8af-edf6-423a-bcdb-feef164d7d39"),
-                UnitId = examReadinessUnitId,
+                ModuleId = examReadinessModuleId,
                 Title = "Exam blueprint strategy and study cycles",
                 ContentType = "Text",
                 TextContent = """
@@ -1306,7 +1593,7 @@ public static class CourseSeed
             new()
             {
                 Id = Guid.Parse("5ef598f8-958c-4fbf-9238-b2ce20f3509c"),
-                UnitId = examReadinessUnitId,
+                ModuleId = examReadinessModuleId,
                 Title = "First 30-day transaction readiness",
                 ContentType = "Text",
                 TextContent = """

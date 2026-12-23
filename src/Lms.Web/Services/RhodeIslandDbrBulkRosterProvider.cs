@@ -6,8 +6,13 @@ using Lms.Application.Services;
 
 namespace Lms.Web.Services;
 
-public sealed class RhodeIslandDbrBulkRosterProvider : IBulkRosterProvider, IBulkRosterFileDownloader
+public sealed class RhodeIslandDbrBulkRosterProvider(
+    string? checkpointRoot = null, string? detailGapDirectory = null)
+    : IBulkRosterProvider, IBulkRosterFileDownloader, IBulkRosterCheckpointProvider
 {
+    public BulkRosterResumePolicy ResumePolicy => new(
+        TimeSpan.FromDays(3650), true,
+        "Corporation listing/detail checkpoints are reused while the listing identity remains unchanged.");
     public string State => RhodeIslandDbrBulkImportService.State;
     public string ArchiveFolder => "rhode-island-bulk";
     public string ParserVersion => RhodeIslandDbrBulkImportService.ParserVersion;
@@ -77,6 +82,14 @@ public sealed class RhodeIslandDbrBulkRosterProvider : IBulkRosterProvider, IBul
         if (!Files.Contains(file)) throw new InvalidDataException("Unknown Rhode Island roster file.");
         const int pageSize = 1000;
         var type = RhodeIslandDbrBulkImportService.LicenseTypeForFile(file.Name);
+        var gaps = new CampaignDetailGaps(detailGapDirectory
+            ?? Path.Combine(checkpointRoot ?? Path.GetDirectoryName(path)!, "unresolved"));
+        if (checkpointRoot is not null)
+        {
+            Directory.CreateDirectory(checkpointRoot);
+            await ScrapingCollectorKit.BeginCombinedCampaignAsync(
+                checkpointRoot, State, ct);
+        }
         // This token is local to one acquisition, never persisted, logged or shared with other collectors.
         string? token = null;
         var refreshed = false;
@@ -125,16 +138,138 @@ public sealed class RhodeIslandDbrBulkRosterProvider : IBulkRosterProvider, IBul
                 if (type == RhodeIslandDbrBulkImportService.Corporation)
                 {
                     writer.WriteStartArray("details");
+                    var unresolved = 0;
+                    var deferredCorporations = new List<(string Id, JsonElement Listing)>();
                     foreach (var row in corporations)
                     {
                         var id = row.GetProperty("id").GetString()!;
-                        var raw = await AuthorizedAsync(HttpMethod.Get, RhodeIslandDbrBulkImportService.SearchUrl + "/" + id + "/details", null);
+                        byte[] raw;
+                        var checkpoint = checkpointRoot is null ? null
+                            : ScrapingCollectorKit.CheckpointPath(
+                                checkpointRoot, type, id);
+                        var listingFingerprint = ScrapingCollectorKit.ListingFingerprint(
+                            row);
+                        var saved = checkpoint is null ? null
+                            : await LoadCheckpointAsync<
+                                RhodeIslandCorporationDetail>(checkpoint, ct,
+                                null);
+                        var usableSaved = saved is not null && string.Equals(saved.CombinedFingerprint,
+                                ScrapingCollectorKit.CombinedFingerprint(
+                                    listingFingerprint, saved.Detail,
+                                    null),
+                                StringComparison.OrdinalIgnoreCase);
+                        if (usableSaved)
+                        {
+                            try
+                            {
+                                using var candidate = Parse(Encoding.UTF8.GetBytes(saved!.Detail.RawJson));
+                                RhodeIslandDbrBulkImportService.ParseRecord(
+                                    row, type, candidate.RootElement);
+                            }
+                            catch (Exception error) when (error is InvalidDataException or JsonException)
+                            {
+                                usableSaved = false;
+                            }
+                        }
+                        if (usableSaved)
+                        {
+                            raw = Encoding.UTF8.GetBytes(saved!.Detail.RawJson);
+                        }
+                        else
+                        {
+                            var fetched = await gaps.TryDetailAsync(id, async () =>
+                            {
+                                var bytes = await AuthorizedAsync(HttpMethod.Get,
+                                    RhodeIslandDbrBulkImportService.SearchUrl + "/" + id
+                                    + "/details", null);
+                                try
+                                {
+                                    using var candidate = Parse(bytes);
+                                    RhodeIslandDbrBulkImportService.ParseRecord(
+                                        row, type, candidate.RootElement);
+                                }
+                                catch (Exception error) when (error is InvalidDataException or JsonException)
+                                {
+                                    throw new RejectedCampaignDetail(error.Message);
+                                }
+                                return bytes;
+                            }, message => progress(destination.Length, null), ct);
+                            if (fetched is null)
+                            {
+                                unresolved++;
+                                deferredCorporations.Add((id, row.Clone()));
+                                continue;
+                            }
+                            raw = fetched;
+                            if (checkpoint is not null)
+                                await ScrapingCollectorKit.SaveDetailCheckpointAsync(
+                                    checkpoint, new RhodeIslandCorporationDetail(
+                                        Encoding.UTF8.GetString(raw)), listingFingerprint, ct,
+                                    null);
+                            gaps.Resolve(id);
+                        }
                         using var json = Parse(raw);
                         RhodeIslandDbrBulkImportService.ParseRecord(row, type, json.RootElement);
                         writer.WriteRawValue(raw, skipInputValidation: false);
                         await FlushAsync();
                     }
+                    if (deferredCorporations.Count > 0)
+                    {
+                        var deferredIds = deferredCorporations
+                            .Select(item => item.Id)
+                            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+                        var pending = (await gaps.ReadAsync(ct))
+                            .Where(gap => deferredIds.Contains(gap.License))
+                            .ToArray();
+                        var retried = await gaps.RetryPendingOnceAsync(pending,
+                            async (gap, retryToken) =>
+                            {
+                                var listing = deferredCorporations.Single(item =>
+                                    item.Id.Equals(gap.License, StringComparison.OrdinalIgnoreCase)).Listing;
+                                var detail = await gaps.RetryDeferredOnceAsync(gap, async () =>
+                                {
+                                    var bytes = await AuthorizedAsync(HttpMethod.Get,
+                                        RhodeIslandDbrBulkImportService.SearchUrl + "/" + gap.License
+                                        + "/details", null);
+                                    try
+                                    {
+                                        using var candidate = Parse(bytes);
+                                        RhodeIslandDbrBulkImportService.ParseRecord(
+                                            listing, type, candidate.RootElement);
+                                    }
+                                    catch (Exception error) when (
+                                        error is InvalidDataException or JsonException)
+                                    {
+                                        throw new RejectedCampaignDetail(error.Message);
+                                    }
+                                    return bytes;
+                                }, retryToken);
+                                if (detail is null) return false;
+
+                                var checkpoint = checkpointRoot is null ? null
+                                    : ScrapingCollectorKit.CheckpointPath(
+                                        checkpointRoot, type, gap.License);
+                                if (checkpoint is not null)
+                                    await ScrapingCollectorKit.SaveDetailCheckpointAsync(
+                                        checkpoint, new RhodeIslandCorporationDetail(
+                                            Encoding.UTF8.GetString(detail)),
+                                        ScrapingCollectorKit.ListingFingerprint(listing), retryToken, null);
+                                using var validated = Parse(detail);
+                                RhodeIslandDbrBulkImportService.ParseRecord(
+                                    listing, type, validated.RootElement);
+                                writer.WriteRawValue(detail, skipInputValidation: false);
+                                await FlushAsync();
+                                unresolved--;
+                                return true;
+                            },
+                            (index, total, gap) => progress(destination.Length, null),
+                            ct);
+                        if (retried > 0)
+                            progress(destination.Length, null);
+                    }
                     writer.WriteEndArray();
+                    if (unresolved > 0)
+                        throw CampaignDetailGaps.Incomplete(unresolved);
                 }
                 // Count alone cannot detect offset drift; recheck the first published identities after acquisition.
                 using (var final = Parse(await SearchAsync(5, 0)))
@@ -160,6 +295,8 @@ public sealed class RhodeIslandDbrBulkRosterProvider : IBulkRosterProvider, IBul
             ct.ThrowIfCancellationRequested();
             RhodeIslandDbrBulkImportService.CheckFile(path, file.Name, ct);
             var bytes = new FileInfo(path).Length;
+            if (checkpointRoot is not null)
+                ScrapingCollectorKit.CompleteCombinedCampaign(checkpointRoot, State);
             progress(bytes, bytes);
             return new(bytes, null, null);
         }
@@ -261,4 +398,30 @@ public sealed class RhodeIslandDbrBulkRosterProvider : IBulkRosterProvider, IBul
         try { return JsonDocument.Parse(raw); }
         catch (JsonException ex) { throw new InvalidDataException("Malformed Rhode Island public API JSON.", ex); }
     }
+
+    private static async Task<LoadedDetail<T>?> LoadCheckpointAsync<T>(
+        string path, CancellationToken ct, JsonSerializerOptions? options) where T : class
+    {
+        if (!File.Exists(path)) return null;
+        try
+        {
+            using var document = JsonDocument.Parse(await File.ReadAllBytesAsync(path, ct));
+            var root = document.RootElement;
+            if (!root.TryGetProperty("CombinedFingerprint", out var fingerprint)
+                || !root.TryGetProperty("Detail", out var detail))
+                return null;
+            var value = detail.Deserialize<T>(options ?? new JsonSerializerOptions
+                {
+                    PropertyNameCaseInsensitive = true
+                });
+            return value is null ? null : new(value, fingerprint.GetString());
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
+        {
+            return null;
+        }
+    }
+
+    private sealed record LoadedDetail<T>(T Detail, string? CombinedFingerprint) where T : class;
+    public sealed record RhodeIslandCorporationDetail(string RawJson);
 }

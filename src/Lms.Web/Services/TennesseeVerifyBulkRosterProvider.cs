@@ -9,8 +9,12 @@ using Microsoft.Extensions.Options;
 
 namespace Lms.Web.Services;
 
-public sealed class TennesseeVerifyBulkRosterProvider(string? checkpointRoot = null) : IBulkRosterProvider, IBulkRosterFileDownloader
+public sealed class TennesseeVerifyBulkRosterProvider(string? checkpointRoot = null, string? detailGapDirectory = null)
+    : IBulkRosterProvider, IBulkRosterFileDownloader, IBulkRosterCheckpointProvider
 {
+    public BulkRosterResumePolicy ResumePolicy => new(
+        TimeSpan.FromHours(24), true,
+        "Saved pages are accepted only for 24 hours and are revalidated against the live source before reuse.");
     public bool SupportsDownload => true;
     public TimeSpan DownloadTimeout => TimeSpan.FromMinutes(30);
     public string State => TennesseeVerifyImportService.State;
@@ -52,6 +56,8 @@ public sealed class TennesseeVerifyBulkRosterProvider(string? checkpointRoot = n
             throw new InvalidDataException("Tennessee collection requires an anonymous public-lookup client.");
         FileStream? lease = null;
         string? checkpointSession = null;
+        var gaps = new CampaignDetailGaps(detailGapDirectory
+            ?? Path.Combine(Path.GetDirectoryName(path)!, "unresolved-tennessee"));
         if (checkpointRoot is not null)
         {
             Directory.CreateDirectory(checkpointRoot);
@@ -85,13 +91,38 @@ public sealed class TennesseeVerifyBulkRosterProvider(string? checkpointRoot = n
         var template = RequestTemplate(configuration);
         long rows = 0;
         long received = configuration.Length;
+        var currentIndex = new Dictionary<string, string>(StringComparer.Ordinal);
+        var previousIndex = checkpointRoot is null
+            ? new Dictionary<string, string>(StringComparer.Ordinal)
+            : await ScrapingCollectorKit.LoadListingIndexAsync(checkpointRoot, "tennessee-roster", ct);
         foreach (var (segment, queryType) in TennesseeVerifyImportService.SegmentTypes)
         {
             ct.ThrowIfCancellationRequested();
             if (segment == "firms")
             {
                 recordProgress("Validating complete individual queries before collecting firms", rows, null);
-                await TennesseeVerifyImportService.ValidateAsync(evidence, ct);
+                try
+                {
+                    await TennesseeVerifyImportService.ValidateAsync(evidence, ct);
+                }
+                catch (InvalidDataException error) when (!ct.IsCancellationRequested
+                    && error.Message.StartsWith("Invalid Tennessee credential card:", StringComparison.Ordinal))
+                {
+                    var license = error.Message["Invalid Tennessee credential card: ".Length..]
+                        .TrimEnd('.');
+                    await gaps.DeferAsync(license, error.Message, ct);
+                    var verificationPath = Path.Combine(evidence, "individuals", "verification.json");
+                    var savedVerification = JsonSerializer.Deserialize<TennesseeVerification>(
+                        await File.ReadAllBytesAsync(verificationPath, ct),
+                        new JsonSerializerOptions { PropertyNameCaseInsensitive = true })
+                        ?? throw new InvalidDataException("Missing Tennessee individual verification for deferred card.");
+                    var deferred = new HashSet<string>(
+                        savedVerification.DeferredCredentials ?? [], StringComparer.Ordinal) { license };
+                    await File.WriteAllTextAsync(verificationPath,
+                        JsonSerializer.Serialize(savedVerification with { DeferredCredentials = deferred.ToArray() }), ct);
+                    recordProgress($"Tennessee detail {license} deferred for administrator verification; continuing with firms",
+                        rows, null);
+                }
             }
             var directory = Path.Combine(evidence, segment);
             Directory.CreateDirectory(directory);
@@ -153,11 +184,22 @@ public sealed class TennesseeVerifyBulkRosterProvider(string? checkpointRoot = n
                         if (newPage.ResultCount != previous.Total
                             || JsonSerializer.Serialize(oldPage.Results) != JsonSerializer.Serialize(newPage.Results))
                             throw new InvalidDataException("Tennessee pagination changed during recovery; collection stopped.");
+                    }, pageBytes =>
+                    {
+                        // A wrong-type row is treated like an incomplete response: retried, never checkpointed.
+                        if (FindMismatchedLicenseType(queryType,
+                                TennesseeVerifyImportService.ReadResponse(pageBytes, queryType).Results) is { } mismatch)
+                            throw new HttpRequestException(
+                                $"Tennessee Verify returned {mismatch.Type} credential {mismatch.Id} for a "
+                                + $"{queryType} search; the page was not saved.");
                     });
                 received += bytes.Length;
                 if (received > 512L * 1024 * 1024)
                     throw new InvalidDataException("Tennessee collected evidence exceeds its 512 MiB safety limit.");
                 var response = TennesseeVerifyImportService.ReadResponse(bytes, queryType);
+                foreach (var row in response.Results)
+                    currentIndex[segment + ":" + row.Id] =
+                        ScrapingCollectorKit.ListingFingerprint(row);
                 if (checkpoint is not null)
                 {
                     var old = TennesseeVerifyImportService.ReadResponse(savedPage!, queryType);
@@ -183,9 +225,8 @@ public sealed class TennesseeVerifyBulkRosterProvider(string? checkpointRoot = n
                 {
                     var temporary = checkpointFile + ".tmp";
                     await File.WriteAllBytesAsync(temporary, bytes, ct);
-                    File.Move(temporary, checkpointFile, true);
-                    await File.WriteAllTextAsync(checkpointMetadata + ".tmp", JsonSerializer.Serialize(page), ct);
-                    File.Move(checkpointMetadata + ".tmp", checkpointMetadata, true);
+                    await ScrapingCollectorKit.ReplaceAtomicallyAsync(temporary, checkpointFile, ct);
+                    await ScrapingCollectorKit.SaveJsonAsync(checkpointMetadata, page, ct);
                 }
                 rows += width;
                 recordProgress($"{segment}: page {pages.Count:N0}/{Math.Max(1, (population.Value + 49) / 50):N0}; {rows:N0} credentials captured",
@@ -199,8 +240,14 @@ public sealed class TennesseeVerifyBulkRosterProvider(string? checkpointRoot = n
             await File.WriteAllTextAsync(Path.Combine(directory, "verification.json"),
                 JsonSerializer.Serialize(verification), ct);
         }
+        var delta = ScrapingCollectorKit.CompareListingIndexes(previousIndex, currentIndex);
+        recordProgress($"Tennessee update complete; {delta.Added:N0} new, {delta.Changed:N0} changed, "
+            + $"{delta.Unchanged:N0} unchanged, {delta.Removed:N0} removed", rows, rows);
         recordProgress("Validating and packaging all individual and firm query evidence", rows, rows);
         await TennesseeVerifyImportService.PackageAsync(evidence, path, ct);
+        if (checkpointRoot is not null)
+            await ScrapingCollectorKit.SaveListingIndexAsync(
+                checkpointRoot, "tennessee-roster", currentIndex, ct);
         if (checkpointSession is not null)
             await File.WriteAllTextAsync(Path.Combine(checkpointSession, "complete.json"),
                 JsonSerializer.Serialize(new { completedAtUtc = DateTime.UtcNow }), CancellationToken.None);
@@ -254,9 +301,23 @@ public sealed class TennesseeVerifyBulkRosterProvider(string? checkpointRoot = n
         };
     }
 
+    internal static (string Id, string Type)? FindMismatchedLicenseType(
+        string queryType, IEnumerable<TennesseeSearchRow> rows)
+    {
+        foreach (var row in rows)
+        {
+            // Cards without one readable type stay on the existing invalid-card deferral path.
+            var details = row.Details?.Where(detail => detail.Label == "License Details").ToArray();
+            if (details is not { Length: 1 } || details[0].Values is not [{ } type, ..]) continue;
+            if (!string.Equals(type.Trim(), queryType.Trim(), StringComparison.OrdinalIgnoreCase))
+                return (row.Id, type);
+        }
+        return null;
+    }
+
     private static async Task<byte[]> ReadAsync(HttpClient client, string url, JsonObject? body,
         string evidencePath, CancellationToken ct, Action<string, long, long?> report,
-        Func<int, Task>? beforeRetry = null)
+        Func<int, Task>? beforeRetry = null, Action<byte[]>? validate = null)
     {
         var recovery = new CollectionRequestRecovery(message => report($"Tennessee: {message}", 0, null));
         for (var attempt = 1; ; attempt++)
@@ -301,6 +362,7 @@ public sealed class TennesseeVerifyBulkRosterProvider(string? checkpointRoot = n
                     throw new InvalidDataException("Tennessee returned a non-JSON response or access challenge; administrator action is required.");
                 if (response.Content.Headers.ContentLength is { } length && bytes.Length != length)
                     throw new HttpRequestException("Incomplete Tennessee lookup response.");
+                validate?.Invoke(bytes);
                 if (savedPath != evidencePath) await File.WriteAllBytesAsync(evidencePath, bytes, ct);
                 return bytes;
             }
@@ -321,4 +383,5 @@ public sealed class TennesseeBulkCollectionService(IServiceScopeFactory scopes, 
     : BulkCollectionService(scopes, clients, lifetime, environment, options.Value, logger,
         new TennesseeVerifyBulkRosterProvider(Path.Combine(environment.ContentRootPath,
             string.IsNullOrWhiteSpace(options.Value.ArchiveDirectory)
-                ? Path.Combine("App_Data", "tennessee-verify-bulk") : options.Value.ArchiveDirectory, "checkpoints")), schedules);
+                ? Path.Combine("App_Data", "tennessee-verify-bulk") : options.Value.ArchiveDirectory, "checkpoints"),
+            CampaignDetailGaps.DirectoryFor(environment.ContentRootPath, "Tennessee")), schedules);

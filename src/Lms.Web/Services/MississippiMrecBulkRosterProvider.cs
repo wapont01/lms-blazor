@@ -8,8 +8,13 @@ using Microsoft.Extensions.Options;
 
 namespace Lms.Web.Services;
 
-public sealed class MississippiMrecBulkRosterProvider(string? detailGapDirectory = null) : IBulkRosterProvider, IBulkRosterFileDownloader
+public sealed class MississippiMrecBulkRosterProvider(
+    string? detailGapDirectory = null, string? checkpointRoot = null)
+    : IBulkRosterProvider, IBulkRosterFileDownloader, IBulkRosterCheckpointProvider
 {
+    public BulkRosterResumePolicy ResumePolicy => new(
+        TimeSpan.FromDays(30), true,
+        "Validated listing/detail evidence is migrated and reused while its combined identity remains current.");
     public bool SupportsDownload => true;
     public TimeSpan DownloadTimeout => TimeSpan.FromHours(12);
     public string State => MississippiMrecCapture.State;
@@ -45,6 +50,12 @@ public sealed class MississippiMrecBulkRosterProvider(string? detailGapDirectory
             throw new InvalidDataException("Mississippi collection requires anonymous public lookup.");
         var root = Path.Combine(Path.GetDirectoryName(path)!, "mrec-captures", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
+        if (checkpointRoot is not null)
+        {
+            Directory.CreateDirectory(checkpointRoot);
+            await ScrapingCollectorKit.BeginCombinedCampaignAsync(
+                checkpointRoot, State, ct);
+        }
         var gaps = new CampaignDetailGaps(detailGapDirectory ?? Path.Combine(Path.GetDirectoryName(path)!, "unresolved-mrec"));
         var archiveRoot = Directory.GetParent(Path.GetDirectoryName(path)!)?.Parent?.FullName;
         var previous = archiveRoot is null || !File.Exists(Path.Combine(archiveRoot, "status.json"))
@@ -86,6 +97,11 @@ public sealed class MississippiMrecBulkRosterProvider(string? detailGapDirectory
         var unresolved = 0;
         var manifests = new Dictionary<string, MississippiManifest>();
         var observed = new HashSet<string>(StringComparer.Ordinal);
+        var currentIndex = new Dictionary<string, string>(StringComparer.Ordinal);
+        var previousIndex = baselineRows.ToDictionary(pair => pair.Key,
+            pair => ScrapingCollectorKit.ListingFingerprint(pair.Value.Fields,
+                MississippiMrecCapture.JsonOptions),
+            StringComparer.Ordinal);
         async Task<MississippiEvidence> Save(string kind, string name, byte[] bytes)
         {
             var compact = MississippiMrecCapture.Compact(bytes);
@@ -117,6 +133,7 @@ public sealed class MississippiMrecBulkRosterProvider(string? detailGapDirectory
             var pages = new List<MississippiPage>();
             var details = new List<MississippiDetail>();
             var excluded = new List<MississippiExcluded>();
+            var deferredRows = new List<(MississippiRow Row, int Page, int RowIndex)>();
             var seen = new HashSet<string>(StringComparer.Ordinal);
             var scopeGaps = 0;
             var content = await ReadAsync(client, url, form, ct, recordProgress);
@@ -159,6 +176,46 @@ public sealed class MississippiMrecBulkRosterProvider(string? detailGapDirectory
                     var identity = kind + "-" + numeric;
                     if (!seen.Add(identity)) throw new InvalidDataException("Repeated Mississippi statewide license identity.");
                     observed.Add(identity);
+                    currentIndex[identity] = ScrapingCollectorKit.ListingFingerprint(
+                        row.Fields, MississippiMrecCapture.JsonOptions);
+                    if (checkpointRoot is not null)
+                    {
+                        var checkpoint = await LoadCheckpointAsync<
+                            MississippiCombinedDetail>(
+                            ScrapingCollectorKit.CheckpointPath(
+                                checkpointRoot, "details", identity), ct,
+                            MississippiMrecCapture.JsonOptions);
+                        var listingFingerprint = ScrapingCollectorKit.ListingFingerprint(
+                            row.Fields, MississippiMrecCapture.JsonOptions);
+                        if (checkpoint is not null
+                            && !gaps.IsPending(identity)
+                            && string.Equals(checkpoint.CombinedFingerprint,
+                                ScrapingCollectorKit.CombinedFingerprint(
+                                    listingFingerprint, checkpoint.Detail,
+                                    MississippiMrecCapture.JsonOptions),
+                                StringComparison.OrdinalIgnoreCase))
+                        {
+                            var parsed = MississippiMrecCapture.Parse(
+                                Encoding.UTF8.GetString(checkpoint.Detail.Detail));
+                            MississippiVerifiedRow verified;
+                            try { verified = MississippiMrecCapture.VerifyDetail(
+                                kind, row, parsed); }
+                            catch (InvalidDataException) { goto FetchDetail; }
+                            details.Add(new(
+                                await Save(kind, $"detail-{page:D4}-{index + 1:D2}",
+                                    checkpoint.Detail.Detail),
+                                checkpoint.Detail.Lookup is null ? null
+                                    : await Save(kind, $"lookup-{page:D4}-{index + 1:D2}",
+                                        checkpoint.Detail.Lookup),
+                                numeric, page, index + 1, row.Fields[2].Trim().ToUpperInvariant(),
+                                verified.Type, "Active", verified.Effective?.ToString("MM/dd/yyyy")
+                                    ?? "", verified.Expiration?.ToString("MM/dd/yyyy") ?? "",
+                                verified.OriginalIssue?.ToString("MM/dd/yyyy") ?? ""));
+                            records++;
+                            continue;
+                        }
+                    }
+                FetchDetail:
                     if (!gaps.IsPending(identity) && baselineRows.TryGetValue(identity, out var oldRow)
                         && oldRow.Fields.Skip(1).SequenceEqual(row.Fields.Skip(1))
                         && baselineDetails.TryGetValue(identity, out var old)
@@ -178,6 +235,9 @@ public sealed class MississippiMrecBulkRosterProvider(string? detailGapDirectory
                             old.Lookup!, $"lookup-{page:D4}-{index + 1:D2}.json");
                         details.Add(old.Detail with { Evidence = evidence, Lookup = reusedLookup, Page = page,
                             Row = index + 1, License = row.Fields[2].Trim().ToUpperInvariant() });
+                        if (checkpointRoot is not null)
+                            await SaveCheckpointAsync(checkpointRoot, identity, row.Fields,
+                                new(old.Evidence, old.Lookup), ct);
                         records++;
                         if (index + 1 == result.Rows.Length)
                             recordProgress($"{kind}: {details.Count}/{population}; unchanged details reused (original dates retained)", records, null);
@@ -211,6 +271,7 @@ public sealed class MississippiMrecBulkRosterProvider(string? detailGapDirectory
                     {
                         scopeGaps++;
                         unresolved++;
+                        deferredRows.Add((row, page, index + 1));
                         continue;
                     }
                     string Value(string suffix)
@@ -223,6 +284,9 @@ public sealed class MississippiMrecBulkRosterProvider(string? detailGapDirectory
                         await Save(kind, $"lookup-{page:D4}-{index + 1:D2}", fetched.LookupBytes), numeric, page, index + 1,
                         row.Fields[2].Trim().ToUpperInvariant(), kind is "S" or "B" ? fetched.Verified.Type : kind,
                         "Active", Value("EffDate"), Value("ExpDate"), Value("OrgIssueDate")));
+                    if (checkpointRoot is not null)
+                        await SaveCheckpointAsync(checkpointRoot, identity, row.Fields,
+                            new(fetched.DetailBytes, fetched.LookupBytes), ct);
                     received += fetched.LookupBytes.Length + fetched.DetailBytes.Length;
                     records++;
                     await Checkpoint(false);
@@ -235,6 +299,103 @@ public sealed class MississippiMrecBulkRosterProvider(string? detailGapDirectory
                 await Checkpoint(false);
                 if (page == pageCount)
                 {
+                    if (deferredRows.Count > 0)
+                    {
+                        var deferredIds = deferredRows
+                            .Select(item => kind + "-" + MississippiMrecCapture.Numeric(
+                                item.Row.Fields[2], kind))
+                            .ToHashSet(StringComparer.Ordinal);
+                        var pending = (await gaps.ReadAsync(ct))
+                            .Where(gap => deferredIds.Contains(gap.License))
+                            .ToArray();
+                        await gaps.RetryPendingOnceAsync(pending,
+                            async (gap, retryToken) =>
+                            {
+                                var item = deferredRows.Single(candidate =>
+                                    (kind + "-" + MississippiMrecCapture.Numeric(
+                                        candidate.Row.Fields[2], kind))
+                                    .Equals(gap.License, StringComparison.Ordinal));
+                                var numeric = MississippiMrecCapture.Numeric(
+                                    item.Row.Fields[2], kind);
+                                var fetched = await gaps.RetryDeferredOnceAsync(gap, async () =>
+                                {
+                                    var lookupBytes = await ReadAsync(client, url,
+                                        MississippiMrecCapture.SearchForm(initial, kind, numeric),
+                                        retryToken, recordProgress);
+                                    var lookupHtml = Encoding.UTF8.GetString(lookupBytes);
+                                    CampaignDetailGaps.RejectAccessChallenge(lookupHtml);
+                                    var lookup = MississippiMrecCapture.Parse(lookupHtml);
+                                    MississippiRow matched;
+                                    try { matched = MississippiMrecCapture.ValidateLookup(
+                                        kind, item.Row, lookup); }
+                                    catch (InvalidDataException error)
+                                    {
+                                        throw new RejectedCampaignDetail(error.Message);
+                                    }
+                                    var post = new Dictionary<string, string>(lookup.Hidden);
+                                    foreach (var pair in lookup.Selected) post[pair.Key] = pair.Value;
+                                    post["__EVENTTARGET"] = matched.Target;
+                                    post["__EVENTARGUMENT"] = "";
+                                    var detailBytes = await ReadAsync(client, url, post,
+                                        retryToken, recordProgress);
+                                    if (lookupBytes.Length + detailBytes.Length > 1024 * 1024)
+                                        throw new InvalidDataException(
+                                            "MREC exact-license query exceeded the 1 MiB efficiency budget.");
+                                    var detailHtml = Encoding.UTF8.GetString(detailBytes);
+                                    CampaignDetailGaps.RejectAccessChallenge(detailHtml);
+                                    var parsed = MississippiMrecCapture.Parse(detailHtml);
+                                    try
+                                    {
+                                        return new ValidatedDetail(lookupBytes, detailBytes, parsed,
+                                            MississippiMrecCapture.VerifyDetail(kind, item.Row, parsed));
+                                    }
+                                    catch (InvalidDataException error)
+                                    {
+                                        throw new RejectedCampaignDetail(error.Message);
+                                    }
+                                }, retryToken);
+                                if (fetched is null) return false;
+
+                                string Value(string suffix)
+                                {
+                                    var prefix = kind is "S" or "B" ? "ctl00_Main_lblIndvLicense"
+                                        : kind == "C" ? "ctl00_Main_lblRealEstateCompanyLicense"
+                                        : "ctl00_Main_lblRealEstateBranchLicense";
+                                    return fetched.Parsed.Values[prefix + suffix];
+                                }
+                                details.Add(new(
+                                    await Save(kind,
+                                        $"detail-{item.Page:D4}-{item.RowIndex:D2}",
+                                        fetched.DetailBytes),
+                                    await Save(kind,
+                                        $"lookup-{item.Page:D4}-{item.RowIndex:D2}",
+                                        fetched.LookupBytes),
+                                    numeric, item.Page, item.RowIndex,
+                                    item.Row.Fields[2].Trim().ToUpperInvariant(),
+                                    kind is "S" or "B" ? fetched.Verified.Type : kind,
+                                    "Active", Value("EffDate"), Value("ExpDate"),
+                                    Value("OrgIssueDate")));
+                                if (checkpointRoot is not null)
+                                    await SaveCheckpointAsync(checkpointRoot, gap.License,
+                                        item.Row.Fields,
+                                        new(fetched.DetailBytes, fetched.LookupBytes), retryToken);
+                                records++;
+                                scopeGaps--;
+                                unresolved--;
+                                await Checkpoint(false);
+                                await Task.Delay(TimeSpan.FromMilliseconds(250), retryToken);
+                                return true;
+                            },
+                            (index, total, gap) => recordProgress(
+                                $"{kind}: deferred detail retry {index:N0}/{total:N0}; {gap.License}",
+                                records, null),
+                            ct);
+                        details.Sort((left, right) =>
+                        {
+                            var pageOrder = left.Page.CompareTo(right.Page);
+                            return pageOrder != 0 ? pageOrder : left.Row.CompareTo(right.Row);
+                        });
+                    }
                     if (details.Count + excluded.Count + scopeGaps != population || seen.Count != details.Count + scopeGaps)
                         throw new InvalidDataException("Mississippi terminal unique count differs.");
                     await Checkpoint(scopeGaps == 0);
@@ -282,14 +443,51 @@ public sealed class MississippiMrecBulkRosterProvider(string? detailGapDirectory
         var verifiedArchive = await MississippiMrecImportService.ValidateAsync(path + ".tmp", ct);
         if (verifiedArchive.Rows.Count != records) throw new InvalidDataException("Mississippi packaged count differs.");
         File.Move(path + ".tmp", path);
+        var delta = ScrapingCollectorKit.CompareListingIndexes(previousIndex, currentIndex);
         var length = new FileInfo(path).Length;
+        if (checkpointRoot is not null)
+            ScrapingCollectorKit.CompleteCombinedCampaign(checkpointRoot, State);
         progress(length, length);
+        recordProgress($"Mississippi update complete; {delta.Added:N0} new, {delta.Changed:N0} changed, "
+            + $"{delta.Unchanged:N0} unchanged, {delta.Removed:N0} removed", records, records);
         recordProgress("All four Active license scopes validated; staging transactional import", records, records);
         return new(length, null, null);
     }
 
     private sealed record ValidatedDetail(byte[] LookupBytes, byte[] DetailBytes, MississippiForm Parsed,
         MississippiVerifiedRow Verified);
+
+    private static async Task<LoadedMississippiCheckpoint<T>?> LoadCheckpointAsync<T>(
+        string path, CancellationToken ct, JsonSerializerOptions options) where T : class
+    {
+        if (!File.Exists(path)) return null;
+        try
+        {
+            using var document = JsonDocument.Parse(await File.ReadAllBytesAsync(path, ct));
+            var root = document.RootElement;
+            if (!root.TryGetProperty("CombinedFingerprint", out var fingerprint)
+                || !root.TryGetProperty("Detail", out var detailElement))
+                return null;
+            var detail = detailElement.Deserialize<T>(options);
+            return detail is null ? null : new(detail, fingerprint.GetString());
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
+        {
+            return null;
+        }
+    }
+
+    private static Task SaveCheckpointAsync(string root, string identity, string[] listing,
+        MississippiCombinedDetail detail, CancellationToken ct) =>
+        ScrapingCollectorKit.SaveDetailCheckpointAsync(
+            ScrapingCollectorKit.CheckpointPath(root, "details", identity),
+            detail, ScrapingCollectorKit.ListingFingerprint(
+                listing, MississippiMrecCapture.JsonOptions), ct,
+            MississippiMrecCapture.JsonOptions);
+
+    private sealed record MississippiCombinedDetail(byte[] Detail, byte[]? Lookup);
+    private sealed record LoadedMississippiCheckpoint<T>(
+        T Detail, string? CombinedFingerprint) where T : class;
 
     private static async Task<byte[]> ReadAsync(HttpClient client, string url, Dictionary<string, string>? form,
         CancellationToken ct, Action<string, long, long?> recordProgress)
@@ -340,4 +538,9 @@ public sealed class MississippiBulkCollectionService(IServiceScopeFactory scopes
     IHostApplicationLifetime lifetime, IWebHostEnvironment environment, IOptions<MississippiBulkCollectionOptions> options,
     ILogger<MississippiBulkCollectionService> logger, BulkCollectionScheduleStore? schedules = null)
     : BulkCollectionService(scopes, clients, lifetime, environment, options.Value, logger,
-        new MississippiMrecBulkRosterProvider(CampaignDetailGaps.DirectoryFor(environment.ContentRootPath, "Mississippi")), schedules);
+        new MississippiMrecBulkRosterProvider(
+            CampaignDetailGaps.DirectoryFor(environment.ContentRootPath, "Mississippi"),
+            Path.Combine(environment.ContentRootPath,
+                string.IsNullOrWhiteSpace(options.Value.ArchiveDirectory)
+                    ? Path.Combine("App_Data", "mississippi-mrec-bulk")
+                    : options.Value.ArchiveDirectory, "checkpoints")), schedules);

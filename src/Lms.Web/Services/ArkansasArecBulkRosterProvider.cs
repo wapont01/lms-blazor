@@ -8,8 +8,12 @@ using System.Text.Json;
 namespace Lms.Web.Services;
 
 public sealed class ArkansasArecBulkRosterProvider(string checkpointDirectory, ILogger? logger = null,
-    string? detailGapDirectory = null) : IBulkRosterProvider, IBulkRosterFileDownloader
+    string? detailGapDirectory = null)
+    : IBulkRosterProvider, IBulkRosterFileDownloader, IBulkRosterCheckpointProvider
 {
+    public BulkRosterResumePolicy ResumePolicy => new(
+        TimeSpan.FromHours(72), false,
+        "Verified detail checkpoints can be reused while listing coverage and unresolved records are reacquired.");
     private const string ApiRoot = "https://labor.arkansas.gov/wp-json/metl/v1/";
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNameCaseInsensitive = true };
     public TimeSpan DownloadTimeout => TimeSpan.FromHours(24);
@@ -52,6 +56,8 @@ public sealed class ArkansasArecBulkRosterProvider(string checkpointDirectory, I
         if (client.DefaultRequestHeaders.Authorization is not null || client.DefaultRequestHeaders.Contains("Cookie"))
             throw new InvalidDataException("Arkansas collection requires an anonymous client.");
         Directory.CreateDirectory(checkpointDirectory);
+        await ScrapingCollectorKit.BeginCombinedCampaignAsync(
+            checkpointDirectory, State, ct);
         var gaps = new CampaignDetailGaps(detailGapDirectory ?? Path.Combine(checkpointDirectory, "unresolved"));
         var listingEvidence = path + ".listing-evidence";
         Directory.CreateDirectory(listingEvidence);
@@ -62,22 +68,50 @@ public sealed class ArkansasArecBulkRosterProvider(string checkpointDirectory, I
             .Count(group => group.All(row => row == group.First())))
             throw new InvalidDataException("Arkansas listing contains conflicting duplicate licenses.");
         var details = new Dictionary<string, ArkansasArecDetail>(StringComparer.OrdinalIgnoreCase);
+        var indexHeartbeat = new ProgressHeartbeat();
+        var indexed = 0;
         foreach (var row in unique)
         {
             ct.ThrowIfCancellationRequested();
+            if (indexHeartbeat.Due())
+                recordProgress($"Arkansas indexing saved detail checkpoints: {indexed:N0}/{unique.Count:N0} scanned, "
+                    + $"{details.Count:N0} reused; live lookups start after indexing", details.Count, unique.Count);
+            indexed++;
             var checkpointPath = CheckpointPath(row);
-            if (!File.Exists(checkpointPath)) continue;
-            if (new FileInfo(checkpointPath).Length > 64 * 1024)
+            if (new FileInfo(checkpointPath).Exists && new FileInfo(checkpointPath).Length > 64 * 1024)
                 throw new InvalidDataException("Arkansas detail checkpoint exceeds its safety limit.");
-            await using var saved = File.OpenRead(checkpointPath);
-            var cached = await JsonSerializer.DeserializeAsync<ArkansasArecRecord>(saved, JsonOptions, ct)
-                ?? throw new InvalidDataException("Empty Arkansas detail checkpoint.");
-            ArkansasArecBulkImportService.ValidateDetail(cached);
-            if (!gaps.IsPending(row.LicenseNumber!) && cached.Detail is { } detail && (cached with { Detail = null }) == row
-                && detail.RetrievedAtUtc <= acquired && acquired - detail.RetrievedAtUtc < TimeSpan.FromHours(72))
-                details.Add(row.LicenseNumber!, detail);
+            var saved = await LoadCheckpointAsync<ArkansasArecDetail>(
+                checkpointPath, ct);
+            if (saved is not null && saved.Detail.RetrievedAtUtc == default && File.Exists(checkpointPath))
+            {
+                try
+                {
+                    var legacy = JsonSerializer.Deserialize<ArkansasArecRecord>(
+                        await File.ReadAllBytesAsync(checkpointPath, ct), JsonOptions);
+                    if (legacy?.Detail is not null)
+                        saved = new(legacy.Detail, legacy.Detail.RetrievedAtUtc, null);
+                }
+                catch (JsonException) { }
+            }
+            if (saved is null || gaps.IsPending(row.LicenseNumber!))
+                continue;
+            var listingFingerprint = ScrapingCollectorKit.ListingFingerprint(row, JsonOptions);
+            var combinedFingerprint = ScrapingCollectorKit.CombinedFingerprint(
+                listingFingerprint, saved.Detail, JsonOptions);
+            try { ArkansasArecBulkImportService.ValidateDetail(row with { Detail = saved.Detail }); }
+            catch (InvalidDataException) { continue; }
+            if (saved.CombinedFingerprint is not null
+                && !string.Equals(saved.CombinedFingerprint, combinedFingerprint,
+                    StringComparison.OrdinalIgnoreCase))
+                continue;
+            if (saved.CombinedFingerprint is null || saved.CapturedAtUtc is null)
+                await ScrapingCollectorKit.SaveDetailCheckpointAsync(checkpointPath, saved.Detail,
+                    listingFingerprint, ct, JsonOptions);
+            details.Add(row.LicenseNumber!, saved.Detail);
         }
         recordProgress("Verified saved license details", details.Count, unique.Count);
+        async Task RetrievePendingAsync()
+        {
         var pending = unique.Where(row => !details.ContainsKey(row.LicenseNumber!)).ToList();
         for (var index = 0; index < pending.Count; index += 2)
         {
@@ -101,45 +135,86 @@ public sealed class ArkansasArecBulkRosterProvider(string checkpointDirectory, I
                         // The endpoint also returns private fields; only projected professional fields are saved.
                         var detail = document.RootElement.Deserialize<ArkansasArecDetail>(JsonOptions)
                             ?? throw new RejectedCampaignDetail("Empty Arkansas detail.");
-                        var candidate = row with { Detail = detail with
+                        var candidate = detail with
                         {
                             RetrievedAtUtc = DateTimeOffset.UtcNow,
                             ResponseSha256 = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)))
-                        }};
-                        ArkansasArecBulkImportService.ValidateDetail(candidate);
+                        };
+                        ArkansasArecBulkImportService.ValidateDetail(row with { Detail = candidate });
                         return candidate;
                     }
                     catch (JsonException) { throw new RejectedCampaignDetail("Malformed Arkansas detail JSON."); }
-                    catch (InvalidDataException) { throw new RejectedCampaignDetail("Arkansas detail did not match the listing or required fields."); }
+                    catch (InvalidDataException error) { throw new RejectedCampaignDetail(error.Message); }
                 }, message => recordProgress(message, details.Count, unique.Count), ct, row.Name);
                 if (completed is null) return null;
                 var destination = CheckpointPath(row);
-                await using (var output = new FileStream(destination + ".next", FileMode.Create, FileAccess.Write, FileShare.None))
-                    await JsonSerializer.SerializeAsync(output, completed, cancellationToken: ct);
-                File.Move(destination + ".next", destination, true);
+                await ScrapingCollectorKit.SaveDetailCheckpointAsync(destination, completed,
+                    ScrapingCollectorKit.ListingFingerprint(row, JsonOptions), ct, JsonOptions);
                 gaps.Resolve(row.LicenseNumber!);
                 return completed;
             }));
-            foreach (var record in batch.OfType<ArkansasArecRecord>()) details.Add(record.LicenseNumber!, record.Detail!);
+            foreach (var detail in pending.Skip(index).Take(2).Zip(batch)
+                         .Where(pair => pair.Second is not null))
+                details.Add(detail.First.LicenseNumber!, detail.Second!);
             recordProgress("Retrieving and saving license details", details.Count, unique.Count);
             await Task.Delay(TimeSpan.FromMilliseconds(250), ct);
+        }
+        }
+        await RetrievePendingAsync();
+        if (details.Count != unique.Count)
+        {
+            recordProgress($"Arkansas end-of-run retry for {unique.Count - details.Count:N0} deferred details",
+                details.Count, unique.Count);
+            await Task.Delay(TimeSpan.FromSeconds(30), ct);
+            await RetrievePendingAsync();
         }
         var rechecked = await ReadListingAsync("Rechecking all-status listing");
         if (!rows.SequenceEqual(rechecked))
             throw new InvalidDataException("Arkansas listing changed during collection. Saved details remain available; restart to reconcile changes.");
         if (details.Count != unique.Count) throw CampaignDetailGaps.Incomplete(unique.Count - details.Count);
+        recordProgress("Arkansas update complete; every current listing has a detail from this campaign",
+            unique.Count, unique.Count);
         var capture = new ArkansasArecCapture(ArkansasArecBulkImportService.SourcePage, rows.Count, rows.Count,
             rows.Select(row => row with { Detail = details[row.LicenseNumber!] }).ToList());
         await using (var output = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             await JsonSerializer.SerializeAsync(output, capture, cancellationToken: ct);
         ArkansasArecBulkImportService.CheckFile(path);
         var bytes = new FileInfo(path).Length;
+        ScrapingCollectorKit.CompleteCombinedCampaign(checkpointDirectory, State);
         recordProgress("All license details captured and validated", details.Count, unique.Count);
         progress(bytes, bytes);
         return new(bytes, null, null);
 
         string CheckpointPath(ArkansasArecRecord row) => Path.Combine(checkpointDirectory,
             Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(row.LicenseNumber!))) + ".json");
+
+        async Task<LoadedArkansasCheckpoint<T>?> LoadCheckpointAsync<T>(string path,
+            CancellationToken token) where T : class
+        {
+            if (!File.Exists(path)) return null;
+            try
+            {
+                using var document = JsonDocument.Parse(await File.ReadAllBytesAsync(path, token));
+                var root = document.RootElement;
+                if (root.TryGetProperty("CombinedFingerprint", out var combined)
+                    && root.TryGetProperty("Detail", out var detailElement))
+                {
+                    var detail = detailElement.Deserialize<T>(JsonOptions);
+                    DateTimeOffset? capturedAtUtc = root.TryGetProperty("CapturedAtUtc", out var captured)
+                        && captured.TryGetDateTimeOffset(out var parsed) ? parsed : null;
+                    return detail is null
+                        ? null : new(detail, capturedAtUtc, combined.GetString());
+                }
+                var legacy = await ScrapingCollectorKit.LoadDetailCheckpointAsync<T>(
+                    path, token, JsonOptions);
+                return legacy is null ? null
+                    : new(legacy.Detail, legacy.CapturedAtUtc, legacy.CombinedFingerprint);
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
+            {
+                return null;
+            }
+        }
 
         async Task<List<ArkansasArecRecord>> ReadListingAsync(string phase)
         {
@@ -212,6 +287,7 @@ public sealed class ArkansasArecBulkRosterProvider(string checkpointDirectory, I
                     if (!await recovery.WaitToRetryAsync(exception, ct)) throw;
                 }
             }
+
         }
 
         async Task<string> ReadOnceAsync(string url)
@@ -247,4 +323,7 @@ public sealed class ArkansasArecBulkRosterProvider(string checkpointDirectory, I
             return new UTF8Encoding(false, true).GetString(buffer.ToArray());
         }
     }
+
+    private sealed record LoadedArkansasCheckpoint<T>(
+        T Detail, DateTimeOffset? CapturedAtUtc, string? CombinedFingerprint) where T : class;
 }

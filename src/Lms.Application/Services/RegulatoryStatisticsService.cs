@@ -82,15 +82,29 @@ public interface IRegulatoryLastRunSource
     Task<RegulatoryLastRun?> GetAsync(string state, CancellationToken cancellationToken = default);
 }
 
+public sealed record RegulatoryRosterDelta(int Added, int Changed, int Unchanged, int Removed);
+
 public sealed class RegulatoryStatisticsService(ApplicationDbContext db, RegulatoryStatisticsCache? cache = null,
     IRegulatoryLastRunSource? lastRuns = null)
 {
+    public async Task<RegulatoryRosterDelta> GetDeltaAsync(
+        Guid baselineSnapshotId, Guid incomingSnapshotId, CancellationToken ct = default)
+    {
+        var comparison = await CompareAsync(baselineSnapshotId, incomingSnapshotId);
+        return new(
+            comparison.Records.Count(record => record.Classification == "New license"),
+            comparison.Records.Count(record =>
+                record.Classification is "Status changed" or "Other updates"),
+            comparison.Records.Count(record => record.Classification == "Unchanged"),
+            comparison.Records.Count(record => record.Classification == "Not observed"));
+    }
+
     public async Task<List<string>> GetStatesAsync()
     {
         var storedStates = await db.RegulatoryDataSnapshots.AsNoTracking()
             .Select(snapshot => snapshot.State).Distinct().ToListAsync();
         return StateLicensingReferenceService.GetStates().Select(state => state.Name)
-            .Concat(storedStates).Where(state => !string.IsNullOrWhiteSpace(state))
+            .Concat(storedStates).Append("District of Columbia").Where(state => !string.IsNullOrWhiteSpace(state))
             .Select(state => state.Trim()).Distinct(StringComparer.OrdinalIgnoreCase)
             .OrderBy(state => state, StringComparer.OrdinalIgnoreCase).ToList();
     }

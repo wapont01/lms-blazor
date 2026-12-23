@@ -14,7 +14,8 @@ public sealed record TennesseePage(string File, int Start, int Rows, int Total, 
     string Sha256, long Bytes, DateTime RetrievedAtUtc, string Url);
 public sealed record TennesseeVerification(string State, string Segment, string SourceUrl, string Endpoint,
     Dictionary<string, string> Filters, DateTime StartedAtUtc, DateTime CompletedAtUtc, int Count,
-    int Pages, int UniqueSourceIdentities, int UniqueCredentials, TennesseePage[] Responses);
+    int Pages, int UniqueSourceIdentities, int UniqueCredentials, TennesseePage[] Responses,
+    string[]? DeferredCredentials = null);
 public sealed record TennesseeLicenseDetail(string Label, string?[] Values);
 public sealed record TennesseeSearchRow(string Id, string Title, string Subtitle, TennesseeLicenseDetail[] Details);
 public sealed record TennesseeSearchResponse(int ResultCount, string[] AppliedFilters,
@@ -123,6 +124,9 @@ public sealed class TennesseeVerifyImportService(ApplicationDbContext db)
                 || v.StartedAtUtc == default || v.CompletedAtUtc < v.StartedAtUtc || v.CompletedAtUtc > DateTime.UtcNow.AddMinutes(5))
                 throw new InvalidDataException("Invalid Tennessee query scope, population or acquisition time.");
             segments.Add(segment);
+            var deferredCredentials = new HashSet<string>(
+                v.DeferredCredentials ?? [], StringComparer.Ordinal);
+            var observedDeferred = new HashSet<string>(StringComparer.Ordinal);
             fingerprint.Append(segment).Append(Convert.ToHexString(SHA256.HashData(verificationBytes)));
             foreach (var (page, index) in v.Responses.Select((page, index) => (page, index)))
             {
@@ -145,27 +149,40 @@ public sealed class TennesseeVerifyImportService(ApplicationDbContext db)
                 {
                     var details = row.Details?.Where(d => d.Label == "License Details").ToArray();
                     var values = details is { Length: 1 } ? details[0].Values : null;
-                    if (row.Id is null || row.Id.Length is 0 or > 80 || row.Title is null
+                    var invalid = row.Id is null || row.Id.Length is 0 or > 80 || row.Title is null
                         || row.Title.Trim().Length == 0 || row.Title.Length > (segment == "firms" ? 200 : 160)
                         || row.Subtitle != (segment == "firms" ? "Organization" : "Individual")
                         || values is not { Length: 4 or 5 } || values[0] != queryType
                         || string.IsNullOrWhiteSpace(values[1]) || values[1]!.Length > 40
-                        || values[2] is not { Length: > 0 and <= 40 } number || !number.All(char.IsAsciiDigit)
-                        || values[3] != "Active")
-                        throw new InvalidDataException($"Invalid Tennessee credential card: {row.Id}.");
-                    DateOnly? renewal = null;
-                    if (values.Length == 5 && !string.IsNullOrEmpty(values[4]))
+                        || values[2] is not { Length: > 0 and <= 40 } || !values[2].All(char.IsAsciiDigit)
+                        || values[3] != "Active";
+                    if (invalid)
                     {
-                        if (!DateOnly.TryParseExact(values[4], "MM/dd/yyyy", CultureInfo.InvariantCulture,
+                        if (row.Id is not null && deferredCredentials.Contains(row.Id))
+                        {
+                            observedDeferred.Add(row.Id);
+                            continue;
+                        }
+                        throw new InvalidDataException($"Invalid Tennessee credential card: {row.Id}.");
+                    }
+                    var validValues = values!;
+                    var number = validValues[2]!;
+                    DateOnly? renewal = null;
+                    if (validValues.Length == 5 && !string.IsNullOrEmpty(validValues[4]))
+                    {
+                        if (!DateOnly.TryParseExact(validValues[4], "MM/dd/yyyy", CultureInfo.InvariantCulture,
                             DateTimeStyles.None, out var parsed))
                             throw new InvalidDataException($"Invalid Tennessee expiration: {row.Id}.");
                         renewal = parsed;
                     }
-                    if (!identities.Add(row.Id) || !credentials.Add($"{values[1]}|{number}"))
+                    if (!identities.Add(row.Id!) || !credentials.Add($"{validValues[1]}|{number}"))
                         throw new InvalidDataException("Duplicate Tennessee identity or credential across pages.");
-                    rows.Add(new(segment, row, number, values[1]!, renewal, page));
+                    rows.Add(new(segment, row, number, validValues[1]!, renewal, page));
                 }
             }
+            if (observedDeferred.Count != deferredCredentials.Count)
+                throw new InvalidDataException(
+                    "Tennessee deferred credential evidence does not match the current capture.");
         }
         if (!segments.Contains("individuals") || !rows.Any(r => r.Segment == "individuals"))
             throw new InvalidDataException("The complete Tennessee individual query is required before firms.");

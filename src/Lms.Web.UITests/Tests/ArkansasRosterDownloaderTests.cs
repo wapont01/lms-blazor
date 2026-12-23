@@ -23,7 +23,8 @@ public sealed class ArkansasRosterDownloaderTests
         var error = await Assert.ThrowsAsync<InvalidDataException>(() => fixture.Provider.DownloadFileAsync(
             client, fixture.Output, fixture.Provider.Files[0], default, (_, _) => { }));
         Assert.Contains("1 unresolved", error.Message);
-        Assert.Equal(5, bad.DetailCalls);
+        // Three bounded attempts in the main pass plus three in the end-of-run retry pass.
+        Assert.Equal(8, bad.DetailCalls);
         Assert.False(File.Exists(fixture.Output));
         var gap = Assert.Single(Directory.GetFiles(fixture.Root, "*.json", SearchOption.AllDirectories)
             .Where(file => Path.GetFileName(Path.GetDirectoryName(file)) == "unresolved").ToArray());
@@ -162,7 +163,8 @@ public sealed class ArkansasRosterDownloaderTests
                     }));
         }
         Assert.False(File.Exists(fixture.Output));
-        Assert.Equal(2, Directory.GetFiles(fixture.Cache, "*.json").Length);
+        Assert.Equal(2, Directory.GetFiles(fixture.Cache, "*.json")
+            .Count(file => !Path.GetFileName(file).StartsWith("combined-campaign-", StringComparison.Ordinal)));
         using var resumedHandler = new SourceHandler { UniqueRows = 3 };
         using var resumedClient = new HttpClient(resumedHandler);
         await fixture.Provider.DownloadFileAsync(resumedClient, fixture.Output, fixture.Provider.Files[0],
@@ -189,7 +191,7 @@ public sealed class ArkansasRosterDownloaderTests
     }
 
     [Fact]
-    public async Task ExpiredDetailsAreFetchedAgainRatherThanReportedAsCurrent()
+    public async Task LegacyValidDetailsAreMigratedWithoutBeingRecollected()
     {
         using var fixture = new Fixture();
         using (var handler = new SourceHandler())
@@ -197,17 +199,25 @@ public sealed class ArkansasRosterDownloaderTests
             await fixture.Provider.DownloadFileAsync(client, fixture.Output, fixture.Provider.Files[0],
                 CancellationToken.None, (_, _) => { });
         var checkpointPath = Assert.Single(Directory.GetFiles(fixture.Cache, "*.json"));
-        var saved = JsonSerializer.Deserialize<ArkansasArecRecord>(await File.ReadAllTextAsync(checkpointPath))!;
-        await File.WriteAllTextAsync(checkpointPath, JsonSerializer.Serialize(saved with
+        var captured = JsonSerializer.Deserialize<ArkansasArecCapture>(
+            await File.ReadAllTextAsync(fixture.Output))!;
+        var legacy = captured.Records!.Single() with
         {
-            Detail = saved.Detail! with { RetrievedAtUtc = DateTimeOffset.UtcNow.AddHours(-73) }
-        }));
+            Detail = captured.Records[0].Detail! with
+            {
+                RetrievedAtUtc = DateTimeOffset.UtcNow.AddHours(-73)
+            }
+        };
+        await File.WriteAllTextAsync(checkpointPath, JsonSerializer.Serialize(legacy));
         File.Delete(fixture.Output);
         using var fresh = new SourceHandler();
         using var freshClient = new HttpClient(fresh);
         await fixture.Provider.DownloadFileAsync(freshClient, fixture.Output, fixture.Provider.Files[0],
             CancellationToken.None, (_, _) => { });
-        Assert.Equal(1, fresh.DetailCalls);
+        Assert.Equal(0, fresh.DetailCalls);
+        var migrated = JsonDocument.Parse(await File.ReadAllTextAsync(checkpointPath)).RootElement;
+        Assert.True(migrated.TryGetProperty("CombinedFingerprint", out _));
+        Assert.False(migrated.TryGetProperty("ListingFingerprint", out _));
     }
 
     [Theory]

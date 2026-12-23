@@ -7,7 +7,7 @@ namespace Lms.Application.Data;
 public static class FloridaCoreLawCourseSeed
 {
     private const string CourseTitle = "Florida Core Law";
-    private const string CoursePrintPath = "FLORIDA/COURSES/CE/Florida Core Law/txts/Course Print - Florida Core Law.txt";
+    private const string CoursePrintPath = "FLORIDA/COURSES/CE/txts/Course Print - Florida Core Law.txt";
     private const string LegacyDemoEnrollmentCleanupAction = "course.legacy-demo-enrollments.removed";
 
     public static async Task EnsureAsync(ApplicationDbContext dbContext, Guid courseId, string? workspaceRoot = null)
@@ -26,7 +26,7 @@ public static class FloridaCoreLawCourseSeed
         }
 
         var existingCourse = await dbContext.Courses
-            .Include(course => course.Units)
+            .Include(course => course.Modules)
                 .ThenInclude(unit => unit.Lessons)
             .FirstOrDefaultAsync(course => course.Id == courseId);
         var cleanupWasRecorded = await dbContext.AuditLogs
@@ -47,15 +47,8 @@ public static class FloridaCoreLawCourseSeed
             await dbContext.SaveChangesAsync();
         }
 
-        if (existingCourse?.Title == CourseTitle && existingCourse.Units.Count == 5)
+        if (existingCourse?.Title == CourseTitle && existingCourse.Modules.Count == 5)
         {
-            if (existingCourse.Price != 30m || existingCourse.Industry != CourseIndustries.RealEstate)
-            {
-                existingCourse.Price = 30m;
-                existingCourse.Industry = CourseIndustries.RealEstate;
-                await dbContext.SaveChangesAsync();
-            }
-
             return;
         }
 
@@ -73,7 +66,6 @@ public static class FloridaCoreLawCourseSeed
         course.CreditHours = 3;
         course.ComplianceType = CourseComplianceTypes.ContinuingEducation;
         course.ContinuingEducationType = ContinuingEducationTypes.CoreLaw;
-        course.Industry = CourseIndustries.RealEstate;
         course.DeliveryMethod = CourseDeliveryMethods.DistanceEducation;
         course.CommissionCourseNumber = null;
         course.State = "Florida";
@@ -82,7 +74,7 @@ public static class FloridaCoreLawCourseSeed
         course.MinimumAttendancePercent = 80;
         course.RequiresProctoredExam = false;
         course.UpdatedAt = DateTime.UtcNow;
-        course.Price = 30m;
+        course.Price = 0m;
         course.IsPublished = false;
         course.IsArchived = false;
         course.ReviewStatus = CourseReviewStatuses.Draft;
@@ -98,35 +90,35 @@ public static class FloridaCoreLawCourseSeed
             certificate.RevocationReason = "The mock Florida course was replaced by the Florida Core Law source course. Completion must be reassessed.";
         }
 
-        var oldExams = await dbContext.CourseExams
-            .Where(exam => exam.CourseId == courseId)
+        var oldAssessments = await dbContext.CourseAssessments
+            .Where(assessment => assessment.CourseId == courseId)
             .ToListAsync();
-        dbContext.CourseExams.RemoveRange(oldExams);
-        var oldUnitExams = await dbContext.CourseUnitExamDefinitions
-            .Where(unitExam => unitExam.CourseId == courseId)
+        dbContext.CourseAssessments.RemoveRange(oldAssessments);
+        var oldCheckpoints = await dbContext.CourseCheckpointDefinitions
+            .Where(checkpoint => checkpoint.CourseId == courseId)
             .ToListAsync();
-        dbContext.CourseUnitExamDefinitions.RemoveRange(oldUnitExams);
-        dbContext.Units.RemoveRange(course.Units);
+        dbContext.CourseCheckpointDefinitions.RemoveRange(oldCheckpoints);
+        dbContext.Modules.RemoveRange(course.Modules);
         await dbContext.SaveChangesAsync();
 
-        var createdUnits = new Dictionary<string, Unit>(StringComparer.OrdinalIgnoreCase);
+        var createdUnits = new Dictionary<string, Module>(StringComparer.OrdinalIgnoreCase);
         var createdLessons = new List<Lesson>();
         foreach (var unitDefinition in units)
         {
-            var unit = new Unit
+            var unit = new Module
             {
                 CourseId = courseId,
                 Title = unitDefinition.Title,
                 OrderIndex = unitDefinition.OrderIndex
             };
             createdUnits.Add(unit.Title, unit);
-            dbContext.Units.Add(unit);
+            dbContext.Modules.Add(unit);
 
             foreach (var lessonDefinition in unitDefinition.Lessons)
             {
                 var lesson = new Lesson
                 {
-                    UnitId = unit.Id,
+                    ModuleId = unit.Id,
                     Title = lessonDefinition.Title,
                     ContentType = "Text",
                     TextContent = lessonDefinition.TextContent,
@@ -140,7 +132,7 @@ public static class FloridaCoreLawCourseSeed
         }
 
         await dbContext.SaveChangesAsync();
-        await SaveExamsAsync(dbContext, courseId, createdUnits);
+        await SaveAssessmentsAsync(dbContext, courseId, createdUnits);
     }
 
     private static async Task RemoveLegacyCourseProgressAsync(ApplicationDbContext dbContext, Course? course, Guid courseId)
@@ -150,10 +142,10 @@ public static class FloridaCoreLawCourseSeed
             .ToListAsync();
         dbContext.Enrollments.RemoveRange(enrollments);
 
-        var unitExamProgress = await dbContext.UnitExamProgresses
+        var checkpointProgress = await dbContext.ModuleCheckpointProgresses
             .Where(progress => progress.CourseId == courseId)
             .ToListAsync();
-        dbContext.UnitExamProgresses.RemoveRange(unitExamProgress);
+        dbContext.ModuleCheckpointProgresses.RemoveRange(checkpointProgress);
 
         var activitySessions = await dbContext.CourseActivitySessions
             .Where(session => session.CourseId == courseId)
@@ -210,7 +202,7 @@ public static class FloridaCoreLawCourseSeed
                 var title = Regex.Replace(unitMatch.Groups["title"].Value.Trim(), @"\s+Unit Introduction$", string.Empty, RegexOptions.IgnoreCase);
                 currentUnit = new UnitDefinition($"Unit {unitMatch.Groups["number"].Value}: {title}", int.Parse(unitMatch.Groups["number"].Value));
                 units.Add(currentUnit);
-                currentLessonTitle = "Introduction";
+                currentLessonTitle = "Unit Introduction";
                 continue;
             }
 
@@ -283,9 +275,9 @@ public static class FloridaCoreLawCourseSeed
         return units;
     }
 
-    private static Dictionary<(int Unit, int Lesson), string> ParseLessonTitlesFromContents(string[] lines, int contentStart)
+    private static Dictionary<(int Module, int Lesson), string> ParseLessonTitlesFromContents(string[] lines, int contentStart)
     {
-        var titles = new Dictionary<(int Unit, int Lesson), string>();
+        var titles = new Dictionary<(int Module, int Lesson), string>();
         var currentUnitNumber = 0;
         for (var lineIndex = 0; lineIndex < contentStart; lineIndex++)
         {
@@ -307,23 +299,23 @@ public static class FloridaCoreLawCourseSeed
         return titles;
     }
 
-    private static async Task SaveExamsAsync(ApplicationDbContext dbContext, Guid courseId, IReadOnlyDictionary<string, Unit> units)
+    private static async Task SaveAssessmentsAsync(ApplicationDbContext dbContext, Guid courseId, IReadOnlyDictionary<string, Module> units)
     {
-        var definitions = GetExamDefinitions();
+        var definitions = GetAssessmentDefinitions();
         foreach (var definition in definitions)
         {
-            var exam = new CourseExam
+            var assessment = new CourseAssessment
             {
                 CourseId = courseId,
-                UnitId = definition.UnitTitle is null ? null : units[definition.UnitTitle].Id,
+                ModuleId = definition.UnitTitle is null ? null : units[definition.UnitTitle].Id,
                 Title = definition.Title,
                 PassPercent = 80m,
                 IsRequired = true
             };
-            dbContext.CourseExams.Add(exam);
-            foreach (var question in definition.Questions.Select((item, index) => new ExamQuestion
+            dbContext.CourseAssessments.Add(assessment);
+            foreach (var question in definition.Questions.Select((item, index) => new AssessmentQuestion
             {
-                CourseExamId = exam.Id,
+                CourseAssessmentId = assessment.Id,
                 Prompt = item.Prompt,
                 OptionA = item.OptionA,
                 OptionB = item.OptionB,
@@ -333,14 +325,14 @@ public static class FloridaCoreLawCourseSeed
                 OrderIndex = index + 1
             }))
             {
-                dbContext.ExamQuestions.Add(question);
+                dbContext.AssessmentQuestions.Add(question);
             }
         }
 
         await dbContext.SaveChangesAsync();
     }
 
-    private static IReadOnlyList<ExamDefinition> GetExamDefinitions() =>
+    private static IReadOnlyList<AssessmentDefinition> GetAssessmentDefinitions() =>
     [
         new("Unit 2 Exam", "Unit 2: Real Estate Law Review and Update",
         [
@@ -421,7 +413,7 @@ public static class FloridaCoreLawCourseSeed
 
     public sealed record LessonDefinition(string Title, string TextContent, int OrderIndex);
 
-    private sealed record ExamDefinition(string Title, string? UnitTitle, IReadOnlyList<QuestionDefinition> Questions);
+    private sealed record AssessmentDefinition(string Title, string? UnitTitle, IReadOnlyList<QuestionDefinition> Questions);
 
     private sealed record QuestionDefinition(string Prompt, string OptionA, string OptionB, string OptionC, string OptionD, string CorrectOption);
 }

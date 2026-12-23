@@ -174,11 +174,19 @@ public sealed class NorthDakotaNdrecBulkImportService(ApplicationDbContext db)
 
     public static void ValidateDetail(NorthDakotaNdrecRecord record)
     {
-        if (!Valid(record.Status, 40) || !Optional(record.Address, 500)
-            || record.IssuedDate is null || record.ExpirationDate is null
-            || record.DetailSha256 is null || record.DetailSha256.Length != 64
+        string? failure = null;
+        if (!Valid(record.Status, 40)) failure = "license status was missing or invalid";
+        else if (!Optional(record.Address, 500)) failure = "address was invalid";
+        else if (record.IssuedDate is null || record.ExpirationDate is null)
+            failure = "required dates were missing ("
+                + string.Join(", ", new[] { record.IssuedDate is null ? "issued" : null,
+                    record.ExpirationDate is null ? "expiration" : null }.OfType<string>()) + ")";
+        else if (record.DetailSha256 is null || record.DetailSha256.Length != 64
             || record.DetailSha256.Any(c => !char.IsAsciiHexDigit(c)))
-            throw new InvalidDataException($"Invalid North Dakota license detail at row {record.Index + 1}.");
+            failure = "response evidence hash was missing or invalid";
+        if (failure is not null)
+            throw new InvalidDataException(
+                $"Invalid North Dakota license detail at row {record.Index + 1}: {failure}.");
         ParseDate(record.IssuedDate);
         ParseDate(record.ExpirationDate);
     }

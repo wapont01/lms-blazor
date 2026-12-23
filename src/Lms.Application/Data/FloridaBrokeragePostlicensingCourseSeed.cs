@@ -11,7 +11,7 @@ internal static class FloridaBrokeragePostlicensingCourseSeed
     private const string FinalExamTitle = "FL 30-Hour Real Estate Brokerage Final Exam";
     private const string ReviewNote = "Imported from user-supplied materials using four inferred units. Verify Florida post-licensing approval, the official course outline, the inferred final-exam answer key, and proctoring requirements before publication.";
 
-    private static readonly IReadOnlyList<UnitDefinition> Units =
+    private static readonly IReadOnlyList<UnitDefinition> Modules =
     [
         new(
             "Unit 1: Ethical and Legal Business Practices",
@@ -122,7 +122,7 @@ internal static class FloridaBrokeragePostlicensingCourseSeed
         }
 
         var units = new List<AdditionalCourseSeed.UnitDefinition>();
-        foreach (var unitDefinition in Units.Select((unit, index) => (unit, index)))
+        foreach (var unitDefinition in Modules.Select((unit, index) => (unit, index)))
         {
             var unit = new AdditionalCourseSeed.UnitDefinition(unitDefinition.unit.Title, unitDefinition.index + 1);
             foreach (var fileName in unitDefinition.unit.SourceFiles)
@@ -160,24 +160,24 @@ internal static class FloridaBrokeragePostlicensingCourseSeed
         IReadOnlyList<AdditionalCourseSeed.UnitDefinition> units)
     {
         var course = await dbContext.Courses
-            .Include(existing => existing.Units)
+            .Include(existing => existing.Modules)
                 .ThenInclude(unit => unit.Lessons)
             .FirstOrDefaultAsync(existing => existing.Id == CourseId);
         var exam = course is null
             ? null
-            : await dbContext.CourseExams
+            : await dbContext.CourseAssessments
                 .Include(existing => existing.Questions)
                 .FirstOrDefaultAsync(existing =>
                     existing.CourseId == CourseId
-                    && existing.UnitId == null
+                    && existing.ModuleId == null
                     && existing.Title == FinalExamTitle);
 
         var unitsAreCurrent = course is not null
-            && course.Units
+            && course.Modules
                 .OrderBy(unit => unit.OrderIndex)
                 .Select(unit => unit.Title)
                 .SequenceEqual(units.Select(unit => unit.Title))
-            && course.Units
+            && course.Modules
                 .OrderBy(unit => unit.OrderIndex)
                 .SelectMany(unit => unit.Lessons.OrderBy(lesson => lesson.OrderIndex))
                 .Select(lesson => lesson.Title)
@@ -243,32 +243,32 @@ internal static class FloridaBrokeragePostlicensingCourseSeed
 
         if (!unitsAreCurrent)
         {
-            var existingExams = await dbContext.CourseExams
+            var existingExams = await dbContext.CourseAssessments
                 .Where(existing => existing.CourseId == CourseId)
                 .ToListAsync();
-            dbContext.CourseExams.RemoveRange(existingExams);
-            var existingUnitExams = await dbContext.CourseUnitExamDefinitions
+            dbContext.CourseAssessments.RemoveRange(existingExams);
+            var existingUnitExams = await dbContext.CourseCheckpointDefinitions
                 .Where(existing => existing.CourseId == CourseId)
                 .ToListAsync();
-            dbContext.CourseUnitExamDefinitions.RemoveRange(existingUnitExams);
-            dbContext.Units.RemoveRange(course.Units);
+            dbContext.CourseCheckpointDefinitions.RemoveRange(existingUnitExams);
+            dbContext.Modules.RemoveRange(course.Modules);
             await dbContext.SaveChangesAsync();
             exam = null;
 
             foreach (var unitDefinition in units)
             {
-                var unit = new Unit
+                var unit = new Module
                 {
                     CourseId = CourseId,
                     Title = unitDefinition.Title,
                     OrderIndex = unitDefinition.OrderIndex
                 };
-                dbContext.Units.Add(unit);
+                dbContext.Modules.Add(unit);
                 foreach (var lessonDefinition in unitDefinition.Lessons)
                 {
                     unit.Lessons.Add(new Lesson
                     {
-                        UnitId = unit.Id,
+                        ModuleId = unit.Id,
                         Title = lessonDefinition.Title,
                         ContentType = "Text",
                         TextContent = lessonDefinition.TextContent,
@@ -284,20 +284,20 @@ internal static class FloridaBrokeragePostlicensingCourseSeed
 
         if (exam is not null)
         {
-            dbContext.CourseExams.Remove(exam);
+            dbContext.CourseAssessments.Remove(exam);
         }
 
-        var finalExam = new CourseExam
+        var finalExam = new CourseAssessment
         {
             CourseId = CourseId,
             Title = FinalExamTitle,
             PassPercent = 75m,
             IsRequired = true
         };
-        dbContext.CourseExams.Add(finalExam);
-        foreach (var question in FinalQuestions.Select((item, index) => new ExamQuestion
+        dbContext.CourseAssessments.Add(finalExam);
+        foreach (var question in FinalQuestions.Select((item, index) => new AssessmentQuestion
         {
-            CourseExamId = finalExam.Id,
+            CourseAssessmentId = finalExam.Id,
             Prompt = item.Prompt,
             OptionA = item.OptionA,
             OptionB = item.OptionB,
@@ -307,7 +307,7 @@ internal static class FloridaBrokeragePostlicensingCourseSeed
             OrderIndex = index + 1
         }))
         {
-            dbContext.ExamQuestions.Add(question);
+            dbContext.AssessmentQuestions.Add(question);
         }
 
         await dbContext.SaveChangesAsync();

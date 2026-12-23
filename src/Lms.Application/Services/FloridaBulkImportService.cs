@@ -289,7 +289,7 @@ public sealed class FloridaBulkImportService(ApplicationDbContext db)
                         firms.Add(row.LicenseNumber, id);
                         var numeric = new string(row.LicenseNumber.SkipWhile(c => !char.IsAsciiDigit(c)).ToArray());
                         employers[numeric] = employers.ContainsKey(numeric) ? null : id;
-                        batch.Add([id, snapshotId, "Florida", row.LicenseNumber, row.Name, row.TradeName, row.Status, row.IssuedDate, row.RenewalDate, row.Address]);
+                        batch.Add([id, snapshotId, "Florida", row.LicenseNumber, row.Name, row.TradeName, row.Status, row.IssuedDate, row.RenewalDate, row.Address, RegulatoryIndustries.RealEstate]);
                     }
                     else
                     {
@@ -311,7 +311,7 @@ public sealed class FloridaBulkImportService(ApplicationDbContext db)
             {
                 if (batch.Count == 0) return;
                 await InsertBatch(connection, transaction.GetDbTransaction(), firmPass ? "RegulatoryFirms" : "RegulatoryLicensees",
-                    firmPass ? ["Id", "SnapshotId", "State", "LicenseNumber", "LegalName", "TradeName", "LicenseStatus", "LicenseIssuedDate", "LicenseRenewalDate", "Address"]
+                    firmPass ? ["Id", "SnapshotId", "State", "LicenseNumber", "LegalName", "TradeName", "LicenseStatus",                     "LicenseIssuedDate", "LicenseRenewalDate", "Address", "Industry"]
                         : ["Id", "SnapshotId", "State", "LicenseNumber", "Name", "LicenseType", "LicenseLevel", "LicenseStatus", "OriginalLicenseDate", "LicenseIssuedDate", "LicenseRenewalDate", "IsRestricted", "EthicsAndAgencyOnly", "IsBicEligible"], batch, cancellationToken);
                 if (affiliations.Count > 0)
                     await InsertBatch(connection, transaction.GetDbTransaction(), "RegulatoryFirmLicenseeAffiliations",

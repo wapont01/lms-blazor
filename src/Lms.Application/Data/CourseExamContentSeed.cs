@@ -3,7 +3,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Lms.Application.Data;
 
-public static class CourseExamContentSeed
+public static class CourseAssessmentContentSeed
 {
     private static readonly IReadOnlyDictionary<string, CourseExamQuestionSet> QuestionSets =
         new Dictionary<string, CourseExamQuestionSet>(StringComparer.OrdinalIgnoreCase)
@@ -112,7 +112,7 @@ public static class CourseExamContentSeed
     public static async Task SeedAsync(ApplicationDbContext dbContext)
     {
         var courses = await dbContext.Courses
-            .Include(course => course.Units)
+            .Include(course => course.Modules)
             .OrderBy(course => course.Title)
             .ToListAsync();
 
@@ -123,7 +123,7 @@ public static class CourseExamContentSeed
                 continue;
             }
 
-            var units = course.Units
+            var units = course.Modules
                 .Where(unit => !unit.Title.Contains("Course Introduction", StringComparison.OrdinalIgnoreCase))
                 .OrderBy(unit => unit.OrderIndex)
                 .ToList();
@@ -132,11 +132,11 @@ public static class CourseExamContentSeed
                 throw new InvalidDataException($"Course '{course.Title}' needs at least two instructional units before exams can be seeded.");
             }
 
-            var finalExam = await dbContext.CourseExams
+            var finalExam = await dbContext.CourseAssessments
                 .Include(exam => exam.Questions)
                 .Where(exam => exam.CourseId == course.Id
-                    && exam.Kind == CourseExamKinds.Standard
-                    && exam.UnitId == null
+                    && exam.Kind == CourseAssessmentKinds.Standard
+                    && exam.ModuleId == null
                     && exam.IsRequired)
                 .OrderBy(exam => exam.Title)
                 .FirstOrDefaultAsync();
@@ -145,16 +145,16 @@ public static class CourseExamContentSeed
                 throw new InvalidDataException($"Course '{course.Title}' needs a configured Final Exam before supplemental exams can be seeded.");
             }
 
-            var existingSupplementalExams = await dbContext.CourseExams
-                .Where(exam => exam.CourseId == course.Id && exam.Kind != CourseExamKinds.Standard)
+            var existingSupplementalExams = await dbContext.CourseAssessments
+                .Where(exam => exam.CourseId == course.Id && exam.Kind != CourseAssessmentKinds.Standard)
                 .ToListAsync();
 
-            if (!existingSupplementalExams.Any(exam => exam.Kind == CourseExamKinds.Practice))
+            if (!existingSupplementalExams.Any(exam => exam.Kind == CourseAssessmentKinds.Practice))
             {
-                var practiceExam = new CourseExam
+                var practiceExam = new CourseAssessment
                 {
                     CourseId = course.Id,
-                    Kind = CourseExamKinds.Practice,
+                    Kind = CourseAssessmentKinds.Practice,
                     Title = "Practice Exam",
                     PassPercent = finalExam.PassPercent,
                     IsRequired = false
@@ -164,7 +164,7 @@ public static class CourseExamContentSeed
                     practiceExam.Questions.Add(CopyQuestion(question));
                 }
 
-                dbContext.CourseExams.Add(practiceExam);
+                dbContext.CourseAssessments.Add(practiceExam);
             }
 
             var intermediateCount = course.DurationHours >= 30 || units.Count >= 5 ? 2 : 1;
@@ -178,7 +178,7 @@ public static class CourseExamContentSeed
                 var unitIndex = Math.Clamp((index + 1) * units.Count / (intermediateCount + 1), 0, units.Count - 1);
                 var unit = units[unitIndex];
                 if (existingSupplementalExams.Any(exam =>
-                    exam.Kind == CourseExamKinds.Intermediate && exam.UnitId == unit.Id))
+                    exam.Kind == CourseAssessmentKinds.Intermediate && exam.ModuleId == unit.Id))
                 {
                     continue;
                 }
@@ -186,12 +186,12 @@ public static class CourseExamContentSeed
                 var questions = index == 1
                     ? questionSet.SecondIntermediateQuestions ?? questionSet.IntermediateQuestions
                     : questionSet.IntermediateQuestions;
-                var examOrder = existingSupplementalExams.Count(exam => exam.Kind == CourseExamKinds.Intermediate) + 1;
-                var intermediateExam = new CourseExam
+                var examOrder = existingSupplementalExams.Count(exam => exam.Kind == CourseAssessmentKinds.Intermediate) + 1;
+                var intermediateExam = new CourseAssessment
                 {
                     CourseId = course.Id,
-                    UnitId = unit.Id,
-                    Kind = CourseExamKinds.Intermediate,
+                    ModuleId = unit.Id,
+                    Kind = CourseAssessmentKinds.Intermediate,
                     OrderIndex = examOrder,
                     Title = $"Intermediate Exam {examOrder}",
                     PassPercent = finalExam.PassPercent,
@@ -200,7 +200,7 @@ public static class CourseExamContentSeed
                     RetakeCooldownMinutes = finalExam.RetakeCooldownMinutes
                 };
 
-                foreach (var question in questions.Select((item, questionIndex) => new ExamQuestion
+                foreach (var question in questions.Select((item, questionIndex) => new AssessmentQuestion
                 {
                     Prompt = item.Prompt,
                     OptionA = item.OptionA,
@@ -214,7 +214,7 @@ public static class CourseExamContentSeed
                     intermediateExam.Questions.Add(question);
                 }
 
-                dbContext.CourseExams.Add(intermediateExam);
+                dbContext.CourseAssessments.Add(intermediateExam);
                 existingSupplementalExams.Add(intermediateExam);
             }
         }
@@ -222,7 +222,7 @@ public static class CourseExamContentSeed
         await dbContext.SaveChangesAsync();
     }
 
-    private static ExamQuestion CopyQuestion(ExamQuestion question) => new()
+    private static AssessmentQuestion CopyQuestion(AssessmentQuestion question) => new()
     {
         Prompt = question.Prompt,
         OptionA = question.OptionA,

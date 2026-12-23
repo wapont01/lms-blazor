@@ -105,11 +105,11 @@ public static class AdditionalCourseSeed
         var alternateLegacyTitle = $"O/L {definition.FinalExamTitle}";
         var previousHistoricalTitle = $"{definition.FinalExamTitle} (Historical attempt)";
         var sampleSlugPrefix = $"{DevelopmentCourseCatalog.SlugPrefix}{definition.Id:N}-";
-        var legacyExams = await dbContext.CourseExams
+        var legacyExams = await dbContext.CourseAssessments
             .Where(exam => (exam.CourseId == definition.Id
                     || (exam.Course != null && exam.Course.Slug.StartsWith(sampleSlugPrefix)))
-                && exam.UnitId == null
-                && exam.Kind == CourseExamKinds.Standard
+                && exam.ModuleId == null
+                && exam.Kind == CourseAssessmentKinds.Standard
                 && (exam.Title == legacyTitle || exam.Title == alternateLegacyTitle || exam.Title == previousHistoricalTitle))
             .ToListAsync();
 
@@ -118,13 +118,13 @@ public static class AdditionalCourseSeed
             exam.Title = definition.FinalExamTitle;
             exam.IsRequired = false;
 
-            await dbContext.ExamAttempts
-                .Where(attempt => attempt.CourseExamId == exam.Id
-                    && (attempt.ExamTitleSnapshot == legacyTitle
-                        || attempt.ExamTitleSnapshot == alternateLegacyTitle
-                        || attempt.ExamTitleSnapshot == previousHistoricalTitle))
+            await dbContext.AssessmentAttempts
+                .Where(attempt => attempt.CourseAssessmentId == exam.Id
+                    && (attempt.AssessmentTitleSnapshot == legacyTitle
+                        || attempt.AssessmentTitleSnapshot == alternateLegacyTitle
+                        || attempt.AssessmentTitleSnapshot == previousHistoricalTitle))
                 .ExecuteUpdateAsync(update => update
-                    .SetProperty(attempt => attempt.ExamTitleSnapshot, exam.Title));
+                    .SetProperty(attempt => attempt.AssessmentTitleSnapshot, exam.Title));
         }
 
         if (legacyExams.Count > 0)
@@ -326,17 +326,17 @@ public static class AdditionalCourseSeed
         IReadOnlyList<UnitDefinition> units)
     {
         var course = await dbContext.Courses
-            .Include(existing => existing.Units)
+            .Include(existing => existing.Modules)
                 .ThenInclude(unit => unit.Lessons)
             .FirstOrDefaultAsync(existing => existing.Id == definition.Id);
         var expectedExamTitle = definition.FinalExamTitle;
         var existingFinal = course is null
             ? null
-            : await dbContext.CourseExams
+            : await dbContext.CourseAssessments
                 .Include(exam => exam.Questions)
                 .FirstOrDefaultAsync(exam =>
                     exam.CourseId == definition.Id
-                    && exam.UnitId == null
+                    && exam.ModuleId == null
                     && exam.Title == expectedExamTitle);
 
         var examIsCurrent = existingFinal is not null
@@ -358,7 +358,7 @@ public static class AdditionalCourseSeed
             _ => 0m
         };
         if (course?.Title == definition.Title
-            && course.Units.Count == units.Count
+            && course.Modules.Count == units.Count
             && course.Price == coursePrice
             && course.Industry == CourseIndustries.RealEstate
             && course.MinimumPassingPercent == (int)definition.PassPercent
@@ -395,34 +395,34 @@ public static class AdditionalCourseSeed
         course.ReviewNote = string.Format(CourseReviewNote, definition.State);
         course.UpdatedAt = DateTime.UtcNow;
 
-        if (course.Units.Count != units.Count)
+        if (course.Modules.Count != units.Count)
         {
-            var oldExams = await dbContext.CourseExams
+            var oldExams = await dbContext.CourseAssessments
                 .Where(exam => exam.CourseId == definition.Id)
                 .ToListAsync();
-            dbContext.CourseExams.RemoveRange(oldExams);
-            var oldUnitExams = await dbContext.CourseUnitExamDefinitions
+            dbContext.CourseAssessments.RemoveRange(oldExams);
+            var oldUnitExams = await dbContext.CourseCheckpointDefinitions
                 .Where(unitExam => unitExam.CourseId == definition.Id)
                 .ToListAsync();
-            dbContext.CourseUnitExamDefinitions.RemoveRange(oldUnitExams);
-            dbContext.Units.RemoveRange(course.Units);
+            dbContext.CourseCheckpointDefinitions.RemoveRange(oldUnitExams);
+            dbContext.Modules.RemoveRange(course.Modules);
             await dbContext.SaveChangesAsync();
 
             foreach (var unitDefinition in units)
             {
-                var unit = new Unit
+                var unit = new Module
                 {
                     CourseId = definition.Id,
                     Title = unitDefinition.Title,
                     OrderIndex = unitDefinition.OrderIndex
                 };
-                dbContext.Units.Add(unit);
+                dbContext.Modules.Add(unit);
 
                 foreach (var lessonDefinition in unitDefinition.Lessons)
                 {
                     unit.Lessons.Add(new Lesson
                     {
-                        UnitId = unit.Id,
+                        ModuleId = unit.Id,
                         Title = lessonDefinition.Title,
                         ContentType = "Text",
                         TextContent = lessonDefinition.TextContent,
@@ -438,20 +438,20 @@ public static class AdditionalCourseSeed
 
         if (existingFinal is not null)
         {
-            dbContext.CourseExams.Remove(existingFinal);
+            dbContext.CourseAssessments.Remove(existingFinal);
         }
 
-        var finalExam = new CourseExam
+        var finalExam = new CourseAssessment
         {
             CourseId = definition.Id,
             Title = definition.FinalExamTitle,
             PassPercent = definition.PassPercent,
             IsRequired = true
         };
-        dbContext.CourseExams.Add(finalExam);
-        foreach (var question in definition.FinalQuestions.Select((item, index) => new ExamQuestion
+        dbContext.CourseAssessments.Add(finalExam);
+        foreach (var question in definition.FinalQuestions.Select((item, index) => new AssessmentQuestion
         {
-            CourseExamId = finalExam.Id,
+            CourseAssessmentId = finalExam.Id,
             Prompt = item.Prompt,
             OptionA = item.OptionA,
             OptionB = item.OptionB,
@@ -461,15 +461,15 @@ public static class AdditionalCourseSeed
             OrderIndex = index + 1
         }))
         {
-            dbContext.ExamQuestions.Add(question);
+            dbContext.AssessmentQuestions.Add(question);
         }
 
         await dbContext.SaveChangesAsync();
     }
 
-    private static Dictionary<(int Unit, int Lesson), string> ParseLessonTitlesFromContents(string[] lines, int contentStart)
+    private static Dictionary<(int Module, int Lesson), string> ParseLessonTitlesFromContents(string[] lines, int contentStart)
     {
-        var titles = new Dictionary<(int Unit, int Lesson), string>();
+        var titles = new Dictionary<(int Module, int Lesson), string>();
         var currentUnitNumber = 0;
         for (var lineIndex = 0; lineIndex < contentStart; lineIndex++)
         {

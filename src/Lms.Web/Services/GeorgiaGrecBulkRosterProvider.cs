@@ -10,8 +10,12 @@ using Microsoft.Extensions.Options;
 
 namespace Lms.Web.Services;
 
-public sealed class GeorgiaGrecBulkRosterProvider(string checkpointRoot) : IBulkRosterProvider, IBulkRosterFileDownloader
+public sealed class GeorgiaGrecBulkRosterProvider(string checkpointRoot)
+    : IBulkRosterProvider, IBulkRosterFileDownloader, IBulkRosterCheckpointProvider
 {
+    public BulkRosterResumePolicy ResumePolicy => new(
+        TimeSpan.FromHours(72), true,
+        "Recent completed queries are reused only after their scopes are rechecked and capped partitions remain explicit gaps.");
     public bool SupportsDownload => true;
     public TimeSpan DownloadTimeout => TimeSpan.FromHours(24);
     public string State => GeorgiaGrecRosterImportService.State;
@@ -56,16 +60,25 @@ public sealed class GeorgiaGrecBulkRosterProvider(string checkpointRoot) : IBulk
         Directory.CreateDirectory(session);
         var evidence = new List<GeorgiaRosterEvidence>();
         var identities = new HashSet<string>(StringComparer.Ordinal);
+        var currentIndex = new Dictionary<string, string>(StringComparer.Ordinal);
+        var previousIndex = await ScrapingCollectorKit.LoadListingIndexAsync(
+            checkpointRoot, "georgia-roster", ct);
         var timer = Stopwatch.StartNew();
         long received = 0;
         long retained = 0;
         var freshRequests = 0;
+        using var checkpointIndex = new CollectorCheckpointIndex(checkpointRoot,
+            message => recordProgress($"Georgia: {message}", identities.Count, null));
         var initial = await RequestAsync(client, null, ct, recordProgress);
         var token = Token(initial);
         foreach (var kind in new[] { "RE-PR", "Company" })
         {
             var pending = new Stack<string>();
             var scopeQueryCount = 0;
+            var reused = 0;
+            var heartbeat = new ProgressHeartbeat();
+            var scopeName = kind == "RE-PR" ? "Individuals" : "Firms";
+            recordProgress($"Georgia {scopeName}: starting listing checkpoint walk", identities.Count, null);
             for (var root = 99; root >= 10; root--)
                 pending.Push(root.ToString(System.Globalization.CultureInfo.InvariantCulture));
             while (pending.TryPop(out var prefix))
@@ -82,7 +95,7 @@ public sealed class GeorgiaGrecBulkRosterProvider(string checkpointRoot) : IBulk
                     if (new FileInfo(checkpoint).Length > 8 * 1024 * 1024)
                         throw new InvalidDataException("Georgia checkpoint exceeds its size limit.");
                     query = JsonSerializer.Deserialize<GeorgiaRosterQuery>(
-                        await File.ReadAllBytesAsync(checkpoint, ct), GeorgiaGrecRosterImportService.JsonOptions)
+                        await checkpointIndex.ReadAsync(checkpoint, ct), GeorgiaGrecRosterImportService.JsonOptions)
                         ?? throw new InvalidDataException("Missing Georgia checkpoint.");
                     if (query.Kind != kind || query.Prefix != prefix)
                         throw new InvalidDataException("Georgia checkpoint query identity differs.");
@@ -107,36 +120,47 @@ public sealed class GeorgiaGrecBulkRosterProvider(string checkpointRoot) : IBulk
                     var bytes = Encoding.UTF8.GetBytes(html);
                     query = new(kind, prefix, DateTime.UtcNow, html, Convert.ToHexString(SHA256.HashData(bytes)), bytes.Length);
                     ValidateQuery(query);
-                    await File.WriteAllBytesAsync(checkpoint + ".tmp",
-                        JsonSerializer.SerializeToUtf8Bytes(query, GeorgiaGrecRosterImportService.JsonOptions), ct);
-                    File.Move(checkpoint + ".tmp", checkpoint, true);
+                    await ScrapingCollectorKit.SaveJsonAsync(checkpoint, query, ct,
+                        GeorgiaGrecRosterImportService.JsonOptions);
                     received += bytes.Length;
                     freshRequests++;
                     await Task.Delay(TimeSpan.FromMilliseconds(250), ct);
                 }
                 var rows = GeorgiaGrecRosterImportService.Parse(kind, prefix, query.Html);
-                foreach (var row in rows) identities.Add(kind + ":" + row.Fields[kind == "RE-PR" ? 1 : 2]);
+                foreach (var row in rows)
+                {
+                    var identity = kind + ":" + row.Fields[kind == "RE-PR" ? 1 : 2];
+                    identities.Add(identity);
+                    currentIndex[identity] = ScrapingCollectorKit.ListingFingerprint(
+                        row, GeorgiaGrecRosterImportService.JsonOptions);
+                }
                 retained += query.Bytes;
                 if (retained > 8L * 1024 * 1024 * 1024)
                     throw new InvalidDataException("Georgia expanded response evidence exceeds 8 GiB; checkpoints retained.");
                 evidence.Add(new(kind, prefix, query.RetrievedAtUtc, $"queries/{kind}-{prefix}.html",
                     query.Sha256, query.Bytes));
                 scopeQueryCount++;
+                if (cached) reused++;
                 if (rows.Length == 50)
                 {
                     if (prefix.Length >= 8)
                         throw new InvalidDataException("Georgia terminal prefix remains truncated; capture cannot publish.");
                     foreach (var digit in "9876543210") pending.Push(prefix + digit);
                 }
-                var rate = freshRequests == 0 ? "" : $"; {timer.Elapsed.TotalSeconds / freshRequests:F2}s/new query";
-                progress(received, null);
-                var scopeName = kind == "RE-PR" ? "Individuals" : "Firms";
-                recordProgress($"{scopeName}: lookup page {scopeQueryCount:N0} complete (prefix {prefix}); "
-                    + $"{pending.Count:N0} prefixes queued; total pages unknown until traversal completes. "
-                    + $"{identities.Count:N0} unique credentials observed{rate}.",
-                    identities.Count, null);
+                if (heartbeat.Due() || pending.Count == 0)
+                {
+                    if (received > 0) progress(received, null);
+                    var rate = freshRequests == 0 ? "" : $"; {timer.Elapsed.TotalSeconds / freshRequests:F2}s/new query";
+                    recordProgress($"{scopeName}: lookup page {scopeQueryCount:N0} complete (prefix {prefix}); "
+                        + $"{pending.Count:N0} prefixes queued; total pages unknown until traversal completes. "
+                        + $"{reused:N0} checkpoints reused; "
+                        + $"{identities.Count:N0} unique credentials observed{rate}.", identities.Count, null);
+                }
             }
         }
+        var delta = ScrapingCollectorKit.CompareListingIndexes(previousIndex, currentIndex);
+        recordProgress($"Georgia update complete; {delta.Added:N0} new, {delta.Changed:N0} changed, "
+            + $"{delta.Unchanged:N0} unchanged, {delta.Removed:N0} removed", identities.Count, identities.Count);
         var temporaryPath = path + ".tmp";
         recordProgress($"All {evidence.Count:N0} lookup pages captured; compressing verified response evidence.",
             identities.Count, null);
@@ -179,6 +203,8 @@ public sealed class GeorgiaGrecBulkRosterProvider(string checkpointRoot) : IBulk
         }
         await File.WriteAllTextAsync(Path.Combine(session, "complete.json"),
             JsonSerializer.Serialize(new { completedAtUtc = DateTime.UtcNow }), ct);
+        await ScrapingCollectorKit.SaveListingIndexAsync(
+            checkpointRoot, "georgia-roster", currentIndex, ct);
         return new(new FileInfo(path).Length, null, null);
     }
 

@@ -6,8 +6,12 @@ using Lms.Application.Services;
 
 namespace Lms.Web.Services;
 
-public sealed class SouthDakotaSdrecBulkRosterProvider(string? firmCheckpointRoot) : IBulkRosterProvider, IBulkRosterFileDownloader
+public sealed class SouthDakotaSdrecBulkRosterProvider(string? firmCheckpointRoot)
+    : IBulkRosterProvider, IBulkRosterFileDownloader, IBulkRosterCheckpointProvider
 {
+    public BulkRosterResumePolicy ResumePolicy => new(
+        TimeSpan.FromHours(24), true,
+        "Completed cities are resumed for 24 hours only after the official city sequence and saved evidence are revalidated.");
     private static readonly TimeSpan RegexTimeout = TimeSpan.FromSeconds(2);
     public string State => SouthDakotaSdrecBulkImportService.State;
     public string ArchiveFolder => "south-dakota-sdrec-bulk";

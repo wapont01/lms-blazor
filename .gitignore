@@ -77,3 +77,7 @@ playwright-report/
 # OS files
 .DS_Store
 Thumbs.db
+
+# Collector runtime state
+src/Lms.Web/App_Data/campaign-detail-gaps/
+src/Lms.Web/App_Data/collection-control-*.json

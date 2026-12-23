@@ -10,8 +10,12 @@ using Microsoft.Extensions.Options;
 
 namespace Lms.Web.Services;
 
-public sealed class NewMexicoRldBulkRosterProvider(string? checkpointRoot = null) : IBulkRosterProvider, IBulkRosterFileDownloader
+public sealed class NewMexicoRldBulkRosterProvider(string? checkpointRoot = null)
+    : IBulkRosterProvider, IBulkRosterFileDownloader, IBulkRosterCheckpointProvider
 {
+    public BulkRosterResumePolicy ResumePolicy => new(
+        TimeSpan.FromHours(24), true,
+        "Saved categories are accepted for 24 hours only after live result revalidation.");
     private const string Endpoint = "https://nmrldlpi.my.site.com/bcd/s/sfsites/aura";
     private sealed record CategoryCheckpoint(string Category, long Bytes, string Sha256, DateTime RetrievedAtUtc);
     public string State => NewMexicoRldCapture.State;
@@ -153,9 +157,8 @@ public sealed class NewMexicoRldBulkRosterProvider(string? checkpointRoot = null
                         var checkpoint = new CategoryCheckpoint(category, first.Length,
                             Convert.ToHexString(SHA256.HashData(first)), DateTime.UtcNow);
                         await File.WriteAllBytesAsync(checkpointFile + ".tmp", first, ct);
-                        File.Move(checkpointFile + ".tmp", checkpointFile, true);
-                        await File.WriteAllTextAsync(metadataFile + ".tmp", JsonSerializer.Serialize(checkpoint), ct);
-                        File.Move(metadataFile + ".tmp", metadataFile, true);
+                        await ScrapingCollectorKit.ReplaceAtomicallyAsync(checkpointFile + ".tmp", checkpointFile, ct);
+                        await ScrapingCollectorKit.SaveJsonAsync(metadataFile, checkpoint, ct);
                     }
                     recordProgress($"{licenseType}: repeated query verified", count, null);
                 }

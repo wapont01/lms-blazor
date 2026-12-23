@@ -1,0 +1,549 @@
+@page "/admin/collection-control-center"
+@attribute [Authorize(Roles = "Admin")]
+@implements IAsyncDisposable
+@using Lms.Web.Services
+@using Lms.Web.Components.Shared.Admin
+@inject CollectionControlCenterService Dashboard
+@inject ILogger<AdminCollectionControlCenter> Logger
+
+<PageTitle>Collection Control Center</PageTitle>
+
+<div class="collection-control-center">
+    <header>
+        <div>
+            <h1>Collection control center</h1>
+            <p class="muted-text">Monitor and coordinate parallel roster acquisition without interrupting saved checkpoints.</p>
+        </div>
+        <div class="header-actions">
+            <label>
+                <span class="visually-hidden">Filter collector states</span>
+                <select @bind="_filter">
+                    <option value="">All states</option>
+                    @foreach (var state in Rows.Select(row => row.State).Order())
+                    {
+                        <option value="@state">@state</option>
+                    }
+                </select>
+            </label>
+            <label class="search">
+                <span class="visually-hidden">Search collectors</span>
+                <input type="search" placeholder="Search state or phase" @bind="_search" @bind:event="oninput" />
+            </label>
+        </div>
+    </header>
+
+    <section class="collector-filters" aria-label="Collector characteristic filters">
+        <span class="filter-heading">Collector groups</span>
+        <div role="group" aria-label="Worker type">
+            @foreach (var workerType in WorkerTypes)
+            {
+                <label class="filter-chip">
+                    <input type="checkbox" checked="@_workerFilters.Contains(workerType)"
+                           @onchange="args => ToggleWorkerFilter(workerType, args.Value is true)" />
+                    <span>@workerType</span>
+                </label>
+            }
+        </div>
+        <div role="group" aria-label="Collector recovery characteristics">
+            <label class="filter-chip">
+                <input type="checkbox" checked="@_verificationFilter"
+                       @onchange="args => _verificationFilter = args.Value is true" />
+                <span>CAPTCHA / verification (@Rows.Count(row => row.HumanVerification is not null))</span>
+            </label>
+            <label class="filter-chip rotation-filter">
+                <input type="checkbox" checked="@_ipRotationFilter"
+                       @onchange="args => _ipRotationFilter = args.Value is true" />
+                <span>IP rotation · exclusive</span>
+            </label>
+        </div>
+        <button type="button" class="link-btn" disabled="@(!HasCharacteristicFilters)"
+                @onclick="ClearCharacteristicFilters">Clear groups</button>
+        <span class="filter-summary">@FilteredRows.Count() of @Rows.Count collectors</span>
+    </section>
+
+    <section class="summary-strip" aria-label="Collection summary">
+        <div><span>Running</span><strong>@Rows.Count(IsRunning)</strong></div>
+        <div><span>Queued</span><strong>@(_snapshot?.Queue.Count ?? 0)</strong></div>
+        <div><span>Records observed</span><strong>@Rows.Where(IsRunning).Sum(row => row.CurrentRows).ToString("N0")</strong></div>
+        <div><span>Rate / hour</span><strong>@Rate(Rows.Where(IsRunning).Sum(row => row.RecordsPerHour ?? 0))</strong></div>
+        <div><span>Recoveries</span><strong>@Rows.Where(IsRunning).Sum(row => row.Status.RecoveryCount).ToString("N0")</strong></div>
+        <div><span>Deferred</span><strong>@Rows.Where(IsRunning).Sum(row => row.Status.DeferredCount).ToString("N0")</strong></div>
+        <div><span>Needs review</span><strong>@Rows.Count(row => row.Category == "Needs review")</strong></div>
+        <div><span>Free disk</span><strong>@Bytes(_snapshot?.FreeSpaceBytes)</strong></div>
+    </section>
+
+    @if (_snapshot?.Warning is { Length: > 0 })
+    {
+        <p class="auth-error" role="alert">@_snapshot.Warning</p>
+    }
+    @if (_error is not null)
+    {
+        <p class="auth-error" role="alert">@_error</p>
+    }
+
+    @if (_snapshot?.Recommendations.Count > 0)
+    {
+        <details class="schedule-recommendations">
+            <summary>Scheduling evidence <span>@_snapshot.Recommendations.Count collectors</span></summary>
+            <div>
+                @foreach (var recommendation in _snapshot.Recommendations)
+                {
+                    <article>
+                        <strong>@recommendation.State</strong>
+                        <span class="@(recommendation.Strategy == "Solo" ? "solo" : "parallel")">
+                            @recommendation.Strategy
+                        </span>
+                        <small>
+                            @recommendation.Reason · @recommendation.EvidenceRuns runs
+                            · @Rate(recommendation.RecordsPerHour ?? 0)
+                            · @recommendation.RecoveryRate.ToString("P2") recovery
+                            · @recommendation.DeferRate.ToString("P2") deferred
+                        </small>
+                    </article>
+                }
+            </div>
+        </details>
+    }
+
+    <section class="bulk-toolbar" aria-label="Bulk collector actions">
+        <div>
+            <strong>@_selected.Count selected</strong>
+            <span>Power: @_snapshot?.Power.PowerSource · @_snapshot?.Power.ProtectedCollections protected</span>
+            @if (_snapshot?.Power.Error is not null)
+            {
+                <span class="warning">@_snapshot.Power.Error</span>
+            }
+        </div>
+        <div>
+            <button type="button" class="secondary-btn" disabled="@(_selected.Count == 0 || _busy)"
+                    @onclick="QueueSelectedAsync">Queue selected</button>
+            <button type="button" class="danger-btn" disabled="@(_selected.Count == 0 || _busy)"
+                    @onclick="CancelSelectedAsync">Cancel selected</button>
+            <button type="button" class="link-btn" @onclick="SelectAvailable">Select filtered available</button>
+            <button type="button" class="link-btn" disabled="@(_selected.Count == 0)"
+                    @onclick="DeselectFiltered">Deselect filtered</button>
+            <button type="button" class="link-btn" disabled="@(_selected.Count == 0)" @onclick="ClearSelection">Clear</button>
+        </div>
+    </section>
+
+    <section class="isolation-toolbar" aria-label="Collector scheduling boundaries">
+        <label>
+            <input type="checkbox" checked="@(_snapshot?.IpRotationIsolationEnabled ?? true)"
+                   disabled="@_busy"
+                   @onchange="args => SetIpRotationIsolationAsync(args.Value is true)" />
+            <span>
+                <strong>Isolate IP-rotation collectors</strong>
+                PA and NJ run alone so an egress-IP change cannot disrupt another active collector.
+                Deselect to override the boundary.
+            </span>
+        </label>
+        <span class="@((_snapshot?.IpRotationIsolationEnabled ?? true) ? "isolation-on" : "isolation-off")">
+            @((_snapshot?.IpRotationIsolationEnabled ?? true) ? "Isolation on" : "Override active")
+        </span>
+    </section>
+
+    <section aria-label="Running collectors">
+        <div class="section-heading">
+            <h2>Running now</h2>
+            <span>@Rows.Count(IsRunning)</span>
+        </div>
+        @if (FilteredRows.Any(IsRunning))
+        {
+            <div class="collector-grid">
+                @foreach (var row in FilteredRows.Where(IsRunning).OrderBy(row => row.State))
+                {
+                    <AdminCollectorCard Row="row" Selected="_selected.Contains(row.State)"
+                                        Busy="_busy" SelectedChanged="value => SetSelected(row.State, value)"
+                                        Cancelled="() => CancelAsync(row.State)" />
+                }
+            </div>
+        }
+        else
+        {
+            <p class="empty-state" role="status">No collectors match the current running filter.</p>
+        }
+    </section>
+
+    <section aria-label="Queued collectors">
+        <div class="section-heading">
+            <h2>Queue</h2>
+            <span>@FilteredQueue.Count()</span>
+        </div>
+        @if (FilteredQueue.Any())
+        {
+            <div class="queue-list">
+                @foreach (var item in FilteredQueue)
+                {
+                    var index = _snapshot!.Queue.Select((queueItem, position) => new { queueItem, position })
+                        .First(match => match.queueItem.State == item.State).position;
+                    <article class="queue-row" @key="item.State">
+                        <strong>#@(index + 1)</strong>
+                        <div>
+                            <strong>@item.State</strong>
+                            <span>@WorkerType(item.State) · @WorkerDescription(item.State)</span>
+                            <span class="collector-groups">@CollectorGroups(item.State)</span>
+                            <span>Queued by @item.RequestedBy</span>
+                        </div>
+                        <span>@Utc(item.QueuedAtUtc)</span>
+                        <div class="row-actions">
+                            <button type="button" class="link-btn" disabled="@(index == 0 || _busy)"
+                                    aria-label="@($"Move {item.State} up")" @onclick="() => MoveAsync(item.State, index)">Up</button>
+                            <button type="button" class="link-btn" disabled="@(index == _snapshot.Queue.Count - 1 || _busy)"
+                                    aria-label="@($"Move {item.State} down")" @onclick="() => MoveAsync(item.State, index + 2)">Down</button>
+                            <button type="button" class="link-btn" @onclick="() => RemoveAsync(item.State)">Remove</button>
+                        </div>
+                    </article>
+                }
+            </div>
+        }
+        else
+        {
+            <p class="empty-state">No collectors are queued.</p>
+        }
+    </section>
+
+    <section aria-label="Collectors needing attention">
+        <div class="section-heading">
+            <h2>Needs attention</h2>
+            <span>@Rows.Count(row => row.Category is "Needs review" or "Needs attention")</span>
+        </div>
+        <div class="attention-list">
+            @foreach (var row in FilteredRows.Where(row => row.Category is "Needs review" or "Needs attention")
+                .OrderBy(row => row.State, StringComparer.OrdinalIgnoreCase))
+            {
+                <article class="attention-row" @key="row.State">
+                    <div>
+                        <strong>@row.State</strong>
+                        <span class="status-pill @(row.Category == "Needs review" ? "review" : "failed")">@row.Status.State</span>
+                    </div>
+                    <span>@(row.Status.ReviewMessage ?? row.Status.Error ?? row.Status.CurrentProgress)</span>
+                    <div class="row-actions">
+                        @if (row.SupportsDownload)
+                        {
+                            <button type="button" class="secondary-btn" disabled="@_busy"
+                                    @onclick="() => QueueAsync(row.State)">Retry / Queue</button>
+                        }
+                        <a href="@($"/admin/regulatory-statistics?state={Uri.EscapeDataString(row.State)}")">Open</a>
+                    </div>
+                </article>
+            }
+        </div>
+    </section>
+
+    <section aria-label="Available collectors">
+        <div class="section-heading available-heading">
+            <div>
+                <h2>Ready to collect</h2>
+                <p>Choose a state to queue, or select several for a parallel batch.</p>
+            </div>
+            <span>@FilteredRows.Count(row => !IsRunning(row))</span>
+        </div>
+        <div class="available-grid">
+                @foreach (var row in FilteredRows.Where(row => !IsRunning(row)).OrderBy(row => row.State))
+                {
+                    var queued = row.QueuePosition is not null;
+                    <article class="available-card @(row.Category == "Needs attention" ? "needs-attention" : "")" @key="row.State">
+                        <div class="available-card-heading">
+                            <input type="checkbox" checked="@_selected.Contains(row.State)"
+                                   aria-label="@($"Select {row.State}")"
+                                   @onchange="args => SetSelected(row.State, args.Value is true)" />
+                            <div>
+                                <h3>@row.State</h3>
+                                <span class="available-status">@row.Status.State</span>
+                            </div>
+                        </div>
+                        <div class="available-card-meta">
+                            <span class="worker-type">@row.CollectorType</span>
+                            <span>@(row.SupportsDownload ? "Auto Collect available" : "Import required")</span>
+                        </div>
+                        <p class="collector-description">@row.CollectorDescription</p>
+                        <div class="collector-groups">
+                            @if (row.HumanVerification is not null)
+                            {
+                                <span>CAPTCHA / verification</span>
+                            }
+                            @if (row.IpRotationSensitive)
+                            {
+                                <span class="exclusive-egress">IP rotation · exclusive</span>
+                            }
+                        </div>
+                        @if (row.HumanVerification is not null)
+                        {
+                            <div class="verification-policy">
+                                <strong class="@(row.HumanVerificationRequired ? "verification-warning" : null)">
+                                    @(row.VerificationPhase ?? "Human verification policy")
+                                </strong>
+                                @if (row.VerificationWait is not null)
+                                {
+                                    <span><b>Waiting:</b> @Duration(row.VerificationWait.Value)</span>
+                                }
+                                <span>@row.HumanVerification.Trigger</span>
+                                <span><b>Wait:</b> @row.HumanVerification.WaitPolicy</span>
+                                <span><b>Resume:</b> @row.HumanVerification.ResumePolicy</span>
+                            </div>
+                        }
+                        <dl class="available-metrics">
+                            <div>
+                                <dt>Records</dt>
+                                <dd>@row.CurrentRows.ToString("N0")</dd>
+                            </div>
+                            <div>
+                                <dt>Last run</dt>
+                                <dd>@(row.Status.FinishedAtUtc?.ToString("MMM d, yyyy") ?? "Not collected")</dd>
+                            </div>
+                        </dl>
+                        @if (!string.IsNullOrWhiteSpace(row.Status.Error) || !string.IsNullOrWhiteSpace(row.Status.ReviewMessage))
+                        {
+                            <p class="available-note">@(row.Status.ReviewMessage ?? row.Status.Error)</p>
+                        }
+                        <div class="available-actions">
+                            @if (row.SupportsDownload && row.QueuePosition is null)
+                            {
+                                <button type="button" class="primary-btn" disabled="@_busy"
+                                        @onclick="() => QueueAsync(row.State)">
+                                    @(row.Status.State is "Interrupted" or "Failed" or "Cancelled" ? "Resume" : "Queue")
+                                </button>
+                            }
+                            else if (queued)
+                            {
+                                <span class="queue-position">Queue #@row.QueuePosition</span>
+                            }
+                            <a href="@($"/admin/regulatory-statistics?state={Uri.EscapeDataString(row.State)}")">Open</a>
+                        </div>
+                    </article>
+                }
+        </div>
+    </section>
+
+    <section aria-label="Recent collection history">
+        <div class="section-heading">
+            <h2>Recent runs</h2>
+            <span>@(_snapshot?.History.Count ?? 0)</span>
+        </div>
+        <div class="history-list">
+            @foreach (var run in _snapshot?.History.Take(20) ?? [])
+            {
+                <article class="history-row">
+                    <strong>@run.State</strong>
+                    <span>@run.Outcome</span>
+                    <span>@Duration(run.FinishedAtUtc - run.StartedAtUtc)</span>
+                    <span>@run.Records.ToString("N0") records</span>
+                    <span>@run.Recoveries recoveries · @run.DeferredDetails deferred</span>
+                    <span>@Utc(run.FinishedAtUtc)</span>
+                    <details class="run-diagnostics">
+                        <summary>Error and recovery breakdown</summary>
+                        @if (run.Diagnostics is { } diagnostics)
+                        {
+                            <div><strong>Reported errors:</strong> @FormatDiagnostics(diagnostics.Errors)</div>
+                            <div><strong>Reported recovery actions:</strong> @FormatDiagnostics(diagnostics.Recoveries)</div>
+                        }
+                        else
+                        {
+                            <div>No breakdown was recorded for this run.</div>
+                        }
+                    </details>
+                </article>
+            }
+        </div>
+    </section>
+</div>
+
+@code {
+    private static string FormatDiagnostics(IReadOnlyDictionary<string, int> counts) =>
+        counts.Count == 0 ? "None recorded" : string.Join(" · ", counts
+            .OrderByDescending(entry => entry.Value)
+            .ThenBy(entry => entry.Key, StringComparer.Ordinal)
+            .Select(entry => $"{entry.Key}: {entry.Value:N0}"));
+
+    private readonly CancellationTokenSource _stop = new();
+    private CollectionControlCenterSnapshot? _snapshot;
+    private readonly HashSet<string> _selected = new(StringComparer.OrdinalIgnoreCase);
+    private Task? _polling;
+    private string? _error;
+    private string? _filter = "";
+    private string? _search = "";
+    private bool _busy;
+    private bool _verificationFilter;
+    private bool _ipRotationFilter;
+    private readonly HashSet<string> _workerFilters = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly string[] WorkerTypes =
+    [
+        "Headed browser collector",
+        "HTTP / API collector",
+        "Official file download",
+        "Manual file import"
+    ];
+
+    private IReadOnlyList<CollectionControlCenterRow> Rows => _snapshot?.Rows ?? [];
+    private bool HasCharacteristicFilters =>
+        _workerFilters.Count > 0 || _verificationFilter || _ipRotationFilter;
+    private string WorkerType(string state) =>
+        Rows.FirstOrDefault(row => row.State == state)?.CollectorType ?? "Collector";
+    private string WorkerDescription(string state) =>
+        Rows.FirstOrDefault(row => row.State == state)?.CollectorDescription
+        ?? "Runs the configured roster acquisition workflow.";
+    private string CollectorGroups(string state)
+    {
+        var row = Rows.FirstOrDefault(candidate => candidate.State == state);
+        if (row is null) return "";
+        var groups = new List<string>();
+        if (row.HumanVerification is not null) groups.Add("CAPTCHA / verification");
+        if (row.IpRotationSensitive) groups.Add("IP rotation · exclusive");
+        return string.Join(" · ", groups);
+    }
+    private IEnumerable<CollectionControlCenterRow> FilteredRows => Rows
+        .Where(MatchesFilter);
+    private IEnumerable<CollectionQueueItem> FilteredQueue =>
+        _snapshot?.Queue.Where(item =>
+            Rows.FirstOrDefault(row => row.State == item.State) is { } row && MatchesFilter(row)) ?? [];
+
+    protected override async Task OnInitializedAsync()
+    {
+        Dashboard.Changed += OnDashboardChangedAsync;
+        await RefreshAsync();
+        _polling = PollAsync();
+    }
+
+    private async Task PollAsync()
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(5));
+        while (await timer.WaitForNextTickAsync(_stop.Token))
+            await RefreshAsync();
+    }
+
+    private async Task RefreshAsync()
+    {
+        try
+        {
+            _snapshot = await Dashboard.RefreshAsync(_stop.Token);
+            _error = null;
+            await InvokeAsync(StateHasChanged);
+        }
+        catch (OperationCanceledException) when (_stop.IsCancellationRequested) { }
+        catch (Exception exception)
+        {
+            Logger.LogError(exception, "Could not refresh collection control center.");
+            _error = exception.Message;
+        }
+    }
+
+    private Task OnDashboardChangedAsync(CollectionControlCenterSnapshot snapshot)
+    {
+        _snapshot = snapshot;
+        return InvokeAsync(StateHasChanged);
+    }
+
+    private async Task QueueAsync(string state)
+    {
+        await RunBusyAsync(() => Dashboard.QueueAsync(state, "admin", _stop.Token));
+    }
+
+    private async Task QueueSelectedAsync()
+    {
+        var states = _selected.ToArray();
+        await RunBusyAsync(() => Dashboard.QueueManyAsync(states, "admin", _stop.Token));
+        _selected.Clear();
+    }
+
+    private async Task CancelAsync(string state)
+    {
+        await RunBusyAsync(() => Dashboard.CancelAsync(state, _stop.Token));
+    }
+
+    private async Task CancelSelectedAsync()
+    {
+        await RunBusyAsync(() => Dashboard.CancelManyAsync(_selected, _stop.Token));
+        _selected.Clear();
+    }
+
+    private async Task MoveAsync(string state, int position) =>
+        await RunBusyAsync(() => Dashboard.MoveQueuedAsync(state, position, _stop.Token));
+
+    private async Task RemoveAsync(string state) =>
+        await RunBusyAsync(() => Dashboard.RemoveQueuedAsync(state, _stop.Token));
+
+    private async Task SetIpRotationIsolationAsync(bool enabled) =>
+        await RunBusyAsync(() => Dashboard.SetIpRotationIsolationAsync(enabled, _stop.Token));
+
+    private async Task RunBusyAsync(Func<Task> action)
+    {
+        _busy = true;
+        try
+        {
+            await action();
+            await RefreshAsync();
+        }
+        catch (Exception exception) when (exception is IOException or InvalidOperationException or ArgumentException)
+        {
+            Logger.LogError(exception, "Collection dashboard action failed.");
+            _error = exception.Message;
+        }
+        finally { _busy = false; }
+    }
+
+    private void SetSelected(string state, bool selected)
+    {
+        if (selected) _selected.Add(state);
+        else _selected.Remove(state);
+    }
+
+    private void SelectAvailable()
+    {
+        foreach (var row in FilteredRows.Where(row => row.SupportsDownload && !IsRunning(row)
+                     && row.QueuePosition is null))
+            _selected.Add(row.State);
+    }
+
+    private void DeselectFiltered()
+    {
+        foreach (var row in FilteredRows)
+            _selected.Remove(row.State);
+    }
+
+    private bool MatchesFilter(CollectionControlCenterRow row) =>
+        (string.IsNullOrWhiteSpace(_filter) || row.State == _filter)
+        && (string.IsNullOrWhiteSpace(_search)
+            || row.State.Contains(_search, StringComparison.OrdinalIgnoreCase)
+            || (row.Status.CurrentProgress?.Contains(_search, StringComparison.OrdinalIgnoreCase) ?? false))
+        && (_workerFilters.Count == 0 || _workerFilters.Contains(row.CollectorType))
+        && (!_verificationFilter || row.HumanVerification is not null)
+        && (!_ipRotationFilter || row.IpRotationSensitive);
+
+    private void ToggleWorkerFilter(string workerType, bool selected)
+    {
+        if (selected) _workerFilters.Add(workerType);
+        else _workerFilters.Remove(workerType);
+    }
+
+    private void ClearCharacteristicFilters()
+    {
+        _workerFilters.Clear();
+        _verificationFilter = false;
+        _ipRotationFilter = false;
+    }
+
+    private void ClearSelection() => _selected.Clear();
+    private static bool IsRunning(CollectionControlCenterRow row) => row.Category == "Running";
+    private static string Rate(double rate) => rate <= 0 ? "—" : $"{rate:N0}";
+    private static string Bytes(long? bytes) => bytes is null ? "—"
+        : bytes < 1024 ? $"{bytes} B"
+        : bytes < 1024L * 1024 ? $"{bytes / 1024d:N1} KiB"
+        : bytes < 1024L * 1024 * 1024 ? $"{bytes / 1024d / 1024:N1} MiB"
+        : $"{bytes / 1024d / 1024 / 1024:N1} GiB";
+    private static string Utc(DateTime? value) => value?.ToString("yyyy-MM-dd HH:mm 'UTC'") ?? "—";
+    private static string Duration(TimeSpan elapsed) =>
+        $"{(int)elapsed.TotalHours:00}:{elapsed.Minutes:00}:{elapsed.Seconds:00}";
+
+    public async ValueTask DisposeAsync()
+    {
+        Dashboard.Changed -= OnDashboardChangedAsync;
+        await _stop.CancelAsync();
+        if (_polling is not null)
+        {
+            try { await _polling; }
+            catch (OperationCanceledException) { }
+        }
+        _stop.Dispose();
+    }
+
+}

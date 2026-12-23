@@ -15,7 +15,7 @@ public class CourseAuthoringProgressHelperTests
             Description = "",
             Level = "",
             Price = 0m,
-            Units = new List<Unit>()
+            Modules = new List<Module>()
         };
 
         var snapshot = CourseAuthoringProgressHelper.Evaluate(course);
@@ -34,7 +34,7 @@ public class CourseAuthoringProgressHelperTests
             Description = "A practical course",
             Level = "Intermediate",
             Price = 49m,
-            Units = new List<Unit>
+            Modules = new List<Module>
             {
                 new()
                 {

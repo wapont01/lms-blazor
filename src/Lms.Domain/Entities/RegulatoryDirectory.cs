@@ -79,7 +79,7 @@ public class RegulatoryFirm
     [Required, StringLength(200)]
     public string LegalName { get; set; } = string.Empty;
 
-    [StringLength(200)]
+    [StringLength(1000)]
     public string? TradeName { get; set; }
 
     [StringLength(40)]

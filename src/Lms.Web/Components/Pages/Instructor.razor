@@ -1,4 +1,4 @@
-﻿@page "/instructor"
+@page "/instructor"
 @page "/instructor/courses/{CourseId:guid}"
 @page "/instructor/courses/{CourseId:guid}/{Step}"
 @page "/instructor/courses/{CourseId:guid}/{Step}/{SubId:guid}"
@@ -13,7 +13,7 @@
 @using Microsoft.JSInterop
 @inject ICourseService CourseService
 @inject IUserAccountService UserAccountService
-@inject IExamService ExamService
+@inject IAssessmentService AssessmentService
 @inject AuthenticationStateProvider AuthenticationStateProvider
 @inject IJSRuntime JSRuntime
 @inject NavigationManager NavigationManager
@@ -27,11 +27,7 @@
 		<div class="instructor-hero-copy">
 			<a class="course-kicker back-to-library-link" href="/instructor">&larr; Back to course library</a>
 			<h1>@_editingCourse.Title</h1>
-			@if (_editingCourse.IsDevelopmentSample)
-			{
-				<p class="compliance-configuration-warning">Development sample for @_editingCourse.State. Not approved for credit; visible to students only when the development catalog is enabled.</p>
-			}
-			<p class="course-description">Editing course content, unit exams, and the final exam.</p>
+			<p class="course-description">Editing course content, checkpoints, and the final assessment.</p>
 		</div>
 	</div>
 
@@ -51,27 +47,27 @@
 					<div class="lesson-menu-list">
 						@foreach (var step in _editorSteps)
 						{
-							<section class="lesson-menu-unit @(step == _activeEditorStep ? "is-active-unit" : string.Empty)">
-								<a class="menu-unit-toggle" aria-current="@(step == _activeEditorStep ? "page" : null)" href="@BuildEditorUri(_editingCourse.Id, step)">
-									<span class="unit-toggle-label">@GetEditorStepLabel(step)</span>
-									<span class="unit-toggle-icon @(step == _activeEditorStep ? "is-expanded" : string.Empty)" aria-hidden="true">▸</span>
+							<section class="lesson-menu-module @(step == _activeEditorStep ? "is-active-module" : string.Empty)">
+								<a class="menu-module-toggle" aria-current="@(step == _activeEditorStep ? "page" : null)" href="@BuildEditorUri(_editingCourse.Id, step)">
+									<span class="module-toggle-label">@GetEditorStepLabel(step)</span>
+									<span class="module-toggle-icon @(step == _activeEditorStep ? "is-expanded" : string.Empty)" aria-hidden="true">▸</span>
 								</a>
-								@if (step == CourseEditorStep.Units && _editingCourse.Units.Count > 0)
+								@if (step == CourseEditorStep.Modules && _editingCourse.Modules.Count > 0)
 								{
 									<ul>
-										@foreach (var unit in _editingCourse.Units.OrderBy(unit => unit.OrderIndex))
+										@foreach (var module in _editingCourse.Modules.OrderBy(module => module.OrderIndex))
 										{
 											<li>
-												<a class="menu-item-link @(_editingUnit?.Id == unit.Id ? "active-lesson-link" : string.Empty)" href="@BuildEditorUri(_editingCourse.Id, CourseEditorStep.Units, unit.Id)">@unit.OrderIndex. @unit.Title</a>
+												<a class="menu-item-link @(_editingModule?.Id == module.Id ? "active-lesson-link" : string.Empty)" href="@BuildEditorUri(_editingCourse.Id, CourseEditorStep.Modules, module.Id)">@module.OrderIndex. @module.Title</a>
 											</li>
 										}
 									</ul>
 								}
-								@if (step == CourseEditorStep.UnitExams)
+								@if (step == CourseEditorStep.Checkpoints)
 								{
 									<ul>
 										<li>
-											<a class="menu-item-link @(_editingUnitExam?.IsFinal == true ? "active-lesson-link" : string.Empty)" href="@BuildEditorUri(_editingCourse.Id, CourseEditorStep.UnitExams)">Final unit exam @(HasFinalUnitExam() ? "✓" : string.Empty)</a>
+											<a class="menu-item-link @(_editingCheckpoint?.IsFinal == true ? "active-lesson-link" : string.Empty)" href="@BuildEditorUri(_editingCourse.Id, CourseEditorStep.Checkpoints)">Final checkpoint @(HasFinalCheckpoint() ? "✓" : string.Empty)</a>
 										</li>
 									</ul>
 								}
@@ -88,7 +84,7 @@
 						</div>
 						<div class="summary-chip">
 							<span class="summary-label">Units</span>
-							<strong>@_editingCourse.Units.Count</strong>
+							<strong>@_editingCourse.Modules.Count</strong>
 						</div>
 						<div class="summary-chip">
 							<span class="summary-label">Readiness</span>
@@ -98,55 +94,6 @@
 							<span class="summary-label">Review status</span>
 							<strong>@_editingCourse.ReviewStatus</strong>
 						</div>
-					</section>
-					<section class="card course-reading-analysis">
-						<div class="course-actions">
-							<div>
-								<h2>Course content analysis</h2>
-								<p class="muted-text">Estimate text reading time across lesson content before submitting the course for review.</p>
-							</div>
-							<button type="button" @onclick="AnalyzeCourseReadingTime">
-								@(_courseReadingTimeAnalysis is null ? "Analyze course" : "Refresh analysis")
-							</button>
-						</div>
-						@if (_courseReadingTimeAnalysis is not null)
-						{
-							<div class="course-reading-analysis-results" role="status">
-								<h3>Text reading estimate: @CourseReadingTimeEstimator.FormatEstimate(_courseReadingTimeAnalysis.TotalWordCount)</h3>
-								<p>@_courseReadingTimeAnalysis.TotalWordCount.ToString("N0") words at @CourseReadingTimeEstimator.WordsPerMinute WPM across @_courseReadingTimeAnalysis.Lessons.Count lessons.</p>
-								@if (_courseReadingTimeAnalysis.Lessons.Count > 0)
-								{
-									<div class="course-reading-analysis-table-wrap">
-										<table class="simple-table">
-											<thead>
-												<tr>
-													<th>Unit</th>
-													<th>Lesson</th>
-													<th>Words</th>
-													<th>Reading estimate</th>
-												</tr>
-											</thead>
-											<tbody>
-												@foreach (var lessonEstimate in _courseReadingTimeAnalysis.Lessons)
-												{
-													<tr>
-														<td>@lessonEstimate.UnitTitle</td>
-														<td>@lessonEstimate.LessonTitle</td>
-														<td>@lessonEstimate.WordCount.ToString("N0")</td>
-														<td>@CourseReadingTimeEstimator.FormatEstimate(lessonEstimate.WordCount)</td>
-													</tr>
-												}
-											</tbody>
-										</table>
-									</div>
-								}
-								else
-								{
-									<p>No lessons are available to analyze yet.</p>
-								}
-								<p class="muted-text">This estimate uses lesson text only at 255 words per minute. It excludes media, activities, and exams and does not verify instructional time or determine regulatory approval. Run the analysis again after editing course content.</p>
-							</div>
-						}
 					</section>
 
 					@if (readiness.Items.Any(item => !item.IsComplete))
@@ -200,7 +147,7 @@
 								<InputNumber @bind-Value="_editingCourse.Price" />
 								<ValidationMessage For="() => _editingCourse.Price" />
 							</div>
-							@if (_isAdmin && !_editingCourse.IsDevelopmentSample)
+							@if (_isAdmin)
 							{
 								<div class="form-field checkbox-field">
 									<label>
@@ -229,7 +176,7 @@
 
 						<hr />
 						<h3>Import course structure</h3>
-						<p class="muted-text">Use a .txt file or paste content with [unit], [lesson], [unit exam], [option], and [exam] markers. Lesson duration and required flags are optional and default when omitted. Unit Exam metadata supports title, prompt, description, unit, and isfinal. Exam blocks support title, unit, and passpercent; each [question] block can include optionA/B/C/D, correct, and feedback.</p>
+						<p class="muted-text">Use a .txt file or paste content with [unit], [lesson], [checkpoint], [option], and [assessment] markers. Lesson duration and required flags are optional and default when omitted. Checkpoint metadata supports title, prompt, description, unit, and isfinal. Assessment blocks support title, unit, and passpercent; each [question] block can include optionA/B/C/D, correct, and feedback.</p>
 						<div class="form-field">
 							<label>Upload a text file</label>
 							<InputFile OnChange="HandleImportFileSelection" accept=".txt,text/plain" />
@@ -247,7 +194,7 @@
 						<div class="course-actions editor-step-actions">
 							<button type="submit">Save changes</button>
 							<button type="button" @onclick="@(() => NavigationManager.NavigateTo("/instructor"))">Cancel</button>
-							@if (!_isAdmin && !_editingCourse.IsDevelopmentSample && CanSubmitForReview(_editingCourse))
+							@if (!_isAdmin && CanSubmitForReview(_editingCourse))
 							{
 								<button type="button" @onclick="SubmitCourseForReviewAsync">Submit for review</button>
 							}
@@ -259,59 +206,59 @@
 						}
 					</EditForm>
 				}
-				else if (_activeEditorStep == CourseEditorStep.Units)
+				else if (_activeEditorStep == CourseEditorStep.Modules)
 				{
 					<div class="form-field">
 						<label>New unit title</label>
-						<InputText @bind-Value="_newUnitTitle" />
+						<InputText @bind-Value="_newModuleTitle" />
 					</div>
-					<button type="button" @onclick="AddUnitAsync">Add unit</button>
+					<button type="button" @onclick="AddModuleAsync">Add unit</button>
 
-					@if (_editingCourse.Units.Count == 0)
+					@if (_editingCourse.Modules.Count == 0)
 					{
 						<p class="muted-text">No units yet.</p>
 					}
 					else
 					{
 						<div class="course-list">
-							@foreach (var unit in _editingCourse.Units.OrderBy(unit => unit.OrderIndex))
+							@foreach (var module in _editingCourse.Modules.OrderBy(module => module.OrderIndex))
 							{
 								<article class="course-item">
 									<div>
-										<h3>@unit.OrderIndex. @unit.Title</h3>
-										<p>@unit.Lessons.Count lessons</p>
-										<p class="muted-text">@GetUnitExamSummary(unit.Id)</p>
+										<h3>@module.OrderIndex. @module.Title</h3>
+										<p>@module.Lessons.Count lessons</p>
+										<p class="muted-text">@GetModuleCheckpointSummary(module.Id)</p>
 									</div>
 									<div class="course-actions">
-										<button type="button" @onclick="() => NavigationManager.NavigateTo(BuildEditorUri(_editingCourse.Id, CourseEditorStep.Units, unit.Id))">Edit unit</button>
-										<button type="button" @onclick="() => NavigationManager.NavigateTo(BuildEditorUri(_editingCourse.Id, CourseEditorStep.UnitExams, unit.Id))">@(HasUnitExam(unit.Id) ? "Edit unit exam" : "Add unit exam")</button>
+										<button type="button" @onclick="() => NavigationManager.NavigateTo(BuildEditorUri(_editingCourse.Id, CourseEditorStep.Modules, module.Id))">Edit unit</button>
+										<button type="button" @onclick="() => NavigationManager.NavigateTo(BuildEditorUri(_editingCourse.Id, CourseEditorStep.Checkpoints, module.Id))">@(HasModuleCheckpoint(module.Id) ? "Edit checkpoint" : "Add checkpoint")</button>
 									</div>
 								</article>
 							}
 						</div>
 					}
 
-					@if (_editingUnit is not null)
+					@if (_editingModule is not null)
 					{
 						<hr />
 						<h3>Edit unit</h3>
-						<EditForm Model="_editingUnit" OnValidSubmit="SaveUnitAsync">
+						<EditForm Model="_editingModule" OnValidSubmit="SaveModuleAsync">
 							<DataAnnotationsValidator />
 							<ValidationSummary />
 							<div class="form-field">
 								<label>Title</label>
-								<InputText @bind-Value="_editingUnit.Title" />
+								<InputText @bind-Value="_editingModule.Title" />
 							</div>
 							<div class="course-actions">
 								<button type="submit">Save unit</button>
-								<button type="button" @onclick="@(() => NavigationManager.NavigateTo(BuildEditorUri(_editingCourse.Id, CourseEditorStep.Units)))">Cancel</button>
+								<button type="button" @onclick="@(() => NavigationManager.NavigateTo(BuildEditorUri(_editingCourse.Id, CourseEditorStep.Modules)))">Cancel</button>
 							</div>
 						</EditForm>
 					}
 
 					<hr />
 					<h3>Lessons</h3>
-					@if (_editingUnit is null)
+					@if (_editingModule is null)
 					{
 						<p>Select a unit to manage its lessons.</p>
 					}
@@ -319,11 +266,11 @@
 					{
 						<div class="form-field">
 							<label>New lesson title</label>
-							<InputText @bind-Value="_newLessonTitle" @bind-Value:after="InvalidateCourseReadingAnalysis" />
+							<InputText @bind-Value="_newLessonTitle" />
 						</div>
 						<div class="form-field">
 							<label>Lesson content</label>
-							<InputTextArea @bind-Value="_newLessonText" @bind-Value:after="InvalidateCourseReadingAnalysis" />
+							<InputTextArea @bind-Value="_newLessonText" />
 						</div>
 						<div class="form-row">
 							<div class="form-field">
@@ -339,14 +286,14 @@
 						</div>
 						<button type="button" @onclick="AddLessonAsync">Add lesson</button>
 
-						@if (_editingUnit.Lessons.Count == 0)
+						@if (_editingModule.Lessons.Count == 0)
 						{
 							<p class="muted-text">No lessons yet.</p>
 						}
 						else
 						{
 							<div class="course-list">
-								@foreach (var lesson in _editingUnit.Lessons.OrderBy(lesson => lesson.OrderIndex))
+								@foreach (var lesson in _editingModule.Lessons.OrderBy(lesson => lesson.OrderIndex))
 								{
 									<article class="course-item">
 										<div>
@@ -369,11 +316,11 @@
 								<ValidationSummary />
 								<div class="form-field">
 									<label>Title</label>
-									<InputText @bind-Value="_editingLesson.Title" @bind-Value:after="InvalidateCourseReadingAnalysis" />
+									<InputText @bind-Value="_editingLesson.Title" />
 								</div>
 								<div class="form-field">
 									<label>Lesson content</label>
-									<InputTextArea @bind-Value="_editingLesson.TextContent" @bind-Value:after="InvalidateCourseReadingAnalysis" />
+									<InputTextArea @bind-Value="_editingLesson.TextContent" />
 								</div>
 								<div class="form-field">
 									<label>Duration Minutes</label>
@@ -400,46 +347,46 @@
 						<button type="button" @onclick="NextEditorStep">Next</button>
 					</div>
 				}
-				else if (_activeEditorStep == CourseEditorStep.UnitExams)
+				else if (_activeEditorStep == CourseEditorStep.Checkpoints)
 				{
-					<h3>Final unit exam</h3>
-					<p class="muted-text">The final unit exam is a comprehension gate shown before the final exam unlocks.</p>
+					<h3>Final checkpoint</h3>
+					<p class="muted-text">The final checkpoint is a comprehension gate shown before the final assessment unlocks.</p>
 					<div class="course-actions">
-						<button type="button" @onclick="() => NavigationManager.NavigateTo(BuildEditorUri(_editingCourse.Id, CourseEditorStep.UnitExams))">@(HasFinalUnitExam() ? "Edit final unit exam" : "Add final unit exam")</button>
+						<button type="button" @onclick="() => NavigationManager.NavigateTo(BuildEditorUri(_editingCourse.Id, CourseEditorStep.Checkpoints))">@(HasFinalCheckpoint() ? "Edit final checkpoint" : "Add final checkpoint")</button>
 					</div>
 
-					@if (_editingUnitExam is not null)
+					@if (_editingCheckpoint is not null)
 					{
 						<hr />
-						<h3>@(_editingUnitExam.IsFinal ? "Edit final unit exam" : $"Edit unit exam for {GetUnitTitle(_editingUnitExam.UnitId)}")</h3>
+						<h3>@(_editingCheckpoint.IsFinal ? "Edit final checkpoint" : $"Edit checkpoint for {GetModuleTitle(_editingCheckpoint.ModuleId)}")</h3>
 
-						@if (!string.IsNullOrWhiteSpace(_unitExamError))
+						@if (!string.IsNullOrWhiteSpace(_checkpointError))
 						{
-							<p class="auth-error">@_unitExamError</p>
+							<p class="auth-error">@_checkpointError</p>
 						}
-						@if (!string.IsNullOrWhiteSpace(_unitExamMessage))
+						@if (!string.IsNullOrWhiteSpace(_checkpointMessage))
 						{
-							<p class="auth-help">@_unitExamMessage</p>
+							<p class="auth-help">@_checkpointMessage</p>
 						}
 
 						<div class="form-field">
 							<label>Title</label>
-							<InputText @bind-Value="_editingUnitExam.Title" />
+							<InputText @bind-Value="_editingCheckpoint.Title" />
 						</div>
 						<div class="form-field">
 							<label>Prompt</label>
-							<InputTextArea @bind-Value="_editingUnitExam.Prompt" />
+							<InputTextArea @bind-Value="_editingCheckpoint.Prompt" />
 						</div>
 						<div class="form-field">
 							<label>Description</label>
-							<InputTextArea @bind-Value="_editingUnitExam.Description" />
+							<InputTextArea @bind-Value="_editingCheckpoint.Description" />
 						</div>
 
 						<h4>Options</h4>
-						@for (var optionIndex = 0; optionIndex < _editingUnitExam.Options.Count; optionIndex++)
+						@for (var optionIndex = 0; optionIndex < _editingCheckpoint.Options.Count; optionIndex++)
 						{
 							var capturedIndex = optionIndex;
-							var option = _editingUnitExam.Options[capturedIndex];
+							var option = _editingCheckpoint.Options[capturedIndex];
 							<div class="form-row">
 								<div class="form-field">
 									<label>Option @(capturedIndex + 1)</label>
@@ -453,19 +400,19 @@
 								</div>
 								<div class="form-field">
 									<label>&nbsp;</label>
-									<button type="button" @onclick="() => RemoveUnitExamOption(capturedIndex)">Remove</button>
+									<button type="button" @onclick="() => RemoveCheckpointOption(capturedIndex)">Remove</button>
 								</div>
 							</div>
 						}
 
 						<div class="course-actions">
-							<button type="button" @onclick="AddUnitExamOption">Add option</button>
-							<button type="button" @onclick="SaveUnitExamAsync">Save unit exam</button>
-							@if (_editingUnitExam.Id.HasValue)
+							<button type="button" @onclick="AddCheckpointOption">Add option</button>
+							<button type="button" @onclick="SaveCheckpointAsync">Save checkpoint</button>
+							@if (_editingCheckpoint.Id.HasValue)
 							{
-								<button type="button" @onclick="DeleteUnitExamAsync">Delete unit exam</button>
+								<button type="button" @onclick="DeleteCheckpointAsync">Delete checkpoint</button>
 							}
-							<button type="button" @onclick="@(() => NavigationManager.NavigateTo(BuildEditorUri(_editingCourse.Id, CourseEditorStep.UnitExams)))">Cancel</button>
+							<button type="button" @onclick="@(() => NavigationManager.NavigateTo(BuildEditorUri(_editingCourse.Id, CourseEditorStep.Checkpoints)))">Cancel</button>
 						</div>
 					}
 
@@ -477,29 +424,20 @@
 				else
 				{
 					<div class="editor-step-summary">
-						<p class="muted-text">Review the exam flow and finalize the course before sending it for review.</p>
+						<p class="muted-text">Review the assessment flow and finalize the course before sending it for review.</p>
 					</div>
 					<AdminExamsPanel
-						ExamError="@_examError"
-						ExamMessage="@_examMessage"
+						ExamError="@_assessmentError"
+						ExamMessage="@_assessmentMessage"
 						Courses="_courses"
 						Users="_users"
-						ExamCourseIdText="@_examCourseIdText"
+						ExamCourseIdText="@_assessmentCourseIdText"
 						ActiveCourseTitle="@(_editingCourse?.Title ?? "Current course")"
-						OnLoadExamEditor="LoadExamEditorAsync"
-						ExamEditor="_examEditor"
-						SupplementalExams="_supplementalExams"
-						UnitExams="_courseExamSummaries"
-						IsEditingSupplementalExam="_isEditingSupplementalExam"
-						OnCreateSupplementalExam="CreateSupplementalExamAsync"
-						OnCreateUnitExam="CreateUnitExamAsync"
-						OnLoadUnitExamEditor="LoadSupplementalExamEditorAsync"
-						OnLoadSupplementalExamEditor="LoadSupplementalExamEditorAsync"
-						OnDeleteSupplementalExam="DeleteSupplementalExamAsync"
-						OnSaveSupplementalExam="SaveExamEditorAsync"
-						OnAddExamQuestion="AddExamQuestion"
-						OnRemoveExamQuestion="RemoveExamQuestion"
-						OnSaveExamEditor="SaveExamEditorAsync"
+						OnLoadExamEditor="LoadAssessmentEditorAsync"
+						ExamEditor="_assessmentEditor"
+						OnAddExamQuestion="AddAssessmentQuestion"
+						OnRemoveExamQuestion="RemoveAssessmentQuestion"
+						OnSaveExamEditor="SaveAssessmentEditorAsync"
 						OnRetakeLearnerChanged="OnRetakeLearnerChanged"
 						RetakeLearnerIdText="@GetRetakeLearnerIdText()"
 						RetakeGrantAttempts="_retakeGrantAttempts"
@@ -512,7 +450,6 @@
 						SetRetakeGrantDraft="SetRetakeGrantDraft"
 						OnUpdateRetakeGrant="UpdateRetakeGrantAsync"
 						OnRevokeRetakeGrant="RevokeRetakeGrantAsync" />
-					<ExamAttemptAuditPanel Courses="_courses" InitialCourseId="_editingCourse?.Id" />
 
 					<div class="course-actions editor-step-actions">
 						<button type="button" @onclick="PreviousEditorStep">Previous</button>
@@ -528,7 +465,7 @@ else
 		<div class="instructor-hero-copy">
 			<p class="muted-text course-kicker">Instructor workspace</p>
 			<h1>Course authoring</h1>
-			<p class="course-description">Create, refine, and prepare a course for review with the same calm structure students experience when they move through a course.</p>
+			<p class="course-description">Create, refine, and prepare a course for review with the same calm structure learners experience when they move through a course.</p>
 		</div>
 		<div class="course-actions instructor-hero-actions">
 			<button type="button" @onclick="ShowCreateView" disabled="@_showCreateMode">Create course</button>
@@ -540,7 +477,7 @@ else
 	{
 		<section class="card instructor-create-panel">
 			<h2>Create course</h2>
-			<p class="muted-text">Start with the essentials, then continue editing to add units, lessons, and unit exams.</p>
+			<p class="muted-text">Start with the essentials, then continue editing to add units, lessons, and checkpoints.</p>
 
 			<EditForm Model="_newCourseDraft" OnValidSubmit="CreateCourseAsync">
 				<DataAnnotationsValidator />
@@ -595,13 +532,6 @@ else
 			</div>
 			<div class="course-list-toolbar">
 				<input class="filter-input" placeholder="Search courses" @bind="_courseSearchText" @bind:event="oninput" />
-				<select aria-label="Filter editable courses by state" @bind="_courseStateFilter">
-					<option value="">All states</option>
-					@foreach (var state in _courses.Select(course => course.State).Where(state => !string.IsNullOrWhiteSpace(state)).Distinct().OrderBy(state => state))
-					{
-						<option value="@state">@state</option>
-					}
-				</select>
 				<select @bind="_courseStatusFilter">
 					<option value="all">All statuses</option>
 					<option value="draft">Draft</option>
@@ -633,7 +563,6 @@ else
 									<span class="status-pill @GetCourseStatusClass(course)">@GetCourseStatusLabel(course)</span>
 								</div>
 								<p>@course.Level | @(course.IsPublished ? "Published" : "Unpublished") | Review: @course.ReviewStatus</p>
-								<p><strong>@course.State</strong> @(course.IsDevelopmentSample ? "| Development sample - not for credit" : string.Empty)</p>
 								<p>@course.Description</p>
 								<p class="muted-text">Last updated: @(course.UpdatedAt?.ToLocalTime().ToString("MMM d, yyyy h:mm tt") ?? "Not yet saved")</p>
 							</div>
@@ -659,12 +588,10 @@ else
 	private Course? _editingCourse;
 	private string _courseSearchText = string.Empty;
 	private string _courseStatusFilter = "all";
-	private string _courseStateFilter = string.Empty;
 	private string _courseSortOption = "updated";
-	private Unit? _editingUnit;
+	private Module? _editingModule;
 	private Lesson? _editingLesson;
-	private CourseReadingTimeEstimator.CourseAnalysis? _courseReadingTimeAnalysis;
-	private string _newUnitTitle = string.Empty;
+	private string _newModuleTitle = string.Empty;
 	private string _newLessonTitle = string.Empty;
 	private string? _newLessonText;
 	private int _newLessonDurationMinutes;
@@ -685,33 +612,30 @@ else
 	private bool _isAdmin;
 	private string? _reviewStatusMessage;
 	private CourseEditorStep _activeEditorStep = CourseEditorStep.Overview;
-	private readonly CourseEditorStep[] _editorSteps = { CourseEditorStep.Overview, CourseEditorStep.Units, CourseEditorStep.Exam };
+	private readonly CourseEditorStep[] _editorSteps = { CourseEditorStep.Overview, CourseEditorStep.Modules, CourseEditorStep.Checkpoints, CourseEditorStep.Assessment };
 
 	private enum CourseEditorStep
 	{
 		Overview = 1,
-		Units = 2,
-		UnitExams = 3,
-		Exam = 4
+		Modules = 2,
+		Checkpoints = 3,
+		Assessment = 4
 	}
 
-	private List<CourseUnitExamDefinition> _unitExams = new();
-	private UnitExamDefinitionEditorModel? _editingUnitExam;
-	private string? _unitExamError;
-	private string? _unitExamMessage;
+	private List<CourseCheckpointDefinition> _checkpoints = new();
+	private CheckpointDefinitionEditorModel? _editingCheckpoint;
+	private string? _checkpointError;
+	private string? _checkpointMessage;
 
-	private ExamEditorModel? _examEditor;
-	private List<SupplementalExamInfo> _supplementalExams = new();
-	private List<CourseExamMenuInfo> _courseExamSummaries = new();
-	private bool _isEditingSupplementalExam;
-	private Guid? _examCourseId;
-	private string _examCourseIdText = string.Empty;
-	private string? _examError;
-	private string? _examMessage;
+	private AssessmentEditorModel? _assessmentEditor;
+	private Guid? _assessmentCourseId;
+	private string _assessmentCourseIdText = string.Empty;
+	private string? _assessmentError;
+	private string? _assessmentMessage;
 	private Guid? _retakeLearnerId;
 	private int _retakeGrantAttempts = 1;
 	private bool _resetCooldownTimerOnRetakeGrant = true;
-	private List<RetakeGrantView> _retakeGrants = new();
+	private List<AssessmentRetakeGrantView> _retakeGrants = new();
 	private readonly Dictionary<Guid, int> _retakeGrantDraftAttempts = new();
 
 	private const string CreateDraftStorageKey = "instructor-create-draft";
@@ -784,24 +708,24 @@ else
 			return;
 		}
 
-		if (_activeEditorStep == CourseEditorStep.Units && SubId.HasValue && _editingUnit?.Id != SubId.Value)
+		if (_activeEditorStep == CourseEditorStep.Modules && SubId.HasValue && _editingModule?.Id != SubId.Value)
 		{
-			var unit = _editingCourse.Units.FirstOrDefault(candidate => candidate.Id == SubId.Value);
-			if (unit is not null)
+			var module = _editingCourse.Modules.FirstOrDefault(candidate => candidate.Id == SubId.Value);
+			if (module is not null)
 			{
-				BeginEditingUnit(unit);
+				BeginEditingModule(module);
 			}
 		}
-		else if (_activeEditorStep == CourseEditorStep.UnitExams)
+		else if (_activeEditorStep == CourseEditorStep.Checkpoints)
 		{
 			var isFinal = !SubId.HasValue;
-			var alreadyMatching = _editingUnitExam is not null
-				&& _editingUnitExam.IsFinal == isFinal
-				&& (isFinal || _editingUnitExam.UnitId == SubId);
+			var alreadyMatching = _editingCheckpoint is not null
+				&& _editingCheckpoint.IsFinal == isFinal
+				&& (isFinal || _editingCheckpoint.ModuleId == SubId);
 
 			if (!alreadyMatching)
 			{
-				BeginEditingUnitExam(SubId, isFinal);
+				BeginEditingCheckpoint(SubId, isFinal);
 			}
 		}
 	}
@@ -820,9 +744,9 @@ else
 	{
 		return step switch
 		{
-			CourseEditorStep.Units => "Units",
-			CourseEditorStep.UnitExams => "Unit Exams",
-			CourseEditorStep.Exam => "Exam",
+			CourseEditorStep.Modules => "Units",
+			CourseEditorStep.Checkpoints => "Checkpoints",
+			CourseEditorStep.Assessment => "Assessment",
 			_ => "Overview"
 		};
 	}
@@ -831,9 +755,10 @@ else
 	{
 		return step?.ToLowerInvariant() switch
 		{
-			"units" => CourseEditorStep.Units,
-			"unit exams" => CourseEditorStep.Exam,
-			"exam" => CourseEditorStep.Exam,
+			"units" => CourseEditorStep.Modules,
+			"modules" => CourseEditorStep.Modules,
+			"checkpoints" => CourseEditorStep.Checkpoints,
+			"assessment" => CourseEditorStep.Assessment,
 			_ => CourseEditorStep.Overview
 		};
 	}
@@ -842,9 +767,9 @@ else
 	{
 		return step switch
 		{
-			CourseEditorStep.Units => "units",
-			CourseEditorStep.UnitExams => "unit exams",
-			CourseEditorStep.Exam => "exam",
+			CourseEditorStep.Modules => "units",
+			CourseEditorStep.Checkpoints => "checkpoints",
+			CourseEditorStep.Assessment => "assessment",
 			_ => "overview"
 		};
 	}
@@ -857,35 +782,29 @@ else
 
 	private void NextEditorStep()
 	{
-		var currentIndex = Array.IndexOf(_editorSteps, _activeEditorStep);
-		if (_editingCourse is not null && currentIndex >= 0 && currentIndex + 1 < _editorSteps.Length)
+		if (_editingCourse is not null && _activeEditorStep < CourseEditorStep.Assessment)
 		{
-			NavigationManager.NavigateTo(BuildEditorUri(_editingCourse.Id, _editorSteps[currentIndex + 1]));
+			NavigationManager.NavigateTo(BuildEditorUri(_editingCourse.Id, _activeEditorStep + 1));
 		}
 	}
 
 	private void PreviousEditorStep()
 	{
-		var currentIndex = Array.IndexOf(_editorSteps, _activeEditorStep);
-		if (_editingCourse is not null && currentIndex > 0)
+		if (_editingCourse is not null && _activeEditorStep > CourseEditorStep.Overview)
 		{
-			NavigationManager.NavigateTo(BuildEditorUri(_editingCourse.Id, _editorSteps[currentIndex - 1]));
+			NavigationManager.NavigateTo(BuildEditorUri(_editingCourse.Id, _activeEditorStep - 1));
 		}
 	}
 
 	private List<Course> GetVisibleCourses()
 	{
 		var visible = _courses.AsEnumerable();
-		if (!string.IsNullOrWhiteSpace(_courseStateFilter))
-		{
-			visible = visible.Where(course => string.Equals(course.State, _courseStateFilter, StringComparison.OrdinalIgnoreCase));
-		}
 
 		if (!string.IsNullOrWhiteSpace(_courseSearchText))
 		{
 			var search = _courseSearchText.Trim();
 			visible = visible.Where(course => course.Title.Contains(search, StringComparison.OrdinalIgnoreCase)
-				|| (course.Description?.Contains(search, StringComparison.OrdinalIgnoreCase) ?? false));
+				|| course.Description.Contains(search, StringComparison.OrdinalIgnoreCase));
 		}
 
 		visible = _courseStatusFilter switch
@@ -967,11 +886,11 @@ else
 			await JSRuntime.InvokeVoidAsync("localStorage.setItem", CreateDraftStorageKey, JsonSerializer.Serialize(new InstructorCourseDraftState
 			{
 				Title = _newCourseDraft.Title,
-				Description = _newCourseDraft.Description ?? string.Empty,
+				Description = _newCourseDraft.Description,
 				Level = _newCourseDraft.Level,
 				DurationHours = _newCourseDraft.DurationHours,
 				CreditHours = _newCourseDraft.CreditHours,
-				State = _newCourseDraft.State ?? string.Empty,
+				State = _newCourseDraft.State,
 				Price = _newCourseDraft.Price
 			}));
 		}
@@ -1075,15 +994,14 @@ else
 
 	private async Task BeginEditing(Course course)
 	{
-		_courseReadingTimeAnalysis = null;
 		await RestoreEditingDraftAsync(course);
 		ShowEditView();
 		_activeEditorStep = CourseEditorStep.Overview;
-		ClearUnitSelection();
+		ClearModuleSelection();
 		ClearLessonSelection();
-		CancelUnitExamEditing();
-		await ReloadUnitExamsAsync();
-		await LoadExamEditorAsync();
+		CancelCheckpointEditing();
+		await ReloadCheckpointsAsync();
+		await LoadAssessmentEditorAsync();
 	}
 
 	private async Task SaveCourseAsync()
@@ -1106,25 +1024,19 @@ else
 
 		var refreshedCourse = _courses.FirstOrDefault(course => course.Id == editedCourseId);
 		_editingCourse = refreshedCourse is null ? null : CloneCourse(refreshedCourse);
-		_courseReadingTimeAnalysis = null;
 	}
 
 	private void ClearSelection()
 	{
 		_editingCourse = null;
-		_courseReadingTimeAnalysis = null;
 		_activeEditorStep = CourseEditorStep.Overview;
 		ShowEditView();
-		_examCourseId = null;
-		_examCourseIdText = string.Empty;
-		_examEditor = null;
-		_supplementalExams.Clear();
-		_unitExams.Clear();
-		_courseExamSummaries.Clear();
-		_isEditingSupplementalExam = false;
+		_assessmentCourseId = null;
+		_assessmentCourseIdText = string.Empty;
+		_assessmentEditor = null;
 		_retakeGrants.Clear();
 		_retakeGrantDraftAttempts.Clear();
-		ClearUnitSelection();
+		ClearModuleSelection();
 		ClearLessonSelection();
 	}
 
@@ -1141,19 +1053,19 @@ else
 		}
 	}
 
-	private async Task AddUnitAsync()
+	private async Task AddModuleAsync()
 	{
-		if (_editingCourse is null || string.IsNullOrWhiteSpace(_newUnitTitle))
+		if (_editingCourse is null || string.IsNullOrWhiteSpace(_newModuleTitle))
 		{
 			return;
 		}
 
-		await CourseService.AddUnitAsync(_editingCourse.Id, new Unit
+		await CourseService.AddModuleAsync(_editingCourse.Id, new Module
 		{
-			Title = _newUnitTitle.Trim()
+			Title = _newModuleTitle.Trim()
 		});
 
-		_newUnitTitle = string.Empty;
+		_newModuleTitle = string.Empty;
 		await ReloadSelectedCourseAsync();
 	}
 
@@ -1188,9 +1100,9 @@ else
 		await CourseService.ImportCourseStructureAsync(_editingCourse.Id, _importText);
 		_importText = string.Empty;
 		_importStatusMessage = "Course structure imported.";
-		CancelUnitExamEditing();
+		CancelCheckpointEditing();
 		await ReloadSelectedCourseAsync();
-		await ReloadUnitExamsAsync();
+		await ReloadCheckpointsAsync();
 	}
 
 	private async Task CreateCourseAsync()
@@ -1240,55 +1152,55 @@ else
 			.Trim('-');
 	}
 
-	private bool HasUnitExam(Guid unitId)
+	private bool HasModuleCheckpoint(Guid moduleId)
 	{
-		return _unitExams.Any(unitExam => !unitExam.IsFinal && unitExam.UnitId == unitId);
+		return _checkpoints.Any(checkpoint => !checkpoint.IsFinal && checkpoint.ModuleId == moduleId);
 	}
 
-	private bool HasFinalUnitExam()
+	private bool HasFinalCheckpoint()
 	{
-		return _unitExams.Any(unitExam => unitExam.IsFinal);
+		return _checkpoints.Any(checkpoint => checkpoint.IsFinal);
 	}
 
-	private string GetUnitExamSummary(Guid unitId)
+	private string GetModuleCheckpointSummary(Guid moduleId)
 	{
-		var unitExam = _unitExams.FirstOrDefault(unitExam => !unitExam.IsFinal && unitExam.UnitId == unitId);
-		return unitExam is null ? "No unit exam configured." : $"UnitExam: {unitExam.Title}";
+		var checkpoint = _checkpoints.FirstOrDefault(checkpoint => !checkpoint.IsFinal && checkpoint.ModuleId == moduleId);
+		return checkpoint is null ? "No checkpoint configured." : $"Checkpoint: {checkpoint.Title}";
 	}
 
-	private string GetUnitTitle(Guid? unitId)
+	private string GetModuleTitle(Guid? moduleId)
 	{
-		return _editingCourse?.Units.FirstOrDefault(unit => unit.Id == unitId)?.Title ?? "unit";
+		return _editingCourse?.Modules.FirstOrDefault(module => module.Id == moduleId)?.Title ?? "unit";
 	}
 
-	private void BeginEditingUnitExam(Guid? unitId, bool isFinal)
+	private void BeginEditingCheckpoint(Guid? moduleId, bool isFinal)
 	{
 		if (_editingCourse is null)
 		{
 			return;
 		}
 
-		_unitExamError = null;
-		_unitExamMessage = null;
+		_checkpointError = null;
+		_checkpointMessage = null;
 
 		var existing = isFinal
-			? _unitExams.FirstOrDefault(unitExam => unitExam.IsFinal)
-			: _unitExams.FirstOrDefault(unitExam => !unitExam.IsFinal && unitExam.UnitId == unitId);
+			? _checkpoints.FirstOrDefault(checkpoint => checkpoint.IsFinal)
+			: _checkpoints.FirstOrDefault(checkpoint => !checkpoint.IsFinal && checkpoint.ModuleId == moduleId);
 
 		if (existing is not null)
 		{
-			_editingUnitExam = new UnitExamDefinitionEditorModel
+			_editingCheckpoint = new CheckpointDefinitionEditorModel
 			{
 				Id = existing.Id,
 				CourseId = existing.CourseId,
-				UnitId = existing.UnitId,
+				ModuleId = existing.ModuleId,
 				IsFinal = existing.IsFinal,
 				Title = existing.Title,
 				Prompt = existing.Prompt,
 				Description = existing.Description,
 				Options = existing.Options
 					.OrderBy(option => option.OrderIndex)
-					.Select(option => new UnitExamOptionEditorItem
+					.Select(option => new CheckpointOptionEditorItem
 					{
 						Id = option.Id,
 						Label = option.Label,
@@ -1299,15 +1211,15 @@ else
 		}
 		else
 		{
-			_editingUnitExam = new UnitExamDefinitionEditorModel
+			_editingCheckpoint = new CheckpointDefinitionEditorModel
 			{
 				CourseId = _editingCourse.Id,
-				UnitId = isFinal ? null : unitId,
+				ModuleId = isFinal ? null : moduleId,
 				IsFinal = isFinal,
-				Title = isFinal ? "Final Unit Exam" : "Unit Exam",
+				Title = isFinal ? "Final Checkpoint" : "Unit Checkpoint",
 				Prompt = string.Empty,
 				Description = string.Empty,
-				Options = new List<UnitExamOptionEditorItem>
+				Options = new List<CheckpointOptionEditorItem>
 				{
 					new() { Label = string.Empty, IsCorrect = true },
 					new() { Label = string.Empty, IsCorrect = false }
@@ -1316,121 +1228,112 @@ else
 		}
 	}
 
-	private void AddUnitExamOption()
+	private void AddCheckpointOption()
 	{
-		_editingUnitExam?.Options.Add(new UnitExamOptionEditorItem { Label = string.Empty, IsCorrect = false });
+		_editingCheckpoint?.Options.Add(new CheckpointOptionEditorItem { Label = string.Empty, IsCorrect = false });
 	}
 
-	private void RemoveUnitExamOption(int index)
+	private void RemoveCheckpointOption(int index)
 	{
-		if (_editingUnitExam is null || index < 0 || index >= _editingUnitExam.Options.Count)
+		if (_editingCheckpoint is null || index < 0 || index >= _editingCheckpoint.Options.Count)
 		{
 			return;
 		}
 
-		_editingUnitExam.Options.RemoveAt(index);
+		_editingCheckpoint.Options.RemoveAt(index);
 	}
 
-	private async Task SaveUnitExamAsync()
+	private async Task SaveCheckpointAsync()
 	{
-		_unitExamError = null;
-		_unitExamMessage = null;
+		_checkpointError = null;
+		_checkpointMessage = null;
 
-		if (_editingUnitExam is null)
+		if (_editingCheckpoint is null)
 		{
 			return;
 		}
 
-		if (string.IsNullOrWhiteSpace(_editingUnitExam.Title) || string.IsNullOrWhiteSpace(_editingUnitExam.Prompt))
+		if (string.IsNullOrWhiteSpace(_editingCheckpoint.Title) || string.IsNullOrWhiteSpace(_editingCheckpoint.Prompt))
 		{
-			_unitExamError = "Title and prompt are required.";
+			_checkpointError = "Title and prompt are required.";
 			return;
 		}
 
-		if (_editingUnitExam.Options.Count < 2 || _editingUnitExam.Options.All(option => !option.IsCorrect) || _editingUnitExam.Options.Any(option => string.IsNullOrWhiteSpace(option.Label)))
+		if (_editingCheckpoint.Options.Count < 2 || _editingCheckpoint.Options.All(option => !option.IsCorrect) || _editingCheckpoint.Options.Any(option => string.IsNullOrWhiteSpace(option.Label)))
 		{
-			_unitExamError = "Add at least two options with labels, and mark at least one as correct.";
+			_checkpointError = "Add at least two options with labels, and mark at least one as correct.";
 			return;
 		}
 
-		await CourseService.SaveUnitExamDefinitionAsync(_editingUnitExam);
-		_unitExamMessage = "Unit Exam saved.";
-		_editingUnitExam = null;
-		await ReloadUnitExamsAsync();
+		await CourseService.SaveCheckpointDefinitionAsync(_editingCheckpoint);
+		_checkpointMessage = "Checkpoint saved.";
+		_editingCheckpoint = null;
+		await ReloadCheckpointsAsync();
 	}
 
-	private async Task DeleteUnitExamAsync()
+	private async Task DeleteCheckpointAsync()
 	{
-		if (_editingUnitExam?.Id is null)
+		if (_editingCheckpoint?.Id is null)
 		{
 			return;
 		}
 
-		await CourseService.DeleteUnitExamDefinitionAsync(_editingUnitExam.Id.Value);
-		_unitExamMessage = "Unit Exam deleted.";
-		_editingUnitExam = null;
-		await ReloadUnitExamsAsync();
+		await CourseService.DeleteCheckpointDefinitionAsync(_editingCheckpoint.Id.Value);
+		_checkpointMessage = "Checkpoint deleted.";
+		_editingCheckpoint = null;
+		await ReloadCheckpointsAsync();
 	}
 
-	private void CancelUnitExamEditing()
+	private void CancelCheckpointEditing()
 	{
-		_editingUnitExam = null;
-		_unitExamError = null;
-		_unitExamMessage = null;
+		_editingCheckpoint = null;
+		_checkpointError = null;
+		_checkpointMessage = null;
 	}
 
-	private async Task ReloadUnitExamsAsync()
+	private async Task ReloadCheckpointsAsync()
 	{
-		_unitExams = _editingCourse is null
-			? new List<CourseUnitExamDefinition>()
-			: await CourseService.GetUnitExamDefinitionsForEditingAsync(_editingCourse.Id);
+		_checkpoints = _editingCourse is null
+			? new List<CourseCheckpointDefinition>()
+			: await CourseService.GetCheckpointDefinitionsForEditingAsync(_editingCourse.Id);
 	}
 
-	private Task OnExamCourseChanged(ChangeEventArgs args)
+	private Task OnAssessmentCourseChanged(ChangeEventArgs args)
 	{
-		_examCourseIdText = args.Value?.ToString() ?? string.Empty;
-		_examCourseId = Guid.TryParse(_examCourseIdText, out var parsed) ? parsed : null;
-		_examEditor = null;
-		_supplementalExams.Clear();
-		_courseExamSummaries.Clear();
-		_isEditingSupplementalExam = false;
-		_examError = null;
-		_examMessage = null;
+		_assessmentCourseIdText = args.Value?.ToString() ?? string.Empty;
+		_assessmentCourseId = Guid.TryParse(_assessmentCourseIdText, out var parsed) ? parsed : null;
+		_assessmentEditor = null;
+		_assessmentError = null;
+		_assessmentMessage = null;
 		_retakeGrants.Clear();
 		_retakeGrantDraftAttempts.Clear();
 		return Task.CompletedTask;
 	}
 
-	private async Task LoadExamEditorAsync()
+	private async Task LoadAssessmentEditorAsync()
 	{
-		_examError = null;
-		_examMessage = null;
-		_isEditingSupplementalExam = false;
+		_assessmentError = null;
+		_assessmentMessage = null;
 
 		if (_editingCourse is null)
 		{
-			_examCourseId = null;
-			_examCourseIdText = string.Empty;
-			_examEditor = null;
-			_supplementalExams.Clear();
-			_courseExamSummaries.Clear();
-			_isEditingSupplementalExam = false;
+			_assessmentCourseId = null;
+			_assessmentCourseIdText = string.Empty;
+			_assessmentEditor = null;
 			_retakeGrants.Clear();
 			_retakeGrantDraftAttempts.Clear();
-			_examMessage = "Select a course to manage its final exam.";
+			_assessmentMessage = "Select a course to manage its final assessment.";
 			return;
 		}
 
-		_examCourseId = _editingCourse.Id;
-		_examCourseIdText = _examCourseId.Value.ToString();
-		_examEditor = await ExamService.GetExamEditorAsync(_examCourseId.Value);
-		_supplementalExams = await ExamService.GetSupplementalExamsAsync(_examCourseId.Value);
-		_courseExamSummaries = await ExamService.GetCourseMenuExamsAsync(_examCourseId.Value);
-		_retakeGrants = await ExamService.GetRetakeGrantsAsync(_examCourseId.Value);
+		_assessmentCourseId = _editingCourse.Id;
+		_assessmentCourseIdText = _assessmentCourseId.Value.ToString();
+		_assessmentEditor = await AssessmentService.GetAssessmentEditorAsync(_assessmentCourseId.Value);
+		_retakeGrants = await AssessmentService.GetRetakeGrantsAsync(_assessmentCourseId.Value);
 		_retakeGrantDraftAttempts.Clear();
-		_examMessage = _examEditor is null
-			? "No exam is available for this course."
-			: "Exam loaded.";
+		_assessmentMessage = _assessmentEditor is null
+			? "No assessment is available for this course."
+			: "Assessment loaded.";
 
 		if (_retakeLearnerId is null && _users.Any(user => user.Role == "Learner"))
 		{
@@ -1438,93 +1341,13 @@ else
 		}
 	}
 
-	private async Task LoadSupplementalExamEditorAsync(Guid examId)
+	private void AddAssessmentQuestion()
 	{
-		_examError = null;
-		_examMessage = null;
-		_examEditor = await ExamService.GetExamEditorByIdAsync(examId);
-		_isEditingSupplementalExam = _examEditor is not null;
-		_examMessage = _examEditor is null ? "Exam not found." : "Exam loaded.";
-	}
+		_assessmentEditor ??= new AssessmentEditorModel();
 
-	private async Task CreateSupplementalExamAsync(SupplementalExamCreateRequest request)
-	{
-		if (!_examCourseId.HasValue || !_actorUserId.HasValue)
+		_assessmentEditor.Questions.Add(new AssessmentQuestionEditorItem
 		{
-			_examError = "Select a course and sign in before adding an exam.";
-			return;
-		}
-
-		_examError = null;
-		try
-		{
-			var exam = await ExamService.CreateSupplementalExamAsync(
-				_examCourseId.Value,
-				request.Kind,
-				request.UnitId,
-				null,
-				_actorUserId.Value,
-				_actorEmail);
-			await LoadSupplementalExamEditorAsync(exam.Id);
-			_examMessage = "Exam added. Add questions, then save it.";
-			_supplementalExams = await ExamService.GetSupplementalExamsAsync(_examCourseId.Value);
-		}
-		catch (InvalidOperationException exception)
-		{
-			_examError = exception.Message;
-		}
-	}
-
-	private async Task CreateUnitExamAsync(Guid unitId)
-	{
-		if (!_examCourseId.HasValue || !_actorUserId.HasValue)
-		{
-			_examError = "Select a course and sign in before adding a Unit Exam.";
-			return;
-		}
-
-		_examError = null;
-		try
-		{
-			var exam = await ExamService.CreateUnitExamAsync(_examCourseId.Value, unitId, _actorUserId.Value, _actorEmail);
-			_courseExamSummaries = await ExamService.GetCourseMenuExamsAsync(_examCourseId.Value);
-			await LoadSupplementalExamEditorAsync(exam.Id);
-			_examMessage = "Unit Exam added. Add questions, then save it.";
-		}
-		catch (InvalidOperationException exception)
-		{
-			_examError = exception.Message;
-		}
-	}
-
-	private async Task DeleteSupplementalExamAsync(Guid examId)
-	{
-		if (!_actorUserId.HasValue)
-		{
-			_examError = "Unable to identify the signed in account.";
-			return;
-		}
-
-		_examError = null;
-		try
-		{
-			await ExamService.DeleteSupplementalExamAsync(examId, _actorUserId.Value, _actorEmail);
-			await LoadExamEditorAsync();
-			_examMessage = "Supplemental exam deleted.";
-		}
-		catch (InvalidOperationException exception)
-		{
-			_examError = exception.Message;
-		}
-	}
-
-	private void AddExamQuestion()
-	{
-		_examEditor ??= new ExamEditorModel();
-
-		_examEditor.Questions.Add(new ExamQuestionEditorItem
-		{
-			OrderIndex = _examEditor.Questions.Count + 1,
+			OrderIndex = _assessmentEditor.Questions.Count + 1,
 			CorrectOption = "A",
 			Prompt = "",
 			OptionA = "",
@@ -1534,63 +1357,46 @@ else
 		});
 	}
 
-	private void RemoveExamQuestion(int index)
+	private void RemoveAssessmentQuestion(int index)
 	{
-		if (_examEditor is null || index < 0 || index >= _examEditor.Questions.Count)
+		if (_assessmentEditor is null || index < 0 || index >= _assessmentEditor.Questions.Count)
 		{
 			return;
 		}
 
-		_examEditor.Questions.RemoveAt(index);
-		for (var i = 0; i < _examEditor.Questions.Count; i++)
+		_assessmentEditor.Questions.RemoveAt(index);
+		for (var i = 0; i < _assessmentEditor.Questions.Count; i++)
 		{
-			_examEditor.Questions[i].OrderIndex = i + 1;
+			_assessmentEditor.Questions[i].OrderIndex = i + 1;
 		}
 	}
 
-	private async Task SaveExamEditorAsync()
+	private async Task SaveAssessmentEditorAsync()
 	{
-		_examError = null;
-		_examMessage = null;
+		_assessmentError = null;
+		_assessmentMessage = null;
 
-		if (!_examCourseId.HasValue || _examEditor is null)
+		if (!_assessmentCourseId.HasValue || _assessmentEditor is null)
 		{
-			_examError = "Load an exam before saving.";
+			_assessmentError = "Load an assessment before saving.";
 			return;
 		}
 
 		if (!_actorUserId.HasValue)
 		{
-			_examError = "Unable to identify the signed in account.";
+			_assessmentError = "Unable to identify the signed in account.";
 			return;
 		}
 
 		try
 		{
-			if (_isEditingSupplementalExam)
-			{
-				if (!_examEditor.ExamId.HasValue)
-				{
-					throw new InvalidOperationException("Supplemental exam was not loaded.");
-				}
-
-				var examId = _examEditor.ExamId.Value;
-				await ExamService.SaveExamEditorByIdAsync(examId, _examEditor, _actorUserId.Value, _actorEmail);
-				_supplementalExams = await ExamService.GetSupplementalExamsAsync(_examCourseId.Value);
-				_courseExamSummaries = await ExamService.GetCourseMenuExamsAsync(_examCourseId.Value);
-				await LoadSupplementalExamEditorAsync(examId);
-				_examMessage = "Exam saved.";
-			}
-			else
-			{
-				await ExamService.SaveExamEditorAsync(_examCourseId.Value, _examEditor, _actorUserId.Value, _actorEmail);
-				_examMessage = "Exam saved. Previous attempts remain available in the audit history.";
-				await LoadExamEditorAsync();
-			}
+			await AssessmentService.SaveAssessmentEditorAsync(_assessmentCourseId.Value, _assessmentEditor, _actorUserId.Value, _actorEmail);
+			_assessmentMessage = "Assessment saved. Existing attempts were reset for this course.";
+			await LoadAssessmentEditorAsync();
 		}
 		catch (InvalidOperationException exception)
 		{
-			_examError = exception.Message;
+			_assessmentError = exception.Message;
 		}
 	}
 
@@ -1619,33 +1425,33 @@ else
 
 	private async Task GrantRetakeAsync()
 	{
-		_examError = null;
-		_examMessage = null;
+		_assessmentError = null;
+		_assessmentMessage = null;
 
-		if (!_examCourseId.HasValue || !_retakeLearnerId.HasValue)
+		if (!_assessmentCourseId.HasValue || !_retakeLearnerId.HasValue)
 		{
-			_examError = "Select both course and student before granting retake.";
+			_assessmentError = "Select both course and learner before granting retake.";
 			return;
 		}
 
 		if (!_actorUserId.HasValue)
 		{
-			_examError = "Unable to identify the signed in account.";
+			_assessmentError = "Unable to identify the signed in account.";
 			return;
 		}
 
 		try
 		{
-			await ExamService.GrantRetakeAsync(_examCourseId.Value, _retakeLearnerId.Value, Math.Max(_retakeGrantAttempts, 1), _resetCooldownTimerOnRetakeGrant, _actorUserId.Value, _actorEmail);
-			_retakeGrants = await ExamService.GetRetakeGrantsAsync(_examCourseId.Value);
+			await AssessmentService.GrantRetakeAsync(_assessmentCourseId.Value, _retakeLearnerId.Value, Math.Max(_retakeGrantAttempts, 1), _resetCooldownTimerOnRetakeGrant, _actorUserId.Value, _actorEmail);
+			_retakeGrants = await AssessmentService.GetRetakeGrantsAsync(_assessmentCourseId.Value);
 			_retakeGrantDraftAttempts.Clear();
-			_examMessage = _resetCooldownTimerOnRetakeGrant
+			_assessmentMessage = _resetCooldownTimerOnRetakeGrant
 				? "Retake attempts granted and cooldown timer reset successfully."
 				: "Retake attempts granted successfully.";
 		}
 		catch (InvalidOperationException exception)
 		{
-			_examError = exception.Message;
+			_assessmentError = exception.Message;
 		}
 	}
 
@@ -1665,14 +1471,14 @@ else
 		_retakeGrantDraftAttempts[learnerUserId] = parsed;
 	}
 
-	private async Task UpdateRetakeGrantAsync(RetakeGrantView grant)
+	private async Task UpdateRetakeGrantAsync(AssessmentRetakeGrantView grant)
 	{
-		_examError = null;
-		_examMessage = null;
+		_assessmentError = null;
+		_assessmentMessage = null;
 
-		if (!_examCourseId.HasValue || !_actorUserId.HasValue)
+		if (!_assessmentCourseId.HasValue || !_actorUserId.HasValue)
 		{
-			_examError = "Select a course and ensure an instructor account is active.";
+			_assessmentError = "Select a course and ensure an instructor account is active.";
 			return;
 		}
 
@@ -1680,76 +1486,76 @@ else
 
 		try
 		{
-			await ExamService.SetRetakeGrantAttemptsAsync(_examCourseId.Value, grant.LearnerUserId, attempts, _resetCooldownTimerOnRetakeGrant, _actorUserId.Value, _actorEmail);
-			_retakeGrants = await ExamService.GetRetakeGrantsAsync(_examCourseId.Value);
+			await AssessmentService.SetRetakeGrantAttemptsAsync(_assessmentCourseId.Value, grant.LearnerUserId, attempts, _resetCooldownTimerOnRetakeGrant, _actorUserId.Value, _actorEmail);
+			_retakeGrants = await AssessmentService.GetRetakeGrantsAsync(_assessmentCourseId.Value);
 			_retakeGrantDraftAttempts.Clear();
-			_examMessage = _resetCooldownTimerOnRetakeGrant
+			_assessmentMessage = _resetCooldownTimerOnRetakeGrant
 				? "Retake grant updated and cooldown timer reset."
 				: "Retake grant updated.";
 		}
 		catch (InvalidOperationException exception)
 		{
-			_examError = exception.Message;
+			_assessmentError = exception.Message;
 		}
 	}
 
-	private async Task RevokeRetakeGrantAsync(RetakeGrantView grant)
+	private async Task RevokeRetakeGrantAsync(AssessmentRetakeGrantView grant)
 	{
-		_examError = null;
-		_examMessage = null;
+		_assessmentError = null;
+		_assessmentMessage = null;
 
-		if (!_examCourseId.HasValue || !_actorUserId.HasValue)
+		if (!_assessmentCourseId.HasValue || !_actorUserId.HasValue)
 		{
-			_examError = "Select a course and ensure an instructor account is active.";
+			_assessmentError = "Select a course and ensure an instructor account is active.";
 			return;
 		}
 
 		try
 		{
-			await ExamService.RevokeRetakeGrantAsync(_examCourseId.Value, grant.LearnerUserId, _actorUserId.Value, _actorEmail);
-			_retakeGrants = await ExamService.GetRetakeGrantsAsync(_examCourseId.Value);
+			await AssessmentService.RevokeRetakeGrantAsync(_assessmentCourseId.Value, grant.LearnerUserId, _actorUserId.Value, _actorEmail);
+			_retakeGrants = await AssessmentService.GetRetakeGrantsAsync(_assessmentCourseId.Value);
 			_retakeGrantDraftAttempts.Clear();
-			_examMessage = "Retake grant revoked.";
+			_assessmentMessage = "Retake grant revoked.";
 		}
 		catch (InvalidOperationException exception)
 		{
-			_examError = exception.Message;
+			_assessmentError = exception.Message;
 		}
 	}
 
-	private void BeginEditingUnit(Unit unit)
+	private void BeginEditingModule(Module module)
 	{
-		_editingUnit = CloneUnit(unit);
+		_editingModule = CloneModule(module);
 		ClearLessonSelection();
 	}
 
-	private async Task SaveUnitAsync()
+	private async Task SaveModuleAsync()
 	{
-		if (_editingUnit is null)
+		if (_editingModule is null)
 		{
 			return;
 		}
 
-		await CourseService.UpdateUnitAsync(_editingUnit);
+		await CourseService.UpdateModuleAsync(_editingModule);
 		await ReloadSelectedCourseAsync();
 		await PersistEditingDraftAsync();
-		BeginEditingUnit(_editingCourse!.Units.First(unit => unit.Id == _editingUnit.Id));
+		BeginEditingModule(_editingCourse!.Modules.First(module => module.Id == _editingModule.Id));
 	}
 
-	private void ClearUnitSelection()
+	private void ClearModuleSelection()
 	{
-		_editingUnit = null;
-		_newUnitTitle = string.Empty;
+		_editingModule = null;
+		_newModuleTitle = string.Empty;
 	}
 
 	private async Task AddLessonAsync()
 	{
-		if (_editingUnit is null || string.IsNullOrWhiteSpace(_newLessonTitle))
+		if (_editingModule is null || string.IsNullOrWhiteSpace(_newLessonTitle))
 		{
 			return;
 		}
 
-		await CourseService.AddLessonAsync(_editingUnit.Id, new Lesson
+		await CourseService.AddLessonAsync(_editingModule.Id, new Lesson
 		{
 			Title = _newLessonTitle.Trim(),
 			TextContent = _newLessonText,
@@ -1765,8 +1571,8 @@ else
 		await PersistEditingDraftAsync();
 		if (_editingCourse is not null)
 		{
-			var refreshedUnit = _editingCourse.Units.FirstOrDefault(unit => unit.Id == _editingUnit.Id);
-			_editingUnit = refreshedUnit is null ? null : CloneUnit(refreshedUnit);
+			var refreshedModule = _editingCourse.Modules.FirstOrDefault(module => module.Id == _editingModule.Id);
+			_editingModule = refreshedModule is null ? null : CloneModule(refreshedModule);
 		}
 	}
 
@@ -1785,14 +1591,14 @@ else
 		await CourseService.UpdateLessonAsync(_editingLesson);
 		await ReloadSelectedCourseAsync();
 		await PersistEditingDraftAsync();
-		if (_editingUnit is not null)
+		if (_editingModule is not null)
 		{
-			var refreshedUnit = _editingCourse?.Units.FirstOrDefault(unit => unit.Id == _editingUnit.Id);
-			_editingUnit = refreshedUnit is null ? null : CloneUnit(refreshedUnit);
+			var refreshedModule = _editingCourse?.Modules.FirstOrDefault(module => module.Id == _editingModule.Id);
+			_editingModule = refreshedModule is null ? null : CloneModule(refreshedModule);
 		}
-		if (_editingUnit is not null)
+		if (_editingModule is not null)
 		{
-			var refreshedLesson = _editingUnit.Lessons.FirstOrDefault(lesson => lesson.Id == _editingLesson.Id);
+			var refreshedLesson = _editingModule.Lessons.FirstOrDefault(lesson => lesson.Id == _editingLesson.Id);
 			_editingLesson = refreshedLesson is null ? null : CloneLesson(refreshedLesson);
 		}
 	}
@@ -1815,28 +1621,7 @@ else
 
 		var refreshedCourse = await CourseService.GetByIdAsync(_editingCourse.Id);
 		_editingCourse = refreshedCourse is null ? null : CloneCourse(refreshedCourse);
-		_courseReadingTimeAnalysis = null;
 		await PersistEditingDraftAsync();
-	}
-
-	private void AnalyzeCourseReadingTime()
-	{
-		if (_editingCourse is null)
-		{
-			return;
-		}
-
-		_courseReadingTimeAnalysis = CourseReadingTimeEstimator.Analyze(
-			_editingCourse,
-			_editingLesson,
-			_editingUnit,
-			_newLessonTitle,
-			_newLessonText);
-	}
-
-	private void InvalidateCourseReadingAnalysis()
-	{
-		_courseReadingTimeAnalysis = null;
 	}
 
 	private static Course CloneCourse(Course course)
@@ -1861,22 +1646,22 @@ else
 			ReviewedAt = course.ReviewedAt,
 			CreatedAt = course.CreatedAt,
 			UpdatedAt = course.UpdatedAt,
-			Units = course.Units
-				.OrderBy(unit => unit.OrderIndex)
-				.Select(CloneUnit)
+			Modules = course.Modules
+				.OrderBy(module => module.OrderIndex)
+				.Select(CloneModule)
 				.ToList()
 		};
 	}
 
-	private static Unit CloneUnit(Unit unit)
+	private static Module CloneModule(Module module)
 	{
-		return new Unit
+		return new Module
 		{
-			Id = unit.Id,
-			CourseId = unit.CourseId,
-			Title = unit.Title,
-			OrderIndex = unit.OrderIndex,
-			Lessons = unit.Lessons
+			Id = module.Id,
+			CourseId = module.CourseId,
+			Title = module.Title,
+			OrderIndex = module.OrderIndex,
+			Lessons = module.Lessons
 				.OrderBy(lesson => lesson.OrderIndex)
 				.Select(CloneLesson)
 				.ToList()
@@ -1888,7 +1673,7 @@ else
 		return new Lesson
 		{
 			Id = lesson.Id,
-			UnitId = lesson.UnitId,
+			ModuleId = lesson.ModuleId,
 			Title = lesson.Title,
 			ContentType = lesson.ContentType,
 			ContentUrl = lesson.ContentUrl,

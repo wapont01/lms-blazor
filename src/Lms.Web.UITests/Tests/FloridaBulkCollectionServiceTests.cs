@@ -118,7 +118,10 @@ public sealed class FloridaBulkCollectionServiceTests
             ? new HttpResponseMessage((System.Net.HttpStatusCode)statusCode) { RequestMessage = request }
             : null;
         await fixture.Collection.CollectAsync();
-        Assert.Equal("Completed", (await fixture.Collection.GetStatusAsync()).State);
+        var status = await fixture.Collection.GetStatusAsync();
+        Assert.Equal("Completed", status.State);
+        Assert.True(status.RecoveryCount > 0);
+        Assert.NotNull(status.LastProgressAtUtc);
         Assert.Equal(7, fixture.Handler.Calls);
         var archive = Path.GetDirectoryName((await fixture.Collection.GetExportPathAsync("manifest.json"))!)!;
         var acquired = JsonSerializer.Deserialize<FloridaBulkManifestEntry[]>(
@@ -330,7 +333,7 @@ public sealed class FloridaBulkCollectionServiceTests
     }
 
     [Fact]
-    public async Task ExhaustedTransfersStopAfterThreeAttemptsWithAllReceivedBytesRetained()
+    public async Task ExhaustedTransfersScheduleRecoveryAfterThreeAttemptsWithAllReceivedBytesRetained()
     {
         await using var fixture = await FloridaBulkTestFixture.CreateAsync(false);
         fixture.Handler.ResponseOverride = (request, _) => new HttpResponseMessage(System.Net.HttpStatusCode.OK)
@@ -338,9 +341,20 @@ public sealed class FloridaBulkCollectionServiceTests
             RequestMessage = request,
             Content = new StreamContent(new InterruptedSourceStream(true))
         };
-        await Assert.ThrowsAsync<HttpRequestException>(() => fixture.Collection.CollectAsync());
+        using var cancellation = new CancellationTokenSource();
+        var collecting = fixture.Collection.CollectAsync(cancellation.Token);
         var status = await fixture.Collection.GetStatusAsync();
-        Assert.Equal("Failed", status.State);
+        for (var wait = 0; wait < 300 && status.CurrentProgress?.Contains("recovery scheduled") != true; wait++)
+        {
+            await Task.Delay(100);
+            status = await fixture.Collection.GetStatusAsync();
+        }
+        Assert.Contains("recovery scheduled", status.CurrentProgress);
+        Assert.Equal(3, fixture.Handler.Calls);
+        cancellation.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => collecting);
+        status = await fixture.Collection.GetStatusAsync();
+        Assert.Equal("Cancelled", status.State);
         Assert.Equal(3, fixture.Handler.Calls);
         var archive = Path.Combine(fixture.Root, "stored", status.AttemptArchive!);
         var relative = FloridaBulkImportService.Definitions[0].RelativePath;
@@ -367,6 +381,49 @@ public sealed class FloridaBulkCollectionServiceTests
         var manifest = JsonSerializer.Deserialize<FloridaBulkManifestEntry[]>(
             await File.ReadAllTextAsync(Path.Combine(archive, "manifest.json")))!;
         Assert.All(manifest, file => Assert.Contains("lookup capture", file.Acquisition));
+    }
+
+    [Fact]
+    public async Task FailedPostCollectionCheckKeepsCaptureThatCanBeImportedWithoutRecollecting()
+    {
+        await using var fixture = await FloridaBulkTestFixture.CreateAsync(false);
+        fixture.Handler.SourceArchive = await FloridaBulkTestFixture.CreateArchiveAsync(fixture.Root);
+        var provider = new FailingCheckProvider { FailCheck = true };
+        await using var collection = fixture.NewCollection(provider: provider);
+        await Assert.ThrowsAsync<InvalidDataException>(() => collection.CollectAsync());
+        var failed = await collection.GetStatusAsync();
+        Assert.Equal("Failed", failed.State);
+        Assert.Contains("Import saved capture", failed.Error);
+        var retained = Assert.Single(collection.GetRetainedCaptures());
+        var attempt = Path.Combine(fixture.Root, "custom-stored", retained.Attempt);
+        Assert.False(File.Exists(Path.Combine(attempt, "manifest.json")));
+        var downloads = fixture.Handler.Calls;
+
+        provider.FailCheck = false;
+        await collection.StartRetainedImportAsync(retained.Attempt);
+        var status = await collection.GetStatusAsync();
+        for (var wait = 0; wait < 150 && status.State is not ("Completed" or "Failed" or "NeedsReview"); wait++)
+        {
+            await Task.Delay(100);
+            status = await collection.GetStatusAsync();
+        }
+
+        Assert.True(status.State == "Completed", status.Error);
+        Assert.NotNull(status.SnapshotId);
+        Assert.Equal(downloads, fixture.Handler.Calls);
+        Assert.True(File.Exists(Path.Combine(attempt, "manifest.json")));
+        Assert.True(File.Exists(Path.Combine(attempt, "retained-import.json")));
+        Assert.Empty(collection.GetRetainedCaptures());
+    }
+
+    private sealed class FailingCheckProvider : AfterImportProvider, IBulkRosterProvider
+    {
+        public bool FailCheck { get; set; }
+        public FailingCheckProvider() : base(() => { }) { }
+        Task<long> IBulkRosterProvider.CheckFileAsync(string path, FloridaBulkFileDefinition file, CancellationToken ct,
+            Action<long>? progress) => FailCheck && file == Files[^1]
+            ? throw new InvalidDataException("Synthetic post-collection check failure")
+            : CheckFileAsync(path, file, ct, progress);
     }
 
     private sealed class CheckpointDownloader : AfterImportProvider, IBulkRosterFileDownloader
@@ -592,6 +649,58 @@ public sealed class FloridaBulkCollectionServiceTests
         Assert.Equal("Cancelled", (await fixture.Collection.GetStatusAsync()).State);
         await Assert.ThrowsAsync<InvalidOperationException>(() => fixture.Collection.StartAsync());
         Assert.Equal(1, fixture.Handler.Calls);
+    }
+
+    [Fact]
+    public async Task CollectionLockRejectsASecondProcessWithoutReplacingActiveStatus()
+    {
+        await using var fixture = await FloridaBulkTestFixture.CreateAsync(false);
+        await using var first = fixture.NewCollection();
+        await using var second = fixture.NewCollection();
+        await first.StartAsync();
+        await fixture.Handler.Requested.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => second.StartAsync());
+        Assert.NotEqual("Failed", (await first.GetStatusAsync()).State);
+        await first.CancelCollectionAsync();
+        Assert.Equal("Cancelled", (await first.GetStatusAsync()).State);
+    }
+
+    [Fact]
+    public async Task PendingStatusRecoveryFallsBackPastCorruptNewestCandidate()
+    {
+        await using var fixture = await FloridaBulkTestFixture.CreateAsync(false);
+        await using var first = fixture.NewCollection();
+        var root = Path.Combine(fixture.Root, "stored");
+        var statusPath = Path.Combine(root, "status.json");
+        var validPending = Path.Combine(root, "status.valid.next.json");
+        var corruptPending = Path.Combine(root, "status.corrupt.next.json");
+        var validStatus = System.Text.Json.Nodes.JsonNode.Parse(await File.ReadAllTextAsync(statusPath))!;
+        validStatus["Status"]!["State"] = "Completed";
+        validStatus["Status"]!["CompletedAtUtc"] = DateTime.UtcNow;
+        await File.WriteAllTextAsync(validPending, validStatus.ToJsonString());
+        await File.WriteAllTextAsync(corruptPending, "{not-json");
+        File.SetLastWriteTimeUtc(statusPath, DateTime.UtcNow.AddMinutes(-2));
+        File.SetLastWriteTimeUtc(validPending, DateTime.UtcNow.AddMinutes(-1));
+        File.SetLastWriteTimeUtc(corruptPending, DateTime.UtcNow);
+        await using var restarted = fixture.NewCollection();
+        Assert.Equal("Completed", (await restarted.GetStatusAsync()).State);
+    }
+
+    [Fact]
+    public async Task AtomicCheckpointWriteLeavesOneValidReplacement()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "collector-checkpoint-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var path = Path.Combine(root, "checkpoint.json");
+            await ScrapingCollectorKit.SaveJsonAsync(path, new { version = 1 }, CancellationToken.None);
+            await ScrapingCollectorKit.SaveJsonAsync(path, new { version = 2 }, CancellationToken.None);
+            using var document = JsonDocument.Parse(await File.ReadAllTextAsync(path));
+            Assert.Equal(2, document.RootElement.GetProperty("version").GetInt32());
+            Assert.Empty(Directory.EnumerateFiles(root, "*.tmp"));
+        }
+        finally { Directory.Delete(root, true); }
     }
 
     [Fact]

@@ -101,7 +101,7 @@ public sealed class DevelopmentCertificateServiceTests
             Assert.Equal(22, await db.RegulatoryLicensees.CountAsync());
             Assert.Empty(await db.CompletionCertificates.ToListAsync());
             Assert.Empty(await db.Enrollments.ToListAsync());
-            Assert.Empty(await db.ExamAttempts.ToListAsync());
+            Assert.Empty(await db.AssessmentAttempts.ToListAsync());
         }
         finally
         {

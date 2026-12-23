@@ -46,6 +46,33 @@ public sealed class FederatedAccountServiceTests
     }
 
     [Fact]
+    public async Task EmailCodeVerifiedInstagramIdentityMarksNewLearnerEmailVerified()
+    {
+        await using var f = await Fixture.CreateAsync();
+
+        var user = await f.Service.ResolveAsync("https://www.instagram.com", "ig-subject",
+            "instagram@example.invalid", "IG learner", emailVerified: true);
+
+        Assert.Equal("Learner", user.Role);
+        Assert.NotNull(user.EmailVerifiedAtUtc);
+        Assert.Single(await f.Db.ExternalIdentities.ToListAsync());
+    }
+
+    [Fact]
+    public async Task VerifiedEmailCodeCannotVerifyDifferentStoredEmail()
+    {
+        await using var f = await Fixture.CreateAsync();
+        var user = await f.Service.ResolveAsync("https://www.instagram.com", "ig-subject",
+            "instagram@example.invalid", "IG learner");
+
+        var returning = await f.Service.ResolveAsync("https://www.instagram.com", "ig-subject",
+            "different@example.invalid", "Changed", emailVerified: true);
+
+        Assert.Equal(user.Id, returning.Id);
+        Assert.Null(returning.EmailVerifiedAtUtc);
+    }
+
+    [Fact]
     public async Task EmailCollisionCannotLinkOrTakeOverExistingAdmin()
     {
         await using var f = await Fixture.CreateAsync();

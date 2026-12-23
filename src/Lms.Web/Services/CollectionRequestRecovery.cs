@@ -11,24 +11,28 @@ internal sealed class CollectionRequestRecovery
     private readonly Action<string> report;
     private readonly TimeProvider clock;
     private readonly Func<TimeSpan, CancellationToken, Task> delay;
+    private readonly TimeSpan maximumScheduledWait;
     private int transientFailures;
     private int scheduledRecoveries;
     private long? socketStarted;
 
-    public CollectionRequestRecovery(Action<string> report)
-        : this(report, TimeProvider.System, Task.Delay) { }
+    public CollectionRequestRecovery(Action<string> report, TimeSpan? maximumScheduledWait = null)
+        : this(report, TimeProvider.System, Task.Delay, maximumScheduledWait) { }
 
     internal CollectionRequestRecovery(Action<string> report, TimeProvider clock,
-        Func<TimeSpan, CancellationToken, Task> delay)
+        Func<TimeSpan, CancellationToken, Task> delay, TimeSpan? maximumScheduledWait = null)
     {
         this.report = report;
         this.clock = clock;
         this.delay = delay;
+        this.maximumScheduledWait = maximumScheduledWait ?? TimeSpan.FromMinutes(15);
     }
 
     public static bool IsRecoverable(Exception error, CancellationToken ct)
     {
-        if (ct.IsCancellationRequested || error.Data.Contains(ExhaustedKey)) return false;
+        if (ct.IsCancellationRequested || error.Data.Contains(ExhaustedKey)
+            || error is BulkRosterSourceException { StopRetryingCurrentRun: true })
+            return false;
         for (Exception? current = error; current is not null; current = current.InnerException)
             if (current is AuthenticationException
                 || current is HttpRequestException { HttpRequestError: HttpRequestError.SecureConnectionError })
@@ -67,7 +71,8 @@ internal sealed class CollectionRequestRecovery
         {
             if (++transientFailures >= 3)
             {
-                var scheduledWait = TimeSpan.FromSeconds(Math.Min(120 * (1 << Math.Min(scheduledRecoveries, 3)), 900));
+                var scheduledWait = TimeSpan.FromSeconds(120 * (1 << Math.Min(scheduledRecoveries, 3)));
+                if (scheduledWait > maximumScheduledWait) scheduledWait = maximumScheduledWait;
                 if (retryAfter > scheduledWait) scheduledWait = retryAfter.Value;
                 scheduledRecoveries = Math.Min(scheduledRecoveries + 1, 4);
                 report($"Transient request attempts exhausted: {error.Message}; recovery scheduled in "

@@ -154,19 +154,19 @@ public class ComplianceReportingServiceTests
         };
         fixture.DbContext.Enrollments.Add(enrollment);
 
-        var exam = new CourseExam
+        var exam = new CourseAssessment
         {
             CourseId = course.Id,
             Title = "Final",
             PassPercent = 80,
             IsRequired = true
         };
-        fixture.DbContext.CourseExams.Add(exam);
+        fixture.DbContext.CourseAssessments.Add(exam);
         await fixture.DbContext.SaveChangesAsync();
 
-        fixture.DbContext.ExamAttempts.Add(new ExamAttempt
+        fixture.DbContext.AssessmentAttempts.Add(new AssessmentAttempt
         {
-            CourseExamId = exam.Id,
+            CourseAssessmentId = exam.Id,
             UserAccountId = learner.Id,
             StartedAt = targetMonthUtc,
             SubmittedAt = targetMonthUtc,

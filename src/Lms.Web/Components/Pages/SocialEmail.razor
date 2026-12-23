@@ -1,0 +1,50 @@
+@page "/social-email"
+@attribute [AllowAnonymous]
+@using Microsoft.AspNetCore.Authorization
+
+<PageTitle>Verify sign-in email</PageTitle>
+
+<div class="card auth-card">
+    <h1>Complete social sign-in</h1>
+    @if (Error is not null)
+    {
+        <p class="auth-error">@ErrorMessage()</p>
+    }
+    @if (Step == "code")
+    {
+        <p>Enter the six-digit code sent to your email.</p>
+        <form method="post" action="/auth/social/code" class="auth-form">
+            <div class="form-field">
+                <label>Email verification code</label>
+                <input type="text" name="code" inputmode="numeric" autocomplete="one-time-code"
+                       minlength="6" maxlength="6" required />
+            </div>
+            <button type="submit">Verify and sign in</button>
+        </form>
+    }
+    else
+    {
+        <p>Instagram professional login does not provide a verified email. Enter an email address so the LMS can create your learner account.</p>
+        <form method="post" action="/auth/social/email" class="auth-form">
+            <div class="form-field">
+                <label>Email</label>
+                <input type="email" name="email" autocomplete="email" maxlength="160" required />
+            </div>
+            <button type="submit">Send verification code</button>
+        </form>
+    }
+    <p class="auth-help"><a href="/login">Cancel and return to sign in</a></p>
+</div>
+
+@code {
+    [SupplyParameterFromQuery] public string? Step { get; set; }
+    [SupplyParameterFromQuery] public string? Error { get; set; }
+
+    private string ErrorMessage() => Error?.ToLowerInvariant() switch
+    {
+        "code" => "The verification code is incorrect.",
+        "attempts" => "Too many incorrect codes. Start social sign-in again.",
+        "delivery" => "The verification email could not be sent.",
+        _ => "The social sign-in request expired. Start again."
+    };
+}

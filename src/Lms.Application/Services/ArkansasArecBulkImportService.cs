@@ -251,13 +251,14 @@ public sealed class ArkansasArecBulkImportService(ApplicationDbContext db)
     public static void ValidateDetail(ArkansasArecRecord record)
     {
         if (record.Detail is not { } detail) return;
-        if (detail.LicenseNumber != record.LicenseNumber
-            || string.IsNullOrWhiteSpace(detail.Name)
-            || detail.RetrievedAtUtc == default
-            || detail.RetrievedAtUtc > DateTimeOffset.UtcNow.AddMinutes(5)
-            || detail.ResponseSha256 is not { Length: 64 }
-            || !detail.ResponseSha256.All(char.IsAsciiHexDigit))
-            throw new InvalidDataException($"Invalid Arkansas detail identity or evidence for {record.LicenseNumber}.");
+        if (detail.LicenseNumber != record.LicenseNumber)
+            throw new InvalidDataException($"Arkansas detail license number did not match the listing for {record.LicenseNumber}.");
+        if (string.IsNullOrWhiteSpace(detail.Name))
+            throw new InvalidDataException($"Arkansas detail name was missing for {record.LicenseNumber}.");
+        if (detail.RetrievedAtUtc == default || detail.RetrievedAtUtc > DateTimeOffset.UtcNow.AddMinutes(5))
+            throw new InvalidDataException($"Arkansas detail retrieval time was invalid for {record.LicenseNumber}.");
+        if (detail.ResponseSha256 is not { Length: 64 } || !detail.ResponseSha256.All(char.IsAsciiHexDigit))
+            throw new InvalidDataException($"Arkansas detail response evidence hash was invalid for {record.LicenseNumber}.");
         foreach (var flag in new[] { detail.SafetyCourse, detail.RequiredTopic })
         {
             if (!string.IsNullOrEmpty(flag) && flag is not ("Y" or "N"))

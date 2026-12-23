@@ -286,7 +286,7 @@ public class CheckoutFlowIntegrationTests
         var pdfService = new TestPDFInvoiceService();
         var logger = new TestLogger<PaymentService>();
         var paymentService = new PaymentService(dbContext, logger, auditLogService, emailService, pdfService);
-        var examService = new ExamService(dbContext, auditLogService);
+        var examService = new AssessmentService(dbContext, auditLogService);
         var enrollmentService = new EnrollmentService(dbContext, auditLogService, examService);
         var cartService = new ShoppingCartService(dbContext);
 

@@ -9,33 +9,33 @@ public static class ProctoringDefaults
     public const string CompanyName = "WILLIAMS LAND REALTY LLC";
 }
 
-public interface IExamService
+public interface IAssessmentService
 {
     Task EnsureDefaultExamForCourseAsync(Guid courseId);
-    Task<CourseExamView?> GetCourseExamAsync(Guid courseId, Guid? unitId = null);
+    Task<CourseAssessmentView?> GetCourseAssessmentAsync(Guid courseId, Guid? unitId = null);
     Task<Dictionary<Guid, string>> GetCorrectAnswerMapAsync(Guid courseId, Guid? unitId = null);
-    Task<ExamEditorModel?> GetExamEditorAsync(Guid courseId);
-    Task SaveExamEditorAsync(Guid courseId, ExamEditorModel editor, Guid actorUserId, string actorEmail);
-    Task<ExamEligibility> GetEligibilityAsync(Guid courseId, Guid userId, Guid? unitId = null);
-    Task<ExamEligibility> GetEligibilityForExamAsync(Guid examId, Guid userId);
-    Task<CourseExamView?> GetExamViewAsync(Guid examId);
-    Task<CourseExamMenuInfo> CreateUnitExamAsync(Guid courseId, Guid unitId, Guid actorUserId, string actorEmail);
+    Task<AssessmentEditorModel?> GetAssessmentEditorAsync(Guid courseId);
+    Task SaveAssessmentEditorAsync(Guid courseId, AssessmentEditorModel editor, Guid actorUserId, string actorEmail);
+    Task<AssessmentEligibility> GetEligibilityAsync(Guid courseId, Guid userId, Guid? unitId = null);
+    Task<AssessmentEligibility> GetEligibilityForExamAsync(Guid examId, Guid userId);
+    Task<CourseAssessmentView?> GetExamViewAsync(Guid examId);
+    Task<CourseAssessmentMenuInfo> CreateUnitExamAsync(Guid courseId, Guid unitId, Guid actorUserId, string actorEmail);
     Task<Dictionary<Guid, string>> GetCorrectAnswerMapForExamAsync(Guid examId);
-    Task<ExamAttemptSummary> SubmitAttemptForExamAsync(Guid examId, Guid userId, Dictionary<Guid, string> answersByQuestionId, DateTime? startedAtUtc = null);
-    Task<List<ExamAttemptHistoryItem>> GetAttemptHistoryForExamAsync(Guid examId, Guid userId);
-    Task<List<ExamAttemptHistoryItem>> GetAttemptHistoryForCourseAsync(Guid courseId, Guid userId);
-    Task<List<ExamAttemptAuditRecord>> GetAttemptAuditAsync(Guid? courseId = null, Guid? learnerUserId = null);
-    Task<List<CourseExamMenuInfo>> GetCourseMenuExamsAsync(Guid courseId);
-    Task<List<SupplementalExamInfo>> GetSupplementalExamsAsync(Guid courseId);
-    Task<SupplementalExamInfo> CreateSupplementalExamAsync(Guid courseId, string kind, Guid? unitId, string? title, Guid actorUserId, string actorEmail);
+    Task<AssessmentAttemptSummary> SubmitAttemptForExamAsync(Guid examId, Guid userId, Dictionary<Guid, string> answersByQuestionId, DateTime? startedAtUtc = null);
+    Task<List<AssessmentAttemptHistoryItem>> GetAttemptHistoryForExamAsync(Guid examId, Guid userId);
+    Task<List<AssessmentAttemptHistoryItem>> GetAttemptHistoryForCourseAsync(Guid courseId, Guid userId);
+    Task<List<AssessmentAttemptAuditRecord>> GetAttemptAuditAsync(Guid? courseId = null, Guid? learnerUserId = null);
+    Task<List<CourseAssessmentMenuInfo>> GetCourseMenuExamsAsync(Guid courseId);
+    Task<List<SupplementalAssessmentInfo>> GetSupplementalExamsAsync(Guid courseId);
+    Task<SupplementalAssessmentInfo> CreateSupplementalExamAsync(Guid courseId, string kind, Guid? unitId, string? title, Guid actorUserId, string actorEmail);
     Task DeleteSupplementalExamAsync(Guid examId, Guid actorUserId, string actorEmail);
-    Task<ExamEditorModel?> GetExamEditorByIdAsync(Guid examId);
-    Task SaveExamEditorByIdAsync(Guid examId, ExamEditorModel editor, Guid actorUserId, string actorEmail);
-    Task<ExamAttemptSummary> SubmitAttemptAsync(Guid courseId, Guid userId, Dictionary<Guid, string> answersByQuestionId, Guid? unitId = null, DateTime? startedAtUtc = null);
+    Task<AssessmentEditorModel?> GetExamEditorByIdAsync(Guid examId);
+    Task SaveExamEditorByIdAsync(Guid examId, AssessmentEditorModel editor, Guid actorUserId, string actorEmail);
+    Task<AssessmentAttemptSummary> SubmitAttemptAsync(Guid courseId, Guid userId, Dictionary<Guid, string> answersByQuestionId, Guid? unitId = null, DateTime? startedAtUtc = null);
     Task<bool> HasPassedRequiredExamAsync(Guid courseId, Guid userId);
-    Task<List<ExamAttemptHistoryItem>> GetAttemptHistoryAsync(Guid courseId, Guid userId, Guid? unitId = null);
+    Task<List<AssessmentAttemptHistoryItem>> GetAttemptHistoryAsync(Guid courseId, Guid userId, Guid? unitId = null);
     Task GrantRetakeAsync(Guid courseId, Guid learnerUserId, int grantedAttempts, bool resetCooldownTimer, Guid adminUserId, string adminEmail);
-    Task<List<RetakeGrantView>> GetRetakeGrantsAsync(Guid courseId);
+    Task<List<AssessmentRetakeGrantView>> GetRetakeGrantsAsync(Guid courseId);
     Task SetRetakeGrantAttemptsAsync(Guid courseId, Guid learnerUserId, int grantedAttempts, bool resetCooldownTimer, Guid adminUserId, string adminEmail);
     Task RevokeRetakeGrantAsync(Guid courseId, Guid learnerUserId, Guid adminUserId, string adminEmail);
     Task<ExamProctoringSessionView> RegisterProctoringSessionAsync(Guid courseId, Guid learnerUserId, string proctorName, string? externalSessionId, int validForMinutes, Guid actorUserId, string actorEmail);
@@ -44,28 +44,28 @@ public interface IExamService
     Task ReportProctoringIncidentAsync(Guid sessionId, string notes, Guid actorUserId, string actorEmail);
 }
 
-public sealed record ExamQuestionView(Guid Id, string Prompt, string OptionA, string OptionB, string OptionC, string OptionD, int OrderIndex, string? HintText);
-public sealed record CourseExamView(Guid Id, string Title, decimal PassPercent, bool IsRequired, List<ExamQuestionView> Questions);
-public sealed record CourseExamMenuInfo(Guid Id, string Kind, Guid? UnitId, string Title, int OrderIndex, int QuestionCount, int ContentVersion = 1, bool IsRequired = true);
-public sealed record SupplementalExamInfo(Guid Id, string Kind, Guid? UnitId, string Title, int OrderIndex, int QuestionCount);
-public sealed record SupplementalExamCreateRequest(string Kind, Guid? UnitId);
-public sealed record ExamAttemptSummary(DateTime SubmittedAt, decimal ScorePercent, bool Passed, int TotalQuestions, int CorrectAnswers, DateTime? StartedAt = null)
+public sealed record AssessmentQuestionView(Guid Id, string Prompt, string OptionA, string OptionB, string OptionC, string OptionD, int OrderIndex, string? HintText);
+public sealed record CourseAssessmentView(Guid Id, string Title, decimal PassPercent, bool IsRequired, List<AssessmentQuestionView> Questions);
+public sealed record CourseAssessmentMenuInfo(Guid Id, string Kind, Guid? ModuleId, string Title, int OrderIndex, int QuestionCount, int ContentVersion = 1, bool IsRequired = true);
+public sealed record SupplementalAssessmentInfo(Guid Id, string Kind, Guid? ModuleId, string Title, int OrderIndex, int QuestionCount);
+public sealed record SupplementalAssessmentCreateRequest(string Kind, Guid? ModuleId);
+public sealed record AssessmentAttemptSummary(DateTime SubmittedAt, decimal ScorePercent, bool Passed, int TotalQuestions, int CorrectAnswers, DateTime? StartedAt = null)
 {
     public TimeSpan Duration => StartedAt.HasValue && SubmittedAt >= StartedAt.Value
         ? SubmittedAt - StartedAt.Value
         : TimeSpan.Zero;
 }
-public sealed record ExamEligibility(
-    bool RequiresExam,
+public sealed record AssessmentEligibility(
+    bool RequiresAssessment,
     bool HasPassed,
-    ExamAttemptSummary? LatestAttempt,
+    AssessmentAttemptSummary? LatestAttempt,
     string? BlockingReason,
     bool HasRetakeGrantOverride,
     int AttemptsUsed,
     int AttemptsAllowed,
     bool HasUnlimitedAttempts,
     bool RequiresProctorVerification);
-public sealed record ExamAttemptAnswerReview(
+public sealed record AssessmentAttemptAnswerReview(
     string Prompt,
     string SelectedOption,
     string CorrectOption,
@@ -75,17 +75,17 @@ public sealed record ExamAttemptAnswerReview(
     string? OptionB = null,
     string? OptionC = null,
     string? OptionD = null);
-public sealed record ExamAttemptHistoryItem(
+public sealed record AssessmentAttemptHistoryItem(
     int AttemptNumber,
     DateTime SubmittedAt,
     decimal ScorePercent,
     bool Passed,
-    List<ExamAttemptAnswerReview> Answers,
+    List<AssessmentAttemptAnswerReview> Answers,
     string? FeedbackSummary,
     Guid ExamId = default,
     string ExamTitle = "",
-    string ExamKind = CourseExamKinds.Standard,
-    string? UnitTitle = null,
+    string ExamKind = CourseAssessmentKinds.Standard,
+    string? ModuleTitle = null,
     DateTime? StartedAt = null,
     int ExamVersion = 1)
 {
@@ -93,14 +93,14 @@ public sealed record ExamAttemptHistoryItem(
         ? SubmittedAt - StartedAt.Value
         : TimeSpan.Zero;
 }
-public sealed record ExamAttemptAuditRecord(
+public sealed record AssessmentAttemptAuditRecord(
     Guid AttemptId,
     Guid CourseId,
     string CourseTitle,
     Guid ExamId,
     string ExamTitle,
     string ExamKind,
-    string? UnitTitle,
+    string? ModuleTitle,
     Guid LearnerUserId,
     string LearnerName,
     string LearnerEmail,
@@ -117,20 +117,20 @@ public sealed record ExamAttemptAuditRecord(
         ? SubmittedAt - StartedAt
         : TimeSpan.Zero;
 }
-public sealed record RetakeGrantView(Guid LearnerUserId, string LearnerDisplay, int GrantedAttempts, DateTime GrantedAt, Guid GrantedByAdminId, string GrantedByAdminDisplay);
+public sealed record AssessmentRetakeGrantView(Guid LearnerUserId, string LearnerDisplay, int GrantedAttempts, DateTime GrantedAt, Guid GrantedByAdminId, string GrantedByAdminDisplay);
 public sealed record ExamProctoringSessionView(Guid Id, string ProctorName, string? ExternalSessionId, DateTime IdentityVerifiedAtUtc, DateTime ExpiresAtUtc, bool ClosedBookConfirmed);
 
-public sealed class ExamEditorModel
+public sealed class AssessmentEditorModel
 {
     public Guid? ExamId { get; set; }
     public string Title { get; set; } = "Final Exam";
     public decimal PassPercent { get; set; } = 80m;
     public int? MaxRetakesPerLearner { get; set; }
     public int RetakeCooldownMinutes { get; set; }
-    public List<ExamQuestionEditorItem> Questions { get; set; } = new();
+    public List<AssessmentQuestionEditorItem> Questions { get; set; } = new();
 }
 
-public sealed class ExamQuestionEditorItem
+public sealed class AssessmentQuestionEditorItem
 {
     public Guid? QuestionId { get; set; }
     public int OrderIndex { get; set; }
@@ -143,7 +143,7 @@ public sealed class ExamQuestionEditorItem
     public string? FeedbackText { get; set; }
 }
 
-public class ExamService : IExamService
+public class AssessmentService : IAssessmentService
 {
     private readonly ApplicationDbContext _dbContext;
     private readonly IAuditLogService _auditLogService;
@@ -162,7 +162,7 @@ public class ExamService : IExamService
         new("What belongs in a first-30-day transaction plan?", "Lead intake scripts, disclosure timing, and supervision touchpoints", "Holiday decorations", "Personal slogans", "Office renovation notes", "A")
     ];
 
-    public ExamService(ApplicationDbContext dbContext, IAuditLogService auditLogService)
+    public AssessmentService(ApplicationDbContext dbContext, IAuditLogService auditLogService)
     {
         _dbContext = dbContext;
         _auditLogService = auditLogService;
@@ -171,7 +171,7 @@ public class ExamService : IExamService
     // Detects whether an exam's questions still exactly match the auto-seeded defaults from
     // EnsureDefaultExamForCourseAsync, so course-readiness checks can require an instructor to
     // actually author their own content rather than submitting the placeholder quiz for review as-is.
-    public static bool MatchesDefaultExamContent(CourseExam exam)
+    public static bool MatchesDefaultExamContent(CourseAssessment exam)
     {
         if (exam.Questions.Count != DefaultExamQuestionSpecs.Length)
         {
@@ -209,22 +209,22 @@ public class ExamService : IExamService
             return;
         }
 
-        var exam = await _dbContext.CourseExams
+        var exam = await _dbContext.CourseAssessments
             .Include(existing => existing.Questions)
-            .FirstOrDefaultAsync(existing => existing.CourseId == courseId && existing.IsRequired && existing.UnitId == null);
+            .FirstOrDefaultAsync(existing => existing.CourseId == courseId && existing.IsRequired && existing.ModuleId == null);
 
         if (exam is null)
         {
-            exam = new CourseExam
+            exam = new CourseAssessment
             {
                 CourseId = courseId,
-                UnitId = null,
+                ModuleId = null,
                 Title = defaultTitle,
                 PassPercent = 80m,
                 IsRequired = true
             };
 
-            _dbContext.CourseExams.Add(exam);
+            _dbContext.CourseAssessments.Add(exam);
         }
 
         var shouldSeedDefaultContent = exam.Questions.Count == 0;
@@ -257,7 +257,7 @@ public class ExamService : IExamService
                 continue;
             }
 
-            exam.Questions.Add(new ExamQuestion
+            exam.Questions.Add(new AssessmentQuestion
             {
                 Prompt = spec.Prompt,
                 OptionA = spec.OptionA,
@@ -271,7 +271,7 @@ public class ExamService : IExamService
 
         if (orderedQuestions.Count > DefaultExamQuestionSpecs.Length)
         {
-            _dbContext.ExamQuestions.RemoveRange(orderedQuestions.Skip(DefaultExamQuestionSpecs.Length));
+            _dbContext.AssessmentQuestions.RemoveRange(orderedQuestions.Skip(DefaultExamQuestionSpecs.Length));
         }
 
         try
@@ -284,7 +284,7 @@ public class ExamService : IExamService
         }
     }
 
-    public async Task<CourseExamView?> GetCourseExamAsync(Guid courseId, Guid? unitId = null)
+    public async Task<CourseAssessmentView?> GetCourseAssessmentAsync(Guid courseId, Guid? unitId = null)
     {
         await EnsureDefaultExamForCourseAsync(courseId);
 
@@ -292,9 +292,9 @@ public class ExamService : IExamService
         return examId is null ? null : await GetExamViewAsync(examId.Value);
     }
 
-    public async Task<CourseExamView?> GetExamViewAsync(Guid examId)
+    public async Task<CourseAssessmentView?> GetExamViewAsync(Guid examId)
     {
-        var exam = await _dbContext.CourseExams
+        var exam = await _dbContext.CourseAssessments
             .AsNoTracking()
             .Include(existing => existing.Questions)
             .FirstOrDefaultAsync(existing => existing.Id == examId);
@@ -304,14 +304,14 @@ public class ExamService : IExamService
             return null;
         }
 
-        return new CourseExamView(
+        return new CourseAssessmentView(
             exam.Id,
             exam.Title,
             exam.PassPercent,
             exam.IsRequired,
             exam.Questions
                 .OrderBy(question => question.OrderIndex)
-                .Select(question => new ExamQuestionView(
+                .Select(question => new AssessmentQuestionView(
                     question.Id,
                     question.Prompt,
                     question.OptionA,
@@ -333,7 +333,7 @@ public class ExamService : IExamService
 
     public async Task<Dictionary<Guid, string>> GetCorrectAnswerMapForExamAsync(Guid examId)
     {
-        var exam = await _dbContext.CourseExams
+        var exam = await _dbContext.CourseAssessments
             .AsNoTracking()
             .Include(existing => existing.Questions)
             .FirstOrDefaultAsync(existing => existing.Id == examId);
@@ -348,21 +348,21 @@ public class ExamService : IExamService
             .ToDictionary(question => question.Id, question => question.CorrectOption);
     }
 
-    public async Task<ExamEditorModel?> GetExamEditorAsync(Guid courseId)
+    public async Task<AssessmentEditorModel?> GetAssessmentEditorAsync(Guid courseId)
     {
         await EnsureDefaultExamForCourseAsync(courseId);
 
-        var exam = await _dbContext.CourseExams
+        var exam = await _dbContext.CourseAssessments
             .AsNoTracking()
             .Include(existing => existing.Questions)
-            .FirstOrDefaultAsync(existing => existing.CourseId == courseId && existing.IsRequired && existing.UnitId == null);
+            .FirstOrDefaultAsync(existing => existing.CourseId == courseId && existing.IsRequired && existing.ModuleId == null);
 
         if (exam is null)
         {
             return null;
         }
 
-        return new ExamEditorModel
+        return new AssessmentEditorModel
         {
             ExamId = exam.Id,
             Title = exam.Title,
@@ -371,7 +371,7 @@ public class ExamService : IExamService
             RetakeCooldownMinutes = exam.RetakeCooldownMinutes,
             Questions = exam.Questions
                 .OrderBy(question => question.OrderIndex)
-                .Select(question => new ExamQuestionEditorItem
+                .Select(question => new AssessmentQuestionEditorItem
                 {
                     QuestionId = question.Id,
                     OrderIndex = question.OrderIndex,
@@ -387,35 +387,35 @@ public class ExamService : IExamService
         };
     }
 
-    public async Task SaveExamEditorAsync(Guid courseId, ExamEditorModel editor, Guid actorUserId, string actorEmail)
+    public async Task SaveAssessmentEditorAsync(Guid courseId, AssessmentEditorModel editor, Guid actorUserId, string actorEmail)
     {
         if (editor.Questions.Count == 0)
         {
             throw new InvalidOperationException("Exam must include at least one question.");
         }
 
-        var exam = await _dbContext.CourseExams
+        var exam = await _dbContext.CourseAssessments
             .Include(existing => existing.Questions)
             .Include(existing => existing.Attempts)
-            .FirstOrDefaultAsync(existing => existing.CourseId == courseId && existing.IsRequired && existing.UnitId == null);
+            .FirstOrDefaultAsync(existing => existing.CourseId == courseId && existing.IsRequired && existing.ModuleId == null);
 
         if (exam is null)
         {
-            exam = new CourseExam
+            exam = new CourseAssessment
             {
                 CourseId = courseId,
                 IsRequired = true
             };
 
-            _dbContext.CourseExams.Add(exam);
+            _dbContext.CourseAssessments.Add(exam);
         }
 
         await ApplyExamEditorAsync(exam, courseId, editor, actorUserId, actorEmail);
     }
 
-    public async Task<ExamEditorModel?> GetExamEditorByIdAsync(Guid examId)
+    public async Task<AssessmentEditorModel?> GetExamEditorByIdAsync(Guid examId)
     {
-        var exam = await _dbContext.CourseExams
+        var exam = await _dbContext.CourseAssessments
             .AsNoTracking()
             .Include(existing => existing.Questions)
             .FirstOrDefaultAsync(existing => existing.Id == examId);
@@ -423,20 +423,20 @@ public class ExamService : IExamService
         return exam is null ? null : ToEditorModel(exam);
     }
 
-    public async Task SaveExamEditorByIdAsync(Guid examId, ExamEditorModel editor, Guid actorUserId, string actorEmail)
+    public async Task SaveExamEditorByIdAsync(Guid examId, AssessmentEditorModel editor, Guid actorUserId, string actorEmail)
     {
         if (editor.Questions.Count == 0)
         {
             throw new InvalidOperationException("Exam must include at least one question.");
         }
 
-        var exam = await _dbContext.CourseExams
+        var exam = await _dbContext.CourseAssessments
             .Include(existing => existing.Questions)
             .Include(existing => existing.Attempts)
             .FirstOrDefaultAsync(existing => existing.Id == examId)
             ?? throw new InvalidOperationException("Exam not found.");
 
-        if (exam.Kind == CourseExamKinds.Standard && exam.UnitId is null)
+        if (exam.Kind == CourseAssessmentKinds.Standard && exam.ModuleId is null)
         {
             throw new InvalidOperationException("The course Final Exam must be edited from the Final Exam editor.");
         }
@@ -444,74 +444,74 @@ public class ExamService : IExamService
         await ApplyExamEditorAsync(exam, exam.CourseId, editor, actorUserId, actorEmail);
     }
 
-    public async Task<CourseExamMenuInfo> CreateUnitExamAsync(Guid courseId, Guid unitId, Guid actorUserId, string actorEmail)
+    public async Task<CourseAssessmentMenuInfo> CreateUnitExamAsync(Guid courseId, Guid unitId, Guid actorUserId, string actorEmail)
     {
         var course = await _dbContext.Courses.AsNoTracking()
             .FirstOrDefaultAsync(existing => existing.Id == courseId)
             ?? throw new InvalidOperationException("Course not found.");
-        var unit = await _dbContext.Units.AsNoTracking()
+        var unit = await _dbContext.Modules.AsNoTracking()
             .FirstOrDefaultAsync(existing => existing.Id == unitId && existing.CourseId == courseId)
             ?? throw new InvalidOperationException("Unit not found in this course.");
 
-        var existingExam = await _dbContext.CourseExams
+        var existingExam = await _dbContext.CourseAssessments
             .FirstOrDefaultAsync(exam => exam.CourseId == courseId
-                && exam.UnitId == unitId
-                && exam.Kind == CourseExamKinds.Standard);
+                && exam.ModuleId == unitId
+                && exam.Kind == CourseAssessmentKinds.Standard);
         if (existingExam is not null)
         {
             throw new InvalidOperationException("This unit already has a Unit Exam.");
         }
 
-        var finalExamPassPercent = await _dbContext.CourseExams
+        var finalExamPassPercent = await _dbContext.CourseAssessments
             .Where(exam => exam.CourseId == courseId
-                && exam.UnitId == null
-                && exam.Kind == CourseExamKinds.Standard)
+                && exam.ModuleId == null
+                && exam.Kind == CourseAssessmentKinds.Standard)
             .Select(exam => (decimal?)exam.PassPercent)
             .FirstOrDefaultAsync();
-        var exam = new CourseExam
+        var exam = new CourseAssessment
         {
             CourseId = course.Id,
-            UnitId = unit.Id,
-            Kind = CourseExamKinds.Standard,
+            ModuleId = unit.Id,
+            Kind = CourseAssessmentKinds.Standard,
             Title = $"{unit.Title} Unit Exam",
             PassPercent = finalExamPassPercent ?? 80m,
             IsRequired = true
         };
 
-        _dbContext.CourseExams.Add(exam);
+        _dbContext.CourseAssessments.Add(exam);
         await _dbContext.SaveChangesAsync();
-        await _auditLogService.WriteAsync(actorUserId, actorEmail, "exam.created", "CourseExam", exam.Id,
+        await _auditLogService.WriteAsync(actorUserId, actorEmail, "exam.created", "CourseAssessment", exam.Id,
             $"CourseId={courseId}; Kind={exam.Kind}; UnitId={unitId}");
 
-        return new CourseExamMenuInfo(exam.Id, exam.Kind, exam.UnitId, exam.Title, exam.OrderIndex, 0);
+        return new CourseAssessmentMenuInfo(exam.Id, exam.Kind, exam.ModuleId, exam.Title, exam.OrderIndex, 0);
     }
 
-    public async Task<List<CourseExamMenuInfo>> GetCourseMenuExamsAsync(Guid courseId)
+    public async Task<List<CourseAssessmentMenuInfo>> GetCourseMenuExamsAsync(Guid courseId)
     {
-        return await _dbContext.CourseExams
+        return await _dbContext.CourseAssessments
             .AsNoTracking()
             .Where(exam => exam.CourseId == courseId)
-            .OrderBy(exam => exam.UnitId == null ? 1 : 0)
-            .ThenBy(exam => exam.UnitId)
+            .OrderBy(exam => exam.ModuleId == null ? 1 : 0)
+            .ThenBy(exam => exam.ModuleId)
             .ThenBy(exam => exam.OrderIndex)
-            .Select(exam => new CourseExamMenuInfo(exam.Id, exam.Kind, exam.UnitId, exam.Title, exam.OrderIndex, exam.Questions.Count, exam.ContentVersion, exam.IsRequired))
+            .Select(exam => new CourseAssessmentMenuInfo(exam.Id, exam.Kind, exam.ModuleId, exam.Title, exam.OrderIndex, exam.Questions.Count, exam.ContentVersion, exam.IsRequired))
             .ToListAsync();
     }
 
-    public async Task<List<SupplementalExamInfo>> GetSupplementalExamsAsync(Guid courseId)
+    public async Task<List<SupplementalAssessmentInfo>> GetSupplementalExamsAsync(Guid courseId)
     {
-        return await _dbContext.CourseExams
+        return await _dbContext.CourseAssessments
             .AsNoTracking()
-            .Where(exam => exam.CourseId == courseId && exam.Kind != CourseExamKinds.Standard)
+            .Where(exam => exam.CourseId == courseId && exam.Kind != CourseAssessmentKinds.Standard)
             .OrderBy(exam => exam.OrderIndex)
             .ThenBy(exam => exam.Title)
-            .Select(exam => new SupplementalExamInfo(exam.Id, exam.Kind, exam.UnitId, exam.Title, exam.OrderIndex, exam.Questions.Count))
+            .Select(exam => new SupplementalAssessmentInfo(exam.Id, exam.Kind, exam.ModuleId, exam.Title, exam.OrderIndex, exam.Questions.Count))
             .ToListAsync();
     }
 
-    public async Task<SupplementalExamInfo> CreateSupplementalExamAsync(Guid courseId, string kind, Guid? unitId, string? title, Guid actorUserId, string actorEmail)
+    public async Task<SupplementalAssessmentInfo> CreateSupplementalExamAsync(Guid courseId, string kind, Guid? unitId, string? title, Guid actorUserId, string actorEmail)
     {
-        if (kind != CourseExamKinds.Intermediate && kind != CourseExamKinds.Practice)
+        if (kind != CourseAssessmentKinds.Intermediate && kind != CourseAssessmentKinds.Practice)
         {
             throw new InvalidOperationException("Only Intermediate and Practice exams can be added here.");
         }
@@ -520,14 +520,14 @@ public class ExamService : IExamService
             ?? throw new InvalidOperationException("Course not found.");
         await EnsureDefaultExamForCourseAsync(courseId);
 
-        if (kind == CourseExamKinds.Intermediate)
+        if (kind == CourseAssessmentKinds.Intermediate)
         {
             if (unitId is null)
             {
                 throw new InvalidOperationException("An Intermediate Exam must follow a unit.");
             }
 
-            var unitExists = await _dbContext.Units.AnyAsync(unit => unit.Id == unitId && unit.CourseId == courseId);
+            var unitExists = await _dbContext.Modules.AnyAsync(unit => unit.Id == unitId && unit.CourseId == courseId);
             if (!unitExists)
             {
                 throw new InvalidOperationException("Unit not found in this course.");
@@ -536,43 +536,43 @@ public class ExamService : IExamService
         else
         {
             unitId = null;
-            if (await _dbContext.CourseExams.AnyAsync(exam => exam.CourseId == courseId && exam.Kind == CourseExamKinds.Practice))
+            if (await _dbContext.CourseAssessments.AnyAsync(exam => exam.CourseId == courseId && exam.Kind == CourseAssessmentKinds.Practice))
             {
                 throw new InvalidOperationException("This course already has a Practice Exam.");
             }
         }
 
-        var nextOrder = (await _dbContext.CourseExams
+        var nextOrder = (await _dbContext.CourseAssessments
             .Where(exam => exam.CourseId == courseId && exam.Kind == kind)
             .Select(exam => (int?)exam.OrderIndex)
             .MaxAsync() ?? 0) + 1;
 
-        var finalExam = await _dbContext.CourseExams
+        var finalExam = await _dbContext.CourseAssessments
             .AsNoTracking()
             .Include(existing => existing.Questions)
-            .FirstOrDefaultAsync(existing => existing.CourseId == courseId && existing.IsRequired && existing.Kind == CourseExamKinds.Standard && existing.UnitId == null);
+            .FirstOrDefaultAsync(existing => existing.CourseId == courseId && existing.IsRequired && existing.Kind == CourseAssessmentKinds.Standard && existing.ModuleId == null);
 
-        var exam = new CourseExam
+        var exam = new CourseAssessment
         {
             CourseId = courseId,
-            UnitId = unitId,
+            ModuleId = unitId,
             Kind = kind,
             OrderIndex = nextOrder,
             Title = string.IsNullOrWhiteSpace(title)
-                ? (kind == CourseExamKinds.Practice ? "Practice Exam" : $"Intermediate Exam {nextOrder}")
+                ? (kind == CourseAssessmentKinds.Practice ? "Practice Exam" : $"Intermediate Exam {nextOrder}")
                 : title.Trim(),
             PassPercent = finalExam?.PassPercent ?? 80m,
-            IsRequired = kind == CourseExamKinds.Intermediate,
-            MaxRetakesPerLearner = kind == CourseExamKinds.Intermediate ? finalExam?.MaxRetakesPerLearner : null,
-            RetakeCooldownMinutes = kind == CourseExamKinds.Intermediate ? finalExam?.RetakeCooldownMinutes ?? 0 : 0
+            IsRequired = kind == CourseAssessmentKinds.Intermediate,
+            MaxRetakesPerLearner = kind == CourseAssessmentKinds.Intermediate ? finalExam?.MaxRetakesPerLearner : null,
+            RetakeCooldownMinutes = kind == CourseAssessmentKinds.Intermediate ? finalExam?.RetakeCooldownMinutes ?? 0 : 0
         };
 
         // A Practice Exam mimics the Final Exam, so it starts as a copy of its questions.
-        if (kind == CourseExamKinds.Practice && finalExam is not null)
+        if (kind == CourseAssessmentKinds.Practice && finalExam is not null)
         {
             foreach (var question in finalExam.Questions.OrderBy(q => q.OrderIndex))
             {
-                exam.Questions.Add(new ExamQuestion
+                exam.Questions.Add(new AssessmentQuestion
                 {
                     Prompt = question.Prompt,
                     OptionA = question.OptionA,
@@ -586,38 +586,38 @@ public class ExamService : IExamService
             }
         }
 
-        _dbContext.CourseExams.Add(exam);
+        _dbContext.CourseAssessments.Add(exam);
         await _dbContext.SaveChangesAsync();
 
-        await _auditLogService.WriteAsync(actorUserId, actorEmail, "exam.created", "CourseExam", exam.Id,
+        await _auditLogService.WriteAsync(actorUserId, actorEmail, "exam.created", "CourseAssessment", exam.Id,
             $"CourseId={courseId}; Kind={kind}; UnitId={unitId}");
 
-        return new SupplementalExamInfo(exam.Id, exam.Kind, exam.UnitId, exam.Title, exam.OrderIndex, exam.Questions.Count);
+        return new SupplementalAssessmentInfo(exam.Id, exam.Kind, exam.ModuleId, exam.Title, exam.OrderIndex, exam.Questions.Count);
     }
 
     public async Task DeleteSupplementalExamAsync(Guid examId, Guid actorUserId, string actorEmail)
     {
-        var exam = await _dbContext.CourseExams.FirstOrDefaultAsync(existing => existing.Id == examId)
+        var exam = await _dbContext.CourseAssessments.FirstOrDefaultAsync(existing => existing.Id == examId)
             ?? throw new InvalidOperationException("Exam not found.");
 
-        if (exam.Kind == CourseExamKinds.Standard)
+        if (exam.Kind == CourseAssessmentKinds.Standard)
         {
             throw new InvalidOperationException("Only Intermediate and Practice exams can be deleted here.");
         }
 
-        if (await _dbContext.ExamAttempts.AnyAsync(attempt => attempt.CourseExamId == examId))
+        if (await _dbContext.AssessmentAttempts.AnyAsync(attempt => attempt.CourseAssessmentId == examId))
         {
             throw new InvalidOperationException("An exam with recorded attempts cannot be deleted. Retain it for audit history.");
         }
 
-        _dbContext.CourseExams.Remove(exam);
+        _dbContext.CourseAssessments.Remove(exam);
         await _dbContext.SaveChangesAsync();
 
-        await _auditLogService.WriteAsync(actorUserId, actorEmail, "exam.deleted", "CourseExam", examId,
+        await _auditLogService.WriteAsync(actorUserId, actorEmail, "exam.deleted", "CourseAssessment", examId,
             $"CourseId={exam.CourseId}; Kind={exam.Kind}");
     }
 
-    private static ExamEditorModel ToEditorModel(CourseExam exam) => new()
+    private static AssessmentEditorModel ToEditorModel(CourseAssessment exam) => new()
     {
         ExamId = exam.Id,
         Title = exam.Title,
@@ -626,7 +626,7 @@ public class ExamService : IExamService
         RetakeCooldownMinutes = exam.RetakeCooldownMinutes,
         Questions = exam.Questions
             .OrderBy(question => question.OrderIndex)
-            .Select(question => new ExamQuestionEditorItem
+            .Select(question => new AssessmentQuestionEditorItem
             {
                 QuestionId = question.Id,
                 OrderIndex = question.OrderIndex,
@@ -641,13 +641,13 @@ public class ExamService : IExamService
             .ToList()
     };
 
-    private async Task ApplyExamEditorAsync(CourseExam exam, Guid courseId, ExamEditorModel editor, Guid actorUserId, string actorEmail)
+    private async Task ApplyExamEditorAsync(CourseAssessment exam, Guid courseId, AssessmentEditorModel editor, Guid actorUserId, string actorEmail)
     {
         var defaultTitle = exam.Kind switch
         {
-            CourseExamKinds.Practice => "Practice Exam",
-            CourseExamKinds.Intermediate => "Intermediate Exam",
-            _ when exam.UnitId.HasValue => "Unit Exam",
+            CourseAssessmentKinds.Practice => "Practice Exam",
+            CourseAssessmentKinds.Intermediate => "Intermediate Exam",
+            _ when exam.ModuleId.HasValue => "Unit Exam",
             _ => "Final Exam"
         };
 
@@ -693,20 +693,20 @@ public class ExamService : IExamService
             var input = editor.Questions[index];
             ValidateEditorQuestion(input, index + 1);
 
-            ExamQuestion question;
+            AssessmentQuestion question;
             if (input.QuestionId.HasValue && existingQuestionsById.TryGetValue(input.QuestionId.Value, out var existingQuestion))
             {
                 question = existingQuestion;
             }
             else
             {
-                question = new ExamQuestion
+                question = new AssessmentQuestion
                 {
-                    CourseExam = exam
+                    CourseAssessment = exam
                 };
 
                 exam.Questions.Add(question);
-                _dbContext.ExamQuestions.Add(question);
+                _dbContext.AssessmentQuestions.Add(question);
             }
 
             question.Prompt = input.Prompt.Trim();
@@ -728,21 +728,21 @@ public class ExamService : IExamService
         if (removedQuestions.Count > 0)
         {
             var removedQuestionIds = removedQuestions.Select(question => question.Id).ToList();
-            var historicalAnswers = await _dbContext.ExamAnswers
-                .Where(answer => answer.ExamQuestionId.HasValue && removedQuestionIds.Contains(answer.ExamQuestionId.Value))
+            var historicalAnswers = await _dbContext.AssessmentAnswers
+                .Where(answer => answer.AssessmentQuestionId.HasValue && removedQuestionIds.Contains(answer.AssessmentQuestionId.Value))
                 .ToListAsync();
             foreach (var answer in historicalAnswers)
             {
-                answer.ExamQuestionId = null;
+                answer.AssessmentQuestionId = null;
             }
 
-            _dbContext.ExamQuestions.RemoveRange(removedQuestions);
+            _dbContext.AssessmentQuestions.RemoveRange(removedQuestions);
         }
 
         if (contentChanged)
         {
             exam.ContentVersion += 1;
-            if (exam.Kind != CourseExamKinds.Practice)
+            if (exam.Kind != CourseAssessmentKinds.Practice)
             {
                 var issuedCertificates = await _dbContext.CompletionCertificates
                     .Where(certificate => certificate.CourseId == courseId && !certificate.IsRevoked)
@@ -762,25 +762,25 @@ public class ExamService : IExamService
             actorUserId,
             actorEmail,
             "exam.updated",
-            "CourseExam",
+            "CourseAssessment",
             exam.Id,
             $"CourseId={courseId}; Questions={editor.Questions.Count}; PassPercent={exam.PassPercent:0.##}");
     }
 
-    public async Task<ExamEligibility> GetEligibilityAsync(Guid courseId, Guid userId, Guid? unitId = null)
+    public async Task<AssessmentEligibility> GetEligibilityAsync(Guid courseId, Guid userId, Guid? unitId = null)
     {
         await EnsureDefaultExamForCourseAsync(courseId);
 
         var courseExists = await _dbContext.Courses.AsNoTracking().AnyAsync(existing => existing.Id == courseId);
         if (!courseExists)
         {
-            return new ExamEligibility(false, false, null, "Course not found.", false, 0, 0, false, false);
+            return new AssessmentEligibility(false, false, null, "Course not found.", false, 0, 0, false, false);
         }
 
         var examId = await ResolveStandardExamIdAsync(courseId, unitId);
         if (examId is null)
         {
-            return new ExamEligibility(false, true, null, null, false, 0, 0, false, false);
+            return new AssessmentEligibility(false, true, null, null, false, 0, 0, false, false);
         }
 
         return await GetEligibilityForExamAsync(examId.Value, userId);
@@ -788,20 +788,20 @@ public class ExamService : IExamService
 
     private async Task<Guid?> ResolveStandardExamIdAsync(Guid courseId, Guid? unitId)
     {
-        return await _dbContext.CourseExams
+        return await _dbContext.CourseAssessments
             .AsNoTracking()
             .Where(existing => existing.CourseId == courseId
                 && existing.IsRequired
-                && existing.Kind == CourseExamKinds.Standard
-                && existing.UnitId == unitId)
+                && existing.Kind == CourseAssessmentKinds.Standard
+                && existing.ModuleId == unitId)
             .OrderBy(existing => existing.Title)
             .Select(existing => (Guid?)existing.Id)
             .FirstOrDefaultAsync();
     }
 
-    public async Task<ExamEligibility> GetEligibilityForExamAsync(Guid examId, Guid userId)
+    public async Task<AssessmentEligibility> GetEligibilityForExamAsync(Guid examId, Guid userId)
     {
-        var exam = await _dbContext.CourseExams
+        var exam = await _dbContext.CourseAssessments
             .AsNoTracking()
             .Where(existing => existing.Id == examId)
             .Select(existing => new { existing.Id, existing.CourseId, existing.Kind, existing.IsRequired, existing.MaxRetakesPerLearner, existing.RetakeCooldownMinutes, existing.PassPercent, existing.ContentVersion })
@@ -809,7 +809,7 @@ public class ExamService : IExamService
 
         if (exam is null)
         {
-            return new ExamEligibility(false, false, null, "Exam not found.", false, 0, 0, false, false);
+            return new AssessmentEligibility(false, false, null, "Exam not found.", false, 0, 0, false, false);
         }
 
         var courseId = exam.CourseId;
@@ -819,16 +819,16 @@ public class ExamService : IExamService
 
         if (course is null)
         {
-            return new ExamEligibility(false, false, null, "Course not found.", false, 0, 0, false, false);
+            return new AssessmentEligibility(false, false, null, "Course not found.", false, 0, 0, false, false);
         }
 
-        if (string.Equals(exam.Kind, CourseExamKinds.Practice, StringComparison.Ordinal))
+        if (string.Equals(exam.Kind, CourseAssessmentKinds.Practice, StringComparison.Ordinal))
         {
-            var practiceLatest = await _dbContext.ExamAttempts
+            var practiceLatest = await _dbContext.AssessmentAttempts
                 .AsNoTracking()
-                .Where(attempt => attempt.CourseExamId == exam.Id && attempt.UserAccountId == userId && attempt.ExamVersion == exam.ContentVersion)
+                .Where(attempt => attempt.CourseAssessmentId == exam.Id && attempt.UserAccountId == userId && attempt.ExamVersion == exam.ContentVersion)
                 .OrderByDescending(attempt => attempt.SubmittedAt)
-                .Select(attempt => new ExamAttemptSummary(
+                .Select(attempt => new AssessmentAttemptSummary(
                     attempt.SubmittedAt,
                     attempt.ScorePercent,
                     attempt.Passed,
@@ -836,29 +836,29 @@ public class ExamService : IExamService
                     attempt.Answers.Count(answer => answer.IsCorrect),
                     attempt.StartedAt))
                 .FirstOrDefaultAsync();
-            var practiceAttempts = await _dbContext.ExamAttempts
+            var practiceAttempts = await _dbContext.AssessmentAttempts
                 .AsNoTracking()
-                .CountAsync(attempt => attempt.CourseExamId == exam.Id && attempt.UserAccountId == userId && attempt.ExamVersion == exam.ContentVersion);
-            var practicePassed = await _dbContext.ExamAttempts
+                .CountAsync(attempt => attempt.CourseAssessmentId == exam.Id && attempt.UserAccountId == userId && attempt.ExamVersion == exam.ContentVersion);
+            var practicePassed = await _dbContext.AssessmentAttempts
                 .AsNoTracking()
-                .AnyAsync(attempt => attempt.CourseExamId == exam.Id && attempt.UserAccountId == userId && attempt.ExamVersion == exam.ContentVersion && attempt.Passed);
+                .AnyAsync(attempt => attempt.CourseAssessmentId == exam.Id && attempt.UserAccountId == userId && attempt.ExamVersion == exam.ContentVersion && attempt.Passed);
 
             // Practice is never gated: unlimited attempts, no cooldown, no proctoring.
-            return new ExamEligibility(true, practicePassed, practiceLatest, null, false, practiceAttempts, practiceAttempts + 1, true, false);
+            return new AssessmentEligibility(true, practicePassed, practiceLatest, null, false, practiceAttempts, practiceAttempts + 1, true, false);
         }
 
         if (!exam.IsRequired)
         {
-            return new ExamEligibility(false, true, null, null, false, 0, 0, false, false);
+            return new AssessmentEligibility(false, true, null, null, false, 0, 0, false, false);
         }
 
         var requiredPassPercent = course.UsesUnitBasedStructure ? course.MinimumPassingPercent : exam.PassPercent;
 
-        var latestAttempt = await _dbContext.ExamAttempts
+        var latestAttempt = await _dbContext.AssessmentAttempts
             .AsNoTracking()
-            .Where(attempt => attempt.CourseExamId == exam.Id && attempt.UserAccountId == userId && attempt.ExamVersion == exam.ContentVersion)
+            .Where(attempt => attempt.CourseAssessmentId == exam.Id && attempt.UserAccountId == userId && attempt.ExamVersion == exam.ContentVersion)
             .OrderByDescending(attempt => attempt.SubmittedAt)
-            .Select(attempt => new ExamAttemptSummary(
+            .Select(attempt => new AssessmentAttemptSummary(
                 attempt.SubmittedAt,
                 attempt.ScorePercent,
                 attempt.Passed,
@@ -867,16 +867,16 @@ public class ExamService : IExamService
                 attempt.StartedAt))
             .FirstOrDefaultAsync();
 
-        var hasPassed = await _dbContext.ExamAttempts
+        var hasPassed = await _dbContext.AssessmentAttempts
             .AsNoTracking()
-            .AnyAsync(attempt => attempt.CourseExamId == exam.Id && attempt.UserAccountId == userId && attempt.ExamVersion == exam.ContentVersion && attempt.Passed);
-        var attemptsUsed = await _dbContext.ExamAttempts
+            .AnyAsync(attempt => attempt.CourseAssessmentId == exam.Id && attempt.UserAccountId == userId && attempt.ExamVersion == exam.ContentVersion && attempt.Passed);
+        var attemptsUsed = await _dbContext.AssessmentAttempts
             .AsNoTracking()
-            .CountAsync(attempt => attempt.CourseExamId == exam.Id && attempt.UserAccountId == userId && attempt.ExamVersion == exam.ContentVersion);
+            .CountAsync(attempt => attempt.CourseAssessmentId == exam.Id && attempt.UserAccountId == userId && attempt.ExamVersion == exam.ContentVersion);
 
-        var firstAttemptPassed = await _dbContext.ExamAttempts
+        var firstAttemptPassed = await _dbContext.AssessmentAttempts
             .AsNoTracking()
-            .Where(attempt => attempt.CourseExamId == exam.Id && attempt.UserAccountId == userId && attempt.ExamVersion == exam.ContentVersion)
+            .Where(attempt => attempt.CourseAssessmentId == exam.Id && attempt.UserAccountId == userId && attempt.ExamVersion == exam.ContentVersion)
             .OrderBy(attempt => attempt.AttemptNumber)
             .ThenBy(attempt => attempt.SubmittedAt)
             .Select(attempt => (bool?)attempt.Passed)
@@ -884,7 +884,7 @@ public class ExamService : IExamService
 
         var grant = await _dbContext.RetakeGrants
             .AsNoTracking()
-            .FirstOrDefaultAsync(existing => existing.CourseExamId == exam.Id && existing.UserAccountId == userId);
+            .FirstOrDefaultAsync(existing => existing.CourseAssessmentId == exam.Id && existing.UserAccountId == userId);
         var hasRetakeGrantOverride = grant is not null && grant.GrantedAttempts > 0;
         var effectiveHasPassed = hasPassed && !hasRetakeGrantOverride;
         var requiresProctoredExam = course.RequiresProctoredExam;
@@ -922,7 +922,7 @@ public class ExamService : IExamService
                 : $"Latest exam attempt did not pass. Submit another attempt to unlock certification at {requiredPassPercent}% or higher.";
         }
 
-        return new ExamEligibility(
+        return new AssessmentEligibility(
             true,
             effectiveHasPassed,
             latestAttempt,
@@ -934,7 +934,7 @@ public class ExamService : IExamService
             requiresProctoredExam && !hasActiveProctoringSession);
     }
 
-    public async Task<ExamAttemptSummary> SubmitAttemptAsync(
+    public async Task<AssessmentAttemptSummary> SubmitAttemptAsync(
         Guid courseId,
         Guid userId,
         Dictionary<Guid, string> answersByQuestionId,
@@ -952,14 +952,14 @@ public class ExamService : IExamService
         return await SubmitAttemptForExamAsync(examId.Value, userId, answersByQuestionId, startedAtUtc);
     }
 
-    public async Task<ExamAttemptSummary> SubmitAttemptForExamAsync(
+    public async Task<AssessmentAttemptSummary> SubmitAttemptForExamAsync(
         Guid examId,
         Guid userId,
         Dictionary<Guid, string> answersByQuestionId,
         DateTime? startedAtUtc = null)
     {
         await using var transaction = await _dbContext.Database.BeginTransactionAsync();
-        var exam = await _dbContext.CourseExams
+        var exam = await _dbContext.CourseAssessments
             .AsNoTracking()
             .Include(existing => existing.Questions)
             .FirstOrDefaultAsync(existing => existing.Id == examId);
@@ -970,7 +970,7 @@ public class ExamService : IExamService
         }
 
         var courseId = exam.CourseId;
-        var isPractice = string.Equals(exam.Kind, CourseExamKinds.Practice, StringComparison.Ordinal);
+        var isPractice = string.Equals(exam.Kind, CourseAssessmentKinds.Practice, StringComparison.Ordinal);
 
         var course = await _dbContext.Courses
             .AsNoTracking()
@@ -1001,9 +1001,9 @@ public class ExamService : IExamService
             throw new InvalidOperationException("Exam has no questions.");
         }
 
-        var existingAttempts = await _dbContext.ExamAttempts
+        var existingAttempts = await _dbContext.AssessmentAttempts
             .AsNoTracking()
-            .Where(existing => existing.CourseExamId == exam.Id && existing.UserAccountId == userId)
+            .Where(existing => existing.CourseAssessmentId == exam.Id && existing.UserAccountId == userId)
             .Where(existing => existing.ExamVersion == exam.ContentVersion)
             .OrderByDescending(existing => existing.SubmittedAt)
             .ToListAsync();
@@ -1015,12 +1015,12 @@ public class ExamService : IExamService
 
         var attemptCount = existingAttempts.Count;
         var latestAttempt = existingAttempts.FirstOrDefault();
-        var attemptNumber = await _dbContext.ExamAttempts
-            .CountAsync(existing => existing.CourseExamId == exam.Id && existing.UserAccountId == userId) + 1;
+        var attemptNumber = await _dbContext.AssessmentAttempts
+            .CountAsync(existing => existing.CourseAssessmentId == exam.Id && existing.UserAccountId == userId) + 1;
 
         var grant = await _dbContext.RetakeGrants
             .AsNoTracking()
-            .FirstOrDefaultAsync(existing => existing.CourseExamId == exam.Id && existing.UserAccountId == userId);
+            .FirstOrDefaultAsync(existing => existing.CourseAssessmentId == exam.Id && existing.UserAccountId == userId);
 
         var firstAttempt = existingAttempts
             .OrderBy(existing => existing.AttemptNumber)
@@ -1051,15 +1051,15 @@ public class ExamService : IExamService
         var attemptStartedAtUtc = startedAtUtc.HasValue && startedAtUtc.Value <= submittedAtUtc
             ? startedAtUtc.Value
             : submittedAtUtc;
-        var unitTitle = exam.UnitId.HasValue
-            ? await _dbContext.Units
-                .Where(unit => unit.Id == exam.UnitId.Value)
+        var unitTitle = exam.ModuleId.HasValue
+            ? await _dbContext.Modules
+                .Where(unit => unit.Id == exam.ModuleId.Value)
                 .Select(unit => unit.Title)
                 .FirstOrDefaultAsync()
             : null;
-        var attempt = new ExamAttempt
+        var attempt = new AssessmentAttempt
         {
-            CourseExamId = exam.Id,
+            CourseAssessmentId = exam.Id,
             UserAccountId = userId,
             ExamVersion = exam.ContentVersion,
             StartedAt = attemptStartedAtUtc,
@@ -1067,9 +1067,9 @@ public class ExamService : IExamService
             AttemptNumber = attemptNumber,
             ExamProctoringSessionId = proctoringSession?.Id,
             CourseTitleSnapshot = course?.Title,
-            ExamTitleSnapshot = exam.Title,
-            ExamKindSnapshot = exam.Kind,
-            UnitTitleSnapshot = unitTitle
+            AssessmentTitleSnapshot = exam.Title,
+            AssessmentKindSnapshot = exam.Kind,
+            ModuleTitleSnapshot = unitTitle
         };
 
         var correctAnswers = 0;
@@ -1085,9 +1085,9 @@ public class ExamService : IExamService
                 correctAnswers += 1;
             }
 
-            attempt.Answers.Add(new ExamAnswer
+            attempt.Answers.Add(new AssessmentAnswer
             {
-                ExamQuestionId = question.Id,
+                AssessmentQuestionId = question.Id,
                 QuestionOrderSnapshot = question.OrderIndex,
                 SelectedOption = string.IsNullOrWhiteSpace(selected) ? "-" : selected,
                 IsCorrect = isCorrect,
@@ -1112,7 +1112,7 @@ public class ExamService : IExamService
             ? "Pass. Exam requirements are satisfied."
             : $"Not passed yet. You need {requiredPassPercent}% or higher to meet the course requirement.";
 
-        _dbContext.ExamAttempts.Add(attempt);
+        _dbContext.AssessmentAttempts.Add(attempt);
         if (proctoringSession is not null)
         {
             proctoringSession.UsedAtUtc = attempt.SubmittedAt;
@@ -1128,12 +1128,12 @@ public class ExamService : IExamService
             userId,
             actorEmail,
             isPractice ? "exam.practice.attempt" : passed ? "exam.attempt.passed" : "exam.attempt.failed",
-            "CourseExam",
+            "CourseAssessment",
             exam.Id,
             $"Score={score:0.##}; PassPercent={exam.PassPercent:0.##}");
 
         await transaction.CommitAsync();
-        return new ExamAttemptSummary(attempt.SubmittedAt, score, passed, totalQuestions, correctAnswers, attempt.StartedAt);
+        return new AssessmentAttemptSummary(attempt.SubmittedAt, score, passed, totalQuestions, correctAnswers, attempt.StartedAt);
     }
 
     private static int? GetBaseAttemptsAllowed(Course? course, int? maxRetakesPerLearner, bool? firstAttemptPassed, bool hasRetakeGrantOverride)
@@ -1153,7 +1153,7 @@ public class ExamService : IExamService
             : 2;
     }
 
-    public async Task<List<ExamAttemptHistoryItem>> GetAttemptHistoryAsync(Guid courseId, Guid userId, Guid? unitId = null)
+    public async Task<List<AssessmentAttemptHistoryItem>> GetAttemptHistoryAsync(Guid courseId, Guid userId, Guid? unitId = null)
     {
         await EnsureDefaultExamForCourseAsync(courseId);
 
@@ -1163,7 +1163,7 @@ public class ExamService : IExamService
             return [];
         }
 
-        var currentVersion = await _dbContext.CourseExams
+        var currentVersion = await _dbContext.CourseAssessments
             .Where(exam => exam.Id == examId.Value)
             .Select(exam => exam.ContentVersion)
             .SingleAsync();
@@ -1171,16 +1171,16 @@ public class ExamService : IExamService
         return history.Where(attempt => attempt.ExamVersion == currentVersion).ToList();
     }
 
-    public async Task<List<ExamAttemptHistoryItem>> GetAttemptHistoryForCourseAsync(Guid courseId, Guid userId)
+    public async Task<List<AssessmentAttemptHistoryItem>> GetAttemptHistoryForCourseAsync(Guid courseId, Guid userId)
     {
-        var attempts = await _dbContext.ExamAttempts
+        var attempts = await _dbContext.AssessmentAttempts
             .AsNoTracking()
-            .Include(attempt => attempt.CourseExam)
+            .Include(attempt => attempt.CourseAssessment)
                 .ThenInclude(exam => exam!.Course)
             .Include(attempt => attempt.Answers)
-                .ThenInclude(answer => answer.ExamQuestion)
-            .Where(attempt => attempt.CourseExam != null
-                && attempt.CourseExam.CourseId == courseId
+                .ThenInclude(answer => answer.AssessmentQuestion)
+            .Where(attempt => attempt.CourseAssessment != null
+                && attempt.CourseAssessment.CourseId == courseId
                 && attempt.UserAccountId == userId)
             .OrderByDescending(attempt => attempt.SubmittedAt)
             .ToListAsync();
@@ -1188,26 +1188,26 @@ public class ExamService : IExamService
         return attempts.Select(ToHistoryItem).ToList();
     }
 
-    public async Task<List<ExamAttemptHistoryItem>> GetAttemptHistoryForExamAsync(Guid examId, Guid userId)
+    public async Task<List<AssessmentAttemptHistoryItem>> GetAttemptHistoryForExamAsync(Guid examId, Guid userId)
     {
-        var attempts = await _dbContext.ExamAttempts
+        var attempts = await _dbContext.AssessmentAttempts
             .AsNoTracking()
-            .Include(attempt => attempt.CourseExam)
+            .Include(attempt => attempt.CourseAssessment)
                 .ThenInclude(exam => exam!.Course)
             .Include(attempt => attempt.Answers)
-                .ThenInclude(answer => answer.ExamQuestion)
-            .Where(attempt => attempt.CourseExamId == examId && attempt.UserAccountId == userId)
+                .ThenInclude(answer => answer.AssessmentQuestion)
+            .Where(attempt => attempt.CourseAssessmentId == examId && attempt.UserAccountId == userId)
             .OrderByDescending(attempt => attempt.SubmittedAt)
             .ToListAsync();
 
         return attempts.Select(ToHistoryItem).ToList();
     }
 
-    public async Task<List<ExamAttemptAuditRecord>> GetAttemptAuditAsync(Guid? courseId = null, Guid? learnerUserId = null)
+    public async Task<List<AssessmentAttemptAuditRecord>> GetAttemptAuditAsync(Guid? courseId = null, Guid? learnerUserId = null)
     {
-        var query = _dbContext.ExamAttempts
+        var query = _dbContext.AssessmentAttempts
             .AsNoTracking()
-            .Include(attempt => attempt.CourseExam)
+            .Include(attempt => attempt.CourseAssessment)
                 .ThenInclude(exam => exam!.Course)
             .Include(attempt => attempt.UserAccount)
             .Include(attempt => attempt.Answers)
@@ -1215,7 +1215,7 @@ public class ExamService : IExamService
 
         if (courseId.HasValue)
         {
-            query = query.Where(attempt => attempt.CourseExam != null && attempt.CourseExam.CourseId == courseId.Value);
+            query = query.Where(attempt => attempt.CourseAssessment != null && attempt.CourseAssessment.CourseId == courseId.Value);
         }
 
         if (learnerUserId.HasValue)
@@ -1229,16 +1229,16 @@ public class ExamService : IExamService
 
         return attempts.Select(attempt =>
         {
-            var exam = attempt.CourseExam;
+            var exam = attempt.CourseAssessment;
             var learner = attempt.UserAccount;
-            return new ExamAttemptAuditRecord(
+            return new AssessmentAttemptAuditRecord(
                 attempt.Id,
                 exam?.CourseId ?? Guid.Empty,
                 attempt.CourseTitleSnapshot ?? exam?.Course?.Title ?? "Course",
-                attempt.CourseExamId,
-                attempt.ExamTitleSnapshot ?? exam?.Title ?? "Exam",
-                attempt.ExamKindSnapshot ?? exam?.Kind ?? CourseExamKinds.Standard,
-                attempt.UnitTitleSnapshot,
+                attempt.CourseAssessmentId,
+                attempt.AssessmentTitleSnapshot ?? exam?.Title ?? "Exam",
+                attempt.AssessmentKindSnapshot ?? exam?.Kind ?? CourseAssessmentKinds.Standard,
+                attempt.ModuleTitleSnapshot,
                 attempt.UserAccountId,
                 learner?.DisplayName ?? "Student",
                 learner?.Email ?? string.Empty,
@@ -1253,32 +1253,32 @@ public class ExamService : IExamService
         }).ToList();
     }
 
-    private static ExamAttemptHistoryItem ToHistoryItem(ExamAttempt attempt)
+    private static AssessmentAttemptHistoryItem ToHistoryItem(AssessmentAttempt attempt)
     {
-        var exam = attempt.CourseExam;
-        return new ExamAttemptHistoryItem(
+        var exam = attempt.CourseAssessment;
+        return new AssessmentAttemptHistoryItem(
             attempt.AttemptNumber,
             attempt.SubmittedAt,
             attempt.ScorePercent,
             attempt.Passed,
             attempt.Answers
                 .OrderBy(answer => answer.QuestionOrderSnapshot)
-                .Select(answer => new ExamAttemptAnswerReview(
-                    answer.PromptSnapshot ?? answer.ExamQuestion?.Prompt ?? "Question",
+                .Select(answer => new AssessmentAttemptAnswerReview(
+                    answer.PromptSnapshot ?? answer.AssessmentQuestion?.Prompt ?? "Question",
                     answer.SelectedOption,
-                    answer.CorrectOptionSnapshot ?? answer.ExamQuestion?.CorrectOption ?? "-",
+                    answer.CorrectOptionSnapshot ?? answer.AssessmentQuestion?.CorrectOption ?? "-",
                     answer.IsCorrect,
-                    answer.FeedbackTextSnapshot ?? answer.ExamQuestion?.FeedbackText,
-                    answer.OptionASnapshot ?? answer.ExamQuestion?.OptionA,
-                    answer.OptionBSnapshot ?? answer.ExamQuestion?.OptionB,
-                    answer.OptionCSnapshot ?? answer.ExamQuestion?.OptionC,
-                    answer.OptionDSnapshot ?? answer.ExamQuestion?.OptionD))
+                    answer.FeedbackTextSnapshot ?? answer.AssessmentQuestion?.FeedbackText,
+                    answer.OptionASnapshot ?? answer.AssessmentQuestion?.OptionA,
+                    answer.OptionBSnapshot ?? answer.AssessmentQuestion?.OptionB,
+                    answer.OptionCSnapshot ?? answer.AssessmentQuestion?.OptionC,
+                    answer.OptionDSnapshot ?? answer.AssessmentQuestion?.OptionD))
                 .ToList(),
             attempt.FeedbackSummary,
-            attempt.CourseExamId,
-            attempt.ExamTitleSnapshot ?? exam?.Title ?? "Exam",
-            attempt.ExamKindSnapshot ?? exam?.Kind ?? CourseExamKinds.Standard,
-            attempt.UnitTitleSnapshot,
+            attempt.CourseAssessmentId,
+            attempt.AssessmentTitleSnapshot ?? exam?.Title ?? "Exam",
+            attempt.AssessmentKindSnapshot ?? exam?.Kind ?? CourseAssessmentKinds.Standard,
+            attempt.ModuleTitleSnapshot,
             attempt.StartedAt,
             attempt.ExamVersion);
     }
@@ -1292,8 +1292,8 @@ public class ExamService : IExamService
 
         await EnsureDefaultExamForCourseAsync(courseId);
 
-        var exam = await _dbContext.CourseExams
-            .Where(existing => existing.CourseId == courseId && existing.IsRequired && existing.UnitId == null)
+        var exam = await _dbContext.CourseAssessments
+            .Where(existing => existing.CourseId == courseId && existing.IsRequired && existing.ModuleId == null)
             .Select(existing => new { existing.Id, existing.RetakeCooldownMinutes })
             .FirstOrDefaultAsync();
 
@@ -1303,13 +1303,13 @@ public class ExamService : IExamService
         }
 
         var grant = await _dbContext.RetakeGrants
-            .FirstOrDefaultAsync(existing => existing.CourseExamId == exam.Id && existing.UserAccountId == learnerUserId);
+            .FirstOrDefaultAsync(existing => existing.CourseAssessmentId == exam.Id && existing.UserAccountId == learnerUserId);
 
         if (grant is null)
         {
             grant = new RetakeGrant
             {
-                CourseExamId = exam.Id,
+                CourseAssessmentId = exam.Id,
                 UserAccountId = learnerUserId,
                 GrantedAttempts = grantedAttempts,
                 GrantedByAdminId = adminUserId,
@@ -1331,16 +1331,16 @@ public class ExamService : IExamService
         }
 
         await _dbContext.SaveChangesAsync();
-        await _auditLogService.WriteAsync(adminUserId, adminEmail, "exam.retake.granted", "CourseExam", exam.Id, $"Learner={learnerUserId}; Attempts={grantedAttempts}; ResetCooldownTimer={resetCooldownTimer}");
+        await _auditLogService.WriteAsync(adminUserId, adminEmail, "exam.retake.granted", "CourseAssessment", exam.Id, $"Learner={learnerUserId}; Attempts={grantedAttempts}; ResetCooldownTimer={resetCooldownTimer}");
     }
 
-    public async Task<List<RetakeGrantView>> GetRetakeGrantsAsync(Guid courseId)
+    public async Task<List<AssessmentRetakeGrantView>> GetRetakeGrantsAsync(Guid courseId)
     {
         await EnsureDefaultExamForCourseAsync(courseId);
 
-        var examId = await _dbContext.CourseExams
+        var examId = await _dbContext.CourseAssessments
             .AsNoTracking()
-            .Where(existing => existing.CourseId == courseId && existing.IsRequired && existing.UnitId == null)
+            .Where(existing => existing.CourseId == courseId && existing.IsRequired && existing.ModuleId == null)
             .Select(existing => (Guid?)existing.Id)
             .FirstOrDefaultAsync();
 
@@ -1353,12 +1353,12 @@ public class ExamService : IExamService
             .AsNoTracking()
             .Include(grant => grant.UserAccount)
             .Include(grant => grant.GrantedByAdmin)
-            .Where(grant => grant.CourseExamId == examId.Value)
+            .Where(grant => grant.CourseAssessmentId == examId.Value)
             .OrderByDescending(grant => grant.GrantedAt)
             .ToListAsync();
 
         return grants
-            .Select(grant => new RetakeGrantView(
+            .Select(grant => new AssessmentRetakeGrantView(
                 grant.UserAccountId,
                 $"{grant.UserAccount?.DisplayName ?? "Student"} ({grant.UserAccount?.Email ?? "unknown@lms.local"})",
                 grant.GrantedAttempts,
@@ -1377,8 +1377,8 @@ public class ExamService : IExamService
 
         await EnsureDefaultExamForCourseAsync(courseId);
 
-        var exam = await _dbContext.CourseExams
-            .Where(existing => existing.CourseId == courseId && existing.IsRequired && existing.UnitId == null)
+        var exam = await _dbContext.CourseAssessments
+            .Where(existing => existing.CourseId == courseId && existing.IsRequired && existing.ModuleId == null)
             .Select(existing => new { existing.Id, existing.RetakeCooldownMinutes })
             .FirstOrDefaultAsync();
 
@@ -1388,13 +1388,13 @@ public class ExamService : IExamService
         }
 
         var grant = await _dbContext.RetakeGrants
-            .FirstOrDefaultAsync(existing => existing.CourseExamId == exam.Id && existing.UserAccountId == learnerUserId);
+            .FirstOrDefaultAsync(existing => existing.CourseAssessmentId == exam.Id && existing.UserAccountId == learnerUserId);
 
         if (grant is null)
         {
             grant = new RetakeGrant
             {
-                CourseExamId = exam.Id,
+                CourseAssessmentId = exam.Id,
                 UserAccountId = learnerUserId,
                 GrantedAttempts = grantedAttempts,
                 GrantedByAdminId = adminUserId,
@@ -1416,15 +1416,15 @@ public class ExamService : IExamService
         }
 
         await _dbContext.SaveChangesAsync();
-        await _auditLogService.WriteAsync(adminUserId, adminEmail, "exam.retake.updated", "CourseExam", exam.Id, $"Learner={learnerUserId}; Attempts={grantedAttempts}; ResetCooldownTimer={resetCooldownTimer}");
+        await _auditLogService.WriteAsync(adminUserId, adminEmail, "exam.retake.updated", "CourseAssessment", exam.Id, $"Learner={learnerUserId}; Attempts={grantedAttempts}; ResetCooldownTimer={resetCooldownTimer}");
     }
 
     public async Task RevokeRetakeGrantAsync(Guid courseId, Guid learnerUserId, Guid adminUserId, string adminEmail)
     {
         await EnsureDefaultExamForCourseAsync(courseId);
 
-        var examId = await _dbContext.CourseExams
-            .Where(existing => existing.CourseId == courseId && existing.IsRequired && existing.UnitId == null)
+        var examId = await _dbContext.CourseAssessments
+            .Where(existing => existing.CourseId == courseId && existing.IsRequired && existing.ModuleId == null)
             .Select(existing => (Guid?)existing.Id)
             .FirstOrDefaultAsync();
 
@@ -1434,7 +1434,7 @@ public class ExamService : IExamService
         }
 
         var grant = await _dbContext.RetakeGrants
-            .FirstOrDefaultAsync(existing => existing.CourseExamId == examId.Value && existing.UserAccountId == learnerUserId);
+            .FirstOrDefaultAsync(existing => existing.CourseAssessmentId == examId.Value && existing.UserAccountId == learnerUserId);
 
         if (grant is null)
         {
@@ -1443,14 +1443,14 @@ public class ExamService : IExamService
 
         _dbContext.RetakeGrants.Remove(grant);
         await _dbContext.SaveChangesAsync();
-        await _auditLogService.WriteAsync(adminUserId, adminEmail, "exam.retake.revoked", "CourseExam", examId.Value, $"Learner={learnerUserId}");
+        await _auditLogService.WriteAsync(adminUserId, adminEmail, "exam.retake.revoked", "CourseAssessment", examId.Value, $"Learner={learnerUserId}");
     }
 
     public async Task<bool> HasPassedRequiredExamAsync(Guid courseId, Guid userId)
     {
         await EnsureDefaultExamForCourseAsync(courseId);
 
-        var examIds = await _dbContext.CourseExams
+        var examIds = await _dbContext.CourseAssessments
             .AsNoTracking()
             .Where(exam => exam.CourseId == courseId && exam.IsRequired)
             .Select(exam => exam.Id)
@@ -1463,7 +1463,7 @@ public class ExamService : IExamService
 
         var hasRetakeGrant = await _dbContext.RetakeGrants
             .AsNoTracking()
-            .AnyAsync(existing => examIds.Contains(existing.CourseExamId)
+            .AnyAsync(existing => examIds.Contains(existing.CourseAssessmentId)
                 && existing.UserAccountId == userId
                 && existing.GrantedAttempts > 0);
 
@@ -1472,13 +1472,13 @@ public class ExamService : IExamService
             return false;
         }
 
-        var passedExamIds = await _dbContext.ExamAttempts
+        var passedExamIds = await _dbContext.AssessmentAttempts
             .AsNoTracking()
-            .Where(attempt => examIds.Contains(attempt.CourseExamId)
+            .Where(attempt => examIds.Contains(attempt.CourseAssessmentId)
                 && attempt.UserAccountId == userId
-                && _dbContext.CourseExams.Any(exam => exam.Id == attempt.CourseExamId && exam.ContentVersion == attempt.ExamVersion)
+                && _dbContext.CourseAssessments.Any(exam => exam.Id == attempt.CourseAssessmentId && exam.ContentVersion == attempt.ExamVersion)
                 && attempt.Passed)
-            .Select(attempt => attempt.CourseExamId)
+            .Select(attempt => attempt.CourseAssessmentId)
             .Distinct()
             .ToListAsync();
 
@@ -1634,8 +1634,8 @@ public class ExamService : IExamService
             return;
         }
 
-        var latestAttempt = await _dbContext.ExamAttempts
-            .Where(existing => existing.CourseExamId == examId && existing.UserAccountId == learnerUserId)
+        var latestAttempt = await _dbContext.AssessmentAttempts
+            .Where(existing => existing.CourseAssessmentId == examId && existing.UserAccountId == learnerUserId)
             .OrderByDescending(existing => existing.SubmittedAt)
             .FirstOrDefaultAsync();
 
@@ -1666,7 +1666,7 @@ public class ExamService : IExamService
         return candidate is "A" or "B" or "C" or "D" ? candidate : string.Empty;
     }
 
-    private static void ValidateEditorQuestion(ExamQuestionEditorItem question, int position)
+    private static void ValidateEditorQuestion(AssessmentQuestionEditorItem question, int position)
     {
         if (string.IsNullOrWhiteSpace(question.Prompt) ||
             string.IsNullOrWhiteSpace(question.OptionA) ||

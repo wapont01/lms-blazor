@@ -134,6 +134,37 @@ public sealed class RhodeIslandDbrBulkRosterProviderTests
         Assert.Single(archive.RootElement.GetProperty("details").EnumerateArray());
     }
 
+    [Fact]
+    public async Task Downloader_ReusesValidCorporationCombinedCheckpoint()
+    {
+        var checkpointRoot = Path.Combine(Environment.CurrentDirectory,
+            "ri-checkpoints-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            using var handler = new Handler(total: 1);
+            using var client = new HttpClient(handler);
+            var provider = new RhodeIslandDbrBulkRosterProvider(checkpointRoot);
+            using (var first = new Destination())
+                await provider.DownloadFileAsync(client, first.Path, provider.Files[2],
+                    CancellationToken.None, (_, _) => { });
+            using (var second = new Destination())
+                await provider.DownloadFileAsync(client, second.Path, provider.Files[2],
+                    CancellationToken.None, (_, _) => { });
+
+            Assert.Equal(1, handler.DetailCalls);
+            var checkpoint = Assert.Single(Directory.GetFiles(checkpointRoot,
+                "*.json", SearchOption.AllDirectories));
+            using var document = JsonDocument.Parse(await File.ReadAllTextAsync(checkpoint));
+            Assert.True(document.RootElement.TryGetProperty("CombinedFingerprint", out var fingerprint));
+            Assert.Equal(64, fingerprint.GetString()!.Length);
+            Assert.False(document.RootElement.TryGetProperty("ListingFingerprint", out _));
+        }
+        finally
+        {
+            if (Directory.Exists(checkpointRoot)) Directory.Delete(checkpointRoot, true);
+        }
+    }
+
     [Theory]
     [InlineData("detail-identity")]
     [InlineData("detail-status")]
@@ -146,6 +177,32 @@ public sealed class RhodeIslandDbrBulkRosterProviderTests
         await Assert.ThrowsAsync<InvalidDataException>(() =>
             provider.DownloadFileAsync(client, destination.Path, provider.Files[2], CancellationToken.None, (_, _) => { }));
         Assert.False(File.Exists(destination.Path));
+    }
+
+    [Fact]
+    public async Task DownloaderRetriesDeferredCorporationOnceAfterInitialDetailPass()
+    {
+        var gapsPath = Path.Combine(Environment.CurrentDirectory,
+            "ri-detail-gaps-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            using var handler = new Handler("detail-status-then-ok", total: 1);
+            using var client = new HttpClient(handler);
+            using var destination = new Destination();
+            var provider = new RhodeIslandDbrBulkRosterProvider(detailGapDirectory: gapsPath);
+
+            await provider.DownloadFileAsync(client, destination.Path, provider.Files[2],
+                CancellationToken.None, (_, _) => { });
+
+            Assert.Equal(4, handler.DetailCalls);
+            Assert.Empty(await new CampaignDetailGaps(gapsPath).ReadAsync(CancellationToken.None));
+            Assert.Single(RhodeIslandDbrBulkImportService.ReadRecords(
+                destination.Path, provider.Files[2].Name));
+        }
+        finally
+        {
+            if (Directory.Exists(gapsPath)) Directory.Delete(gapsPath, true);
+        }
     }
 
     [Fact]
@@ -234,7 +291,9 @@ public sealed class RhodeIslandDbrBulkRosterProviderTests
                                             data = new[]
                                             {
                                                 new { label = "Credential", value = new[] { "REC.0000001", RhodeIslandDbrBulkImportService.Corporation, "REAL ESTATE" } },
-                                                new { label = "Status", value = new[] { mode == "detail-status" ? "INACTIVE" : "ACTIVE" } },
+                                                new { label = "Status", value = new[] {
+                                                    mode == "detail-status" || mode == "detail-status-then-ok" && DetailCalls <= 3
+                                                        ? "INACTIVE" : "ACTIVE" } },
                                                 new { label = "Initial Credential Date", value = new[] { "" } },
                                                 new { label = "Expiration Date", value = new[] { "04/30/2028" } },
                                                 new { label = "Business Address", value = new[] { mode == "detail-name" ? "" : "Published Realty LLC", "1 Main St", "", "Providence, Rhode Island 02903", "United States" } },

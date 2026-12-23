@@ -7,8 +7,8 @@ public static class CourseExamMenuProgress
 {
     public static Guid? GetCurrentRequiredExamId(
         Course course,
-        IReadOnlyCollection<CourseExamMenuInfo> exams,
-        IReadOnlyCollection<ExamAttemptHistoryItem> attempts,
+        IReadOnlyCollection<CourseAssessmentMenuInfo> exams,
+        IReadOnlyCollection<AssessmentAttemptHistoryItem> attempts,
         IReadOnlyDictionary<Guid, bool> lessonCompletion,
         bool menuEnabled)
     {
@@ -25,24 +25,24 @@ public static class CourseExamMenuProgress
             .Select(attempt => attempt.ExamId)
             .ToHashSet();
 
-        foreach (var unit in course.Units.OrderBy(unit => unit.OrderIndex))
+        foreach (var module in course.Modules.OrderBy(module => module.OrderIndex))
         {
-            var unitExams = exams
-                .Where(exam => exam.UnitId == unit.Id
-                    && exam.Kind != CourseExamKinds.Practice
-                    && (exam.Kind != CourseExamKinds.Standard || exam.IsRequired))
-                .OrderBy(exam => exam.Kind == CourseExamKinds.Standard ? 0 : 1)
+            var moduleExams = exams
+                .Where(exam => exam.ModuleId == module.Id
+                    && exam.Kind != CourseAssessmentKinds.Practice
+                    && (exam.Kind != CourseAssessmentKinds.Standard || exam.IsRequired))
+                .OrderBy(exam => exam.Kind == CourseAssessmentKinds.Standard ? 0 : 1)
                 .ThenBy(exam => exam.OrderIndex)
                 .ToList();
 
-            foreach (var exam in unitExams)
+            foreach (var exam in moduleExams)
             {
                 if (passedExamIds.Contains(exam.Id))
                 {
                     continue;
                 }
 
-                var lessons = unit.Lessons.ToList();
+                var lessons = module.Lessons.ToList();
                 return lessons.Count > 0 && lessons.All(lesson =>
                     lessonCompletion.TryGetValue(lesson.Id, out var completed) && completed)
                     ? exam.Id
@@ -51,8 +51,8 @@ public static class CourseExamMenuProgress
         }
 
         var finalExam = exams
-            .Where(exam => exam.UnitId is null
-                && exam.Kind == CourseExamKinds.Standard
+            .Where(exam => exam.ModuleId is null
+                && exam.Kind == CourseAssessmentKinds.Standard
                 && exam.IsRequired)
             .OrderBy(exam => exam.OrderIndex)
             .FirstOrDefault(exam => !passedExamIds.Contains(exam.Id));
@@ -62,7 +62,7 @@ public static class CourseExamMenuProgress
             return null;
         }
 
-        var courseLessons = course.Units.SelectMany(unit => unit.Lessons).ToList();
+        var courseLessons = course.Modules.SelectMany(module => module.Lessons).ToList();
         return courseLessons.Count > 0 && courseLessons.All(lesson =>
             lessonCompletion.TryGetValue(lesson.Id, out var completed) && completed)
             ? finalExam.Id

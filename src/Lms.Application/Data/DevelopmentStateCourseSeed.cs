@@ -11,10 +11,10 @@ public static class DevelopmentStateCourseSeed
     {
         var sources = await db.Courses.AsNoTracking()
             .Where(course => !course.Slug.StartsWith(DevelopmentCourseCatalog.SlugPrefix))
-            .Include(course => course.Units).ThenInclude(unit => unit.Lessons)
-            .Include(course => course.Exams).ThenInclude(exam => exam.Questions)
+            .Include(course => course.Modules).ThenInclude(unit => unit.Lessons)
+            .Include(course => course.Assessments).ThenInclude(exam => exam.Questions)
             .AsSplitQuery().ToListAsync();
-        var definitions = await db.CourseUnitExamDefinitions.AsNoTracking()
+        var definitions = await db.CourseCheckpointDefinitions.AsNoTracking()
             .Include(exam => exam.Options).ToListAsync();
         var existingIds = (await db.Courses.Select(course => course.Id).ToListAsync()).ToHashSet();
         var created = 0;
@@ -55,7 +55,7 @@ public static class DevelopmentStateCourseSeed
                 copy.UpdatedAt = null;
                 var unitIds = new Dictionary<Guid, Guid>();
                 var lessonIds = new Dictionary<Guid, Guid>();
-                foreach (var unit in source.Units)
+                foreach (var unit in source.Modules)
                 {
                     var unitCopy = CopyScalars(db, unit);
                     unitCopy.Id = StableId($"{slug}:unit:{unit.Id}");
@@ -65,26 +65,26 @@ public static class DevelopmentStateCourseSeed
                     {
                         var lessonCopy = CopyScalars(db, lesson);
                         lessonCopy.Id = StableId($"{slug}:lesson:{lesson.Id}");
-                        lessonCopy.UnitId = unitCopy.Id;
+                        lessonCopy.ModuleId = unitCopy.Id;
                         lessonIds.Add(lesson.Id, lessonCopy.Id);
                         unitCopy.Lessons.Add(lessonCopy);
                     }
-                    copy.Units.Add(unitCopy);
+                    copy.Modules.Add(unitCopy);
                 }
-                foreach (var exam in source.Exams)
+                foreach (var exam in source.Assessments)
                 {
                     var examCopy = CopyScalars(db, exam);
                     examCopy.Id = StableId($"{slug}:exam:{exam.Id}");
                     examCopy.CourseId = id;
-                    examCopy.UnitId = exam.UnitId.HasValue ? unitIds[exam.UnitId.Value] : null;
+                    examCopy.ModuleId = exam.ModuleId.HasValue ? unitIds[exam.ModuleId.Value] : null;
                     foreach (var question in exam.Questions)
                     {
                         var questionCopy = CopyScalars(db, question);
                         questionCopy.Id = StableId($"{slug}:question:{question.Id}");
-                        questionCopy.CourseExamId = examCopy.Id;
+                        questionCopy.CourseAssessmentId = examCopy.Id;
                         examCopy.Questions.Add(questionCopy);
                     }
-                    copy.Exams.Add(examCopy);
+                    copy.Assessments.Add(examCopy);
                 }
                 db.Courses.Add(copy);
                 foreach (var definition in definitions.Where(exam => exam.CourseId == source.Id))
@@ -92,7 +92,7 @@ public static class DevelopmentStateCourseSeed
                     var definitionCopy = CopyScalars(db, definition);
                     definitionCopy.Id = StableId($"{slug}:unit-exam:{definition.Id}");
                     definitionCopy.CourseId = id;
-                    definitionCopy.UnitId = definition.UnitId.HasValue ? unitIds[definition.UnitId.Value] : null;
+                    definitionCopy.ModuleId = definition.ModuleId.HasValue ? unitIds[definition.ModuleId.Value] : null;
                     definitionCopy.LessonId = definition.LessonId switch
                     {
                         null => null,
@@ -103,10 +103,10 @@ public static class DevelopmentStateCourseSeed
                     {
                         var optionCopy = CopyScalars(db, option);
                         optionCopy.Id = StableId($"{slug}:option:{option.Id}");
-                        optionCopy.CourseUnitExamDefinitionId = definitionCopy.Id;
+                        optionCopy.CourseCheckpointDefinitionId = definitionCopy.Id;
                         definitionCopy.Options.Add(optionCopy);
                     }
-                    db.CourseUnitExamDefinitions.Add(definitionCopy);
+                    db.CourseCheckpointDefinitions.Add(definitionCopy);
                 }
                 existingIds.Add(id);
                 created++;

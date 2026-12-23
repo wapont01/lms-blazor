@@ -8,7 +8,7 @@ public static partial class CourseReadingTimeEstimator
 {
     public const int WordsPerMinute = 255;
 
-    public sealed record LessonEstimate(string UnitTitle, string LessonTitle, int WordCount);
+    public sealed record LessonEstimate(string ModuleTitle, string LessonTitle, int WordCount);
 
     public sealed record CourseAnalysis(IReadOnlyList<LessonEstimate> Lessons, int TotalWordCount);
 
@@ -23,27 +23,27 @@ public static partial class CourseReadingTimeEstimator
     public static CourseAnalysis Analyze(
         Course course,
         Lesson? editedLesson = null,
-        Unit? newLessonUnit = null,
+        Module? newLessonModule = null,
         string? newLessonTitle = null,
         string? newLessonText = null)
     {
-        var lessons = course.Units
-            .OrderBy(unit => unit.OrderIndex)
-            .SelectMany(unit => unit.Lessons
+        var lessons = course.Modules
+            .OrderBy(module => module.OrderIndex)
+            .SelectMany(module => module.Lessons
                 .OrderBy(lesson => lesson.OrderIndex)
                 .Select(lesson =>
                 {
                     var isEditedLesson = editedLesson?.Id == lesson.Id;
                     var title = isEditedLesson ? editedLesson!.Title : lesson.Title;
                     var text = isEditedLesson ? editedLesson!.TextContent : lesson.TextContent;
-                    return new LessonEstimate(unit.Title, title, CountWords(text));
+                    return new LessonEstimate(module.Title, title, CountWords(text));
                 }))
             .ToList();
 
-        if (newLessonUnit is not null && (!string.IsNullOrWhiteSpace(newLessonTitle) || !string.IsNullOrWhiteSpace(newLessonText)))
+        if (newLessonModule is not null && (!string.IsNullOrWhiteSpace(newLessonTitle) || !string.IsNullOrWhiteSpace(newLessonText)))
         {
             lessons.Add(new LessonEstimate(
-                newLessonUnit.Title,
+                newLessonModule.Title,
                 string.IsNullOrWhiteSpace(newLessonTitle) ? "Untitled lesson (draft)" : $"{newLessonTitle.Trim()} (draft)",
                 CountWords(newLessonText)));
         }

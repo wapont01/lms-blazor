@@ -1,0 +1,89 @@
+@using Lms.Web.Services
+
+<article class="collector-card running">
+    <div class="card-heading">
+        <div>
+            <input type="checkbox" checked="@Selected"
+                   aria-label="@($"Select {Row.State}")"
+                   @onchange="args => SelectedChanged.InvokeAsync(args.Value is true)" />
+            <h3>@Row.State</h3>
+            <span class="status-pill">@Row.Status.State</span>
+        </div>
+        <a href="@($"/admin/regulatory-statistics?state={Uri.EscapeDataString(Row.State)}")">Details</a>
+    </div>
+    <div class="collector-type">
+        <strong>@Row.CollectorType</strong>
+        <span>@Row.CollectorDescription</span>
+    </div>
+    @if (Row.HumanVerification is not null || Row.IpRotationSensitive)
+    {
+        <div class="collector-groups">
+            @if (Row.HumanVerification is not null)
+            {
+                <span>CAPTCHA / verification</span>
+            }
+            @if (Row.IpRotationSensitive)
+            {
+                <span class="exclusive-egress">IP rotation · exclusive</span>
+            }
+        </div>
+    }
+    <p class="phase" role="status" aria-live="polite">@Row.Status.CurrentProgress</p>
+    @if (Row.HumanVerification is not null)
+    {
+        <div class="verification-policy">
+            <strong class="@(Row.HumanVerificationRequired ? "verification-warning" : null)">
+                @(Row.VerificationPhase ?? "Human verification policy")
+            </strong>
+            @if (Row.VerificationWait is not null)
+            {
+                <span><b>Waiting:</b> @Duration(Row.VerificationWait.Value)</span>
+            }
+            <span>@Row.HumanVerification.Trigger</span>
+            <span><b>Wait:</b> @Row.HumanVerification.WaitPolicy</span>
+            <span><b>Resume:</b> @Row.HumanVerification.ResumePolicy</span>
+        </div>
+    }
+    @foreach (var file in Row.Status.Files)
+    {
+        <div class="file-progress">
+            <div>
+                <span>@file.State</span>
+                <strong>@file.Rows.ToString("N0")@(file.ExpectedRows is > 0 ? $" / {file.ExpectedRows:N0}" : "")</strong>
+            </div>
+            @if (file.ExpectedRows is > 0)
+            {
+                <progress max="@file.ExpectedRows" value="@Math.Min(file.Rows, file.ExpectedRows.Value)"></progress>
+            }
+            else if (Row.Status.State is "Downloading" or "Validating" or "Importing"
+                     && Row.State == "Minnesota")
+            {
+                <progress aria-label="Minnesota adaptive collection is active"></progress>
+            }
+        </div>
+    }
+    <dl class="metrics">
+        <div><dt>Progress</dt><dd>@(Row.Percent is null ? Row.State == "Minnesota" && Row.Status.State == "Downloading" ? "Active" : "—" : $"{Row.Percent:N1}%")</dd></div>
+        <div><dt>Rate / hour</dt><dd>@(Row.RecordsPerHour is not > 0 ? "—" : $"{Row.RecordsPerHour:N0}")</dd></div>
+        <div><dt>ETA</dt><dd>@(Row.EstimatedRemaining is null ? "—" : Duration(Row.EstimatedRemaining.Value))</dd></div>
+        <div><dt>Elapsed</dt><dd>@(Row.Status.StartedAtUtc is null ? "—" : Duration(DateTime.UtcNow - Row.Status.StartedAtUtc.Value))</dd></div>
+        <div><dt>Recoveries</dt><dd>@Row.Status.RecoveryCount.ToString("N0")</dd></div>
+        <div><dt>Deferred</dt><dd>@Row.Status.DeferredCount.ToString("N0")</dd></div>
+        <div><dt>Checkpoints</dt><dd>@Row.Status.CheckpointCount.ToString("N0")</dd></div>
+        <div><dt>Updated</dt><dd>@(Row.Status.LastProgressAtUtc?.ToString("HH:mm:ss 'UTC'") ?? "—")</dd></div>
+    </dl>
+    <button type="button" class="secondary-btn" disabled="@Busy" @onclick="Cancelled">
+        @(Row.Status.State == "Stopping" ? "Cancelling..." : "Cancel")
+    </button>
+</article>
+
+@code {
+    [Parameter, EditorRequired] public CollectionControlCenterRow Row { get; set; } = default!;
+    [Parameter] public bool Selected { get; set; }
+    [Parameter] public bool Busy { get; set; }
+    [Parameter] public EventCallback<bool> SelectedChanged { get; set; }
+    [Parameter] public EventCallback Cancelled { get; set; }
+
+    private static string Duration(TimeSpan elapsed) =>
+        $"{(int)elapsed.TotalHours:00}:{elapsed.Minutes:00}:{elapsed.Seconds:00}";
+}

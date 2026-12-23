@@ -104,6 +104,22 @@ public sealed class WisconsinCollectorTests
     }
 
     [Fact]
+    public void IndividualProfilesNeedAtLeastOneRelationshipGrid()
+    {
+        const string complete = """
+            Credential/License Number : 86681 - 94
+            Professions : Real Estate Salesperson
+            Status : Active
+            Eligible To Practice : Eligible
+            Orders : 0
+            """;
+        Assert.True(WisconsinDspsBulkRosterProvider.RelationshipReady(
+            1, complete, "86681 - 94", "Real Estate Salesperson"));
+        Assert.False(WisconsinDspsBulkRosterProvider.RelationshipReady(
+            0, complete, "86681 - 94", "Real Estate Salesperson"));
+    }
+
+    [Fact]
     public void ProviderIsOnDemandAndRegisteredAsWisconsinBulk()
     {
         var provider = new WisconsinDspsBulkRosterProvider();
@@ -259,11 +275,14 @@ public sealed class WisconsinCollectorTests
             };
             var rows = new Dictionary<string, WisconsinDspsBulkRosterProvider.WisconsinRowState>();
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var scans = new List<(string Unit, int Scanned, int Total)>();
 
             var gaps = await WisconsinDspsBulkRosterProvider.SeedFromScanProgressAsync(
-                progress, profession, rows, seen, root, CancellationToken.None);
+                progress, profession, rows, seen, root, CancellationToken.None,
+                (unit, scanned, total) => scans.Add((unit, scanned, total)));
 
             Assert.Equal(new[] { 2 }, gaps.Order());
+            Assert.Equal(("pages", 2, 2), scans[^1]);
             Assert.Equal(pageOne.Order(StringComparer.Ordinal), seen.Order(StringComparer.Ordinal));
             Assert.False(rows["1 - 90"].Unresolved);
             Assert.True(rows["3 - 90"].Unresolved);
@@ -288,6 +307,80 @@ public sealed class WisconsinCollectorTests
             Assert.Single(kept.Pages);
             Assert.Empty(shifted.Pages);
             Assert.Equal(6, shifted.Total);
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
+
+    [Fact]
+    public async Task ScanProgressLayoutShiftPreservesSavedDetailIdentities()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "wisconsin-progress-shift-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var profession = "Real Estate Broker";
+            string[] saved = ["1 - 90", "2 - 90", "3 - 90"];
+            foreach (var number in saved)
+                await WisconsinDspsBulkRosterProvider.SaveCheckpointAsync(
+                    WisconsinDspsBulkRosterProvider.CheckpointPath(root, profession, number),
+                    Credential(profession, null) with { CredentialNumber = number },
+                    CancellationToken.None);
+            await WisconsinDspsBulkRosterProvider.SaveCheckpointAsync(
+                WisconsinDspsBulkRosterProvider.CheckpointPath(root, profession, "4 - 90"),
+                Credential(profession, null) with { CredentialNumber = "4 - 90" },
+                CancellationToken.None);
+            var path = ScrapingCollectorKit.ScanProgressPath(root, profession);
+            await ScrapingCollectorKit.SaveJsonAsync(path,
+                new CategoryScanProgress
+                {
+                    Total = 3,
+                    PageSize = 3,
+                    Pages = { [1] = saved }
+                },
+                CancellationToken.None);
+            var rows = new Dictionary<string, WisconsinDspsBulkRosterProvider.WisconsinRowState>();
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            var restored = await WisconsinDspsBulkRosterProvider.RestoreScanProgressAsync(
+                path, 4, 4, profession, rows, seen, root, CancellationToken.None);
+
+            Assert.True(restored.LayoutChanged);
+            Assert.Equal(4, restored.PreservedCount);
+            Assert.Equal(4, rows.Count);
+            Assert.Equal(saved.Append("4 - 90").Order(StringComparer.Ordinal), seen.Order(StringComparer.Ordinal));
+            Assert.Equal(4, restored.Progress.Total);
+            Assert.Equal(4, restored.Progress.PageSize);
+            Assert.Empty(restored.Progress.Pages);
+            Assert.Empty(restored.Gaps);
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
+
+    [Fact]
+    public async Task MissingPageIndexDoesNotReplayOrphanedDetails()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "wisconsin-orphan-index-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var profession = "Real Estate Broker";
+            string[] saved = ["1 - 90", "2 - 90", "3 - 90"];
+            foreach (var number in saved)
+                await WisconsinDspsBulkRosterProvider.SaveCheckpointAsync(
+                    WisconsinDspsBulkRosterProvider.CheckpointPath(root, profession, number),
+                    Credential(profession, null) with { CredentialNumber = number },
+                    CancellationToken.None);
+            var path = ScrapingCollectorKit.ScanProgressPath(root, profession);
+            await ScrapingCollectorKit.SaveJsonAsync(path,
+                new CategoryScanProgress { Total = 6, PageSize = 2 },
+                CancellationToken.None);
+
+            var restored = await WisconsinDspsBulkRosterProvider.RestoreScanProgressAsync(
+                path, 6, 2, profession,
+                new Dictionary<string, WisconsinDspsBulkRosterProvider.WisconsinRowState>(),
+                new HashSet<string>(StringComparer.OrdinalIgnoreCase), root, CancellationToken.None);
+
+            Assert.False(restored.LayoutChanged);
+            Assert.Equal(3, restored.PreservedCount);
+            Assert.Empty(restored.Gaps);
         }
         finally { Directory.Delete(root, recursive: true); }
     }

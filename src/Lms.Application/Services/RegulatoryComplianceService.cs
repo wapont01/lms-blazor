@@ -40,10 +40,19 @@ public sealed class RegulatoryComplianceService : IRegulatoryComplianceService
             .Include(candidate => candidate.Snapshot)
             .FirstOrDefaultAsync(candidate => candidate.Id == regulatoryLicenseeId);
 
-        if (licensee?.Snapshot?.Status != RegulatorySnapshotStatuses.Approved || !await _dbContext.UserAccounts.AnyAsync(user => user.Id == userId))
+        if (licensee is null || !await _dbContext.UserAccounts.AnyAsync(user => user.Id == userId))
         {
             return false;
         }
+        var snapshot = licensee.State == NewMexicoRldCapture.State
+            ? await RegulatoryRoster.Published(_dbContext.RegulatoryDataSnapshots
+                .Where(item => item.State == licensee.State)).FirstOrDefaultAsync()
+            : licensee.Snapshot;
+        if (snapshot?.Status != RegulatorySnapshotStatuses.Approved)
+            return false;
+        var incremental = await NewMexicoRosterQueries.IsIncrementalAsync(_dbContext, snapshot.Id);
+        if (!await NewMexicoRosterQueries.Licensees(_dbContext, snapshot.Id, incremental).AnyAsync(row => row.Id == licensee.Id))
+            return false;
 
         var existing = await _dbContext.UserRegulatoryLicenseLinks.SingleOrDefaultAsync(link => link.UserAccountId == userId);
         if (existing is null)
@@ -51,7 +60,7 @@ public sealed class RegulatoryComplianceService : IRegulatoryComplianceService
             _dbContext.UserRegulatoryLicenseLinks.Add(new UserRegulatoryLicenseLink
             {
                 UserAccountId = userId,
-                RegulatorySnapshotId = licensee.SnapshotId,
+                RegulatorySnapshotId = snapshot.Id,
                 RegulatoryLicenseeId = licensee.Id,
                 VerifiedAtUtc = DateTime.UtcNow,
                 VerifiedByUserId = actorUserId
@@ -59,14 +68,14 @@ public sealed class RegulatoryComplianceService : IRegulatoryComplianceService
         }
         else
         {
-            existing.RegulatorySnapshotId = licensee.SnapshotId;
+            existing.RegulatorySnapshotId = snapshot.Id;
             existing.RegulatoryLicenseeId = licensee.Id;
             existing.VerifiedAtUtc = DateTime.UtcNow;
             existing.VerifiedByUserId = actorUserId;
         }
 
         await _dbContext.SaveChangesAsync();
-        await _auditLogService.WriteAsync(actorUserId, actorEmail, "regulatory-license.linked", "UserAccount", userId, $"License={licensee.LicenseNumber}; Snapshot={licensee.SnapshotId}");
+        await _auditLogService.WriteAsync(actorUserId, actorEmail, "regulatory-license.linked", "UserAccount", userId, $"License={licensee.LicenseNumber}; Snapshot={snapshot.Id}");
         return true;
     }
 

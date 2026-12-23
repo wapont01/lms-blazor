@@ -41,12 +41,12 @@ public sealed record LearnerDashboardCourseCard(
 public sealed class LearnerDashboardService : ILearnerDashboardService
 {
     private readonly IEnrollmentService _enrollmentService;
-    private readonly IExamService _examService;
+    private readonly IAssessmentService _examService;
     private readonly IUserAccountService _userAccountService;
 
     public LearnerDashboardService(
         IEnrollmentService enrollmentService,
-        IExamService examService,
+        IAssessmentService examService,
         IUserAccountService userAccountService)
     {
         _enrollmentService = enrollmentService;
@@ -176,7 +176,7 @@ public sealed class LearnerDashboardService : ILearnerDashboardService
                 progress = 100m;
                 status = "Completed";
             }
-            else if (eligibility.RequiresExam && progress >= 100m)
+            else if (eligibility.RequiresAssessment && progress >= 100m)
             {
                 status = "Exam Pending";
             }

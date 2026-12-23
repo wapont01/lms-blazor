@@ -15,6 +15,37 @@ namespace Lms.Application.Tests.Services;
 public sealed class NewMexicoRldCaptureTests
 {
     [Fact]
+    public async Task BulkManifestAcceptsCaseInsensitiveSha256()
+    {
+        var path = CreateCapture();
+        var root = Path.Combine(Path.GetTempPath(), "new-mexico-manifest-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var capture = await NewMexicoRldCapture.ValidateAsync(path);
+            var target = Path.Combine(root, NewMexicoRldCapture.CaptureFileName);
+            File.Copy(path, target);
+            await File.WriteAllTextAsync(Path.Combine(root, "manifest.json"),
+                JsonSerializer.Serialize(new[]
+                {
+                    new FloridaBulkManifestEntry(NewMexicoRldCapture.CaptureFileName,
+                        capture.Rows.Count, new FileInfo(target).Length, capture.Hash.ToLowerInvariant(),
+                        NewMexicoRldCapture.SourcePage, DateTimeOffset.UtcNow, "test",
+                        new() { ["1"] = capture.Rows.Count })
+                }));
+
+            var entries = await NewMexicoRldCapture.ValidateBulkArchiveAsync(root);
+
+            Assert.Single(entries);
+        }
+        finally
+        {
+            File.Delete(path);
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task RepeatedAllStatusCaptureHoldsAmbiguousRowsAndImportsOnlyForReview()
     {
         var path = CreateCapture();

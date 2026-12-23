@@ -18,13 +18,13 @@ public class ExamServiceTests
         try
         {
             await using var fixture = await TestFixture.CreateAsync(path);
-            var user = await fixture.DbContext.UserAccounts.SingleAsync(x => x.Email == "william.guest@wlr.com");
+            var user = await fixture.DbContext.UserAccounts.SingleAsync(x => x.Email == "william.learner@wlr.com");
             var graph = await fixture.CreateCourseGraphWithEnrollmentAsync(user.Id, "Concurrent exam");
-            var exam = await fixture.ExamService.GetCourseExamAsync(graph.CourseId);
-            var storedExam = await fixture.DbContext.CourseExams.SingleAsync(x => x.Id == exam!.Id);
+            var exam = await fixture.AssessmentService.GetCourseAssessmentAsync(graph.CourseId);
+            var storedExam = await fixture.DbContext.CourseAssessments.SingleAsync(x => x.Id == exam!.Id);
             storedExam.MaxRetakesPerLearner = 0;
             await fixture.DbContext.SaveChangesAsync();
-            var answers = await fixture.ExamService.GetCorrectAnswerMapAsync(graph.CourseId);
+            var answers = await fixture.AssessmentService.GetCorrectAnswerMapAsync(graph.CourseId);
             var startedAt = DateTime.UtcNow.AddMinutes(-1);
             var start = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var work = Enumerable.Range(0, 2).Select(index => Task.Run(async () =>
@@ -34,7 +34,7 @@ public class ExamServiceTests
                     .UseSqlite($"Data Source={path};Pooling=False;Default Timeout=5").Options);
                 try
                 {
-                    await new ExamService(db, new AuditLogService(db))
+                    await new AssessmentService(db, new AuditLogService(db))
                         .SubmitAttemptForExamAsync(exam!.Id, user.Id, answers,
                             sameSession ? startedAt : startedAt.AddSeconds(index));
                     return true;
@@ -49,8 +49,8 @@ public class ExamServiceTests
             var results = await Task.WhenAll(work);
             Assert.Single(results, value => value);
             Assert.Single(results, value => !value);
-            Assert.Equal(1, await fixture.DbContext.ExamAttempts.CountAsync(x => x.CourseExamId == exam!.Id));
-            Assert.Equal(answers.Count, await fixture.DbContext.ExamAnswers.CountAsync());
+            Assert.Equal(1, await fixture.DbContext.AssessmentAttempts.CountAsync(x => x.CourseAssessmentId == exam!.Id));
+            Assert.Equal(answers.Count, await fixture.DbContext.AssessmentAnswers.CountAsync());
         }
         finally { File.Delete(path); }
     }
@@ -60,15 +60,15 @@ public class ExamServiceTests
     {
         await using var fixture = await TestFixture.CreateAsync();
 
-        var learner = await fixture.DbContext.UserAccounts.SingleAsync(user => user.Email == "william.guest@wlr.com");
+        var learner = await fixture.DbContext.UserAccounts.SingleAsync(user => user.Email == "william.learner@wlr.com");
         var seed = await fixture.CreateCourseGraphWithEnrollmentAsync(learner.Id, "Ten Question Course");
 
-        var exam = await fixture.ExamService.GetCourseExamAsync(seed.CourseId);
+        var exam = await fixture.AssessmentService.GetCourseAssessmentAsync(seed.CourseId);
 
         Assert.NotNull(exam);
         Assert.Equal(10, exam!.Questions.Count);
 
-        var correctAnswers = await fixture.ExamService.GetCorrectAnswerMapAsync(seed.CourseId);
+        var correctAnswers = await fixture.AssessmentService.GetCorrectAnswerMapAsync(seed.CourseId);
         Assert.Equal(10, correctAnswers.Count);
     }
 
@@ -77,33 +77,33 @@ public class ExamServiceTests
     {
         await using var fixture = await TestFixture.CreateAsync();
 
-        var learner = await fixture.DbContext.UserAccounts.SingleAsync(user => user.Email == "william.guest@wlr.com");
+        var learner = await fixture.DbContext.UserAccounts.SingleAsync(user => user.Email == "william.learner@wlr.com");
         var seed = await fixture.CreateCourseGraphWithEnrollmentAsync(learner.Id, "Course Menu Exam Summary Course");
-        var unit = await fixture.DbContext.Units.SingleAsync(existing => existing.CourseId == seed.CourseId);
-        await fixture.ExamService.GetCourseExamAsync(seed.CourseId);
+        var unit = await fixture.DbContext.Modules.SingleAsync(existing => existing.CourseId == seed.CourseId);
+        await fixture.AssessmentService.GetCourseAssessmentAsync(seed.CourseId);
 
-        fixture.DbContext.CourseExams.AddRange(
-            new CourseExam
+        fixture.DbContext.CourseAssessments.AddRange(
+            new CourseAssessment
             {
                 CourseId = seed.CourseId,
-                UnitId = unit.Id,
-                Kind = CourseExamKinds.Standard,
+                ModuleId = unit.Id,
+                Kind = CourseAssessmentKinds.Standard,
                 Title = "Unit Exam"
             },
-            new CourseExam
+            new CourseAssessment
             {
                 CourseId = seed.CourseId,
-                Kind = CourseExamKinds.Practice,
+                Kind = CourseAssessmentKinds.Practice,
                 Title = "Practice Exam",
                 IsRequired = false
             });
         await fixture.DbContext.SaveChangesAsync();
 
-        var exams = await fixture.ExamService.GetCourseMenuExamsAsync(seed.CourseId);
+        var exams = await fixture.AssessmentService.GetCourseMenuExamsAsync(seed.CourseId);
 
-        Assert.Contains(exams, exam => exam.Kind == CourseExamKinds.Standard && exam.UnitId == unit.Id);
-        Assert.Contains(exams, exam => exam.Kind == CourseExamKinds.Standard && exam.UnitId is null);
-        Assert.Contains(exams, exam => exam.Kind == CourseExamKinds.Practice && exam.UnitId is null);
+        Assert.Contains(exams, exam => exam.Kind == CourseAssessmentKinds.Standard && exam.ModuleId == unit.Id);
+        Assert.Contains(exams, exam => exam.Kind == CourseAssessmentKinds.Standard && exam.ModuleId is null);
+        Assert.Contains(exams, exam => exam.Kind == CourseAssessmentKinds.Practice && exam.ModuleId is null);
     }
 
     [Fact]
@@ -111,19 +111,19 @@ public class ExamServiceTests
     {
         await using var fixture = await TestFixture.CreateAsync();
 
-        var learner = await fixture.DbContext.UserAccounts.SingleAsync(user => user.Email == "william.guest@wlr.com");
+        var learner = await fixture.DbContext.UserAccounts.SingleAsync(user => user.Email == "william.learner@wlr.com");
         var admin = await fixture.DbContext.UserAccounts.SingleAsync(user => user.Email == "admin@wlr.com");
         var seed = await fixture.CreateCourseGraphWithEnrollmentAsync(learner.Id, "Editable Unit Exam Course");
-        var unit = await fixture.DbContext.Units.SingleAsync(existing => existing.CourseId == seed.CourseId);
-        await fixture.ExamService.GetCourseExamAsync(seed.CourseId);
+        var unit = await fixture.DbContext.Modules.SingleAsync(existing => existing.CourseId == seed.CourseId);
+        await fixture.AssessmentService.GetCourseAssessmentAsync(seed.CourseId);
 
-        var unitExam = await fixture.ExamService.CreateUnitExamAsync(seed.CourseId, unit.Id, admin.Id, admin.Email);
-        Assert.Equal(CourseExamKinds.Standard, unitExam.Kind);
-        Assert.Equal(unit.Id, unitExam.UnitId);
+        var unitExam = await fixture.AssessmentService.CreateUnitExamAsync(seed.CourseId, unit.Id, admin.Id, admin.Email);
+        Assert.Equal(CourseAssessmentKinds.Standard, unitExam.Kind);
+        Assert.Equal(unit.Id, unitExam.ModuleId);
 
-        var editor = await fixture.ExamService.GetExamEditorByIdAsync(unitExam.Id);
+        var editor = await fixture.AssessmentService.GetExamEditorByIdAsync(unitExam.Id);
         Assert.NotNull(editor);
-        editor!.Questions.Add(new ExamQuestionEditorItem
+        editor!.Questions.Add(new AssessmentQuestionEditorItem
         {
             Prompt = "Which answer is correct?",
             OptionA = "A",
@@ -132,11 +132,11 @@ public class ExamServiceTests
             OptionD = "D",
             CorrectOption = "C"
         });
-        await fixture.ExamService.SaveExamEditorByIdAsync(unitExam.Id, editor, admin.Id, admin.Email);
+        await fixture.AssessmentService.SaveExamEditorByIdAsync(unitExam.Id, editor, admin.Id, admin.Email);
 
-        var summaries = await fixture.ExamService.GetCourseMenuExamsAsync(seed.CourseId);
+        var summaries = await fixture.AssessmentService.GetCourseMenuExamsAsync(seed.CourseId);
         Assert.Contains(summaries, exam => exam.Id == unitExam.Id && exam.QuestionCount == 1);
-        Assert.NotNull(await fixture.ExamService.GetCourseExamAsync(seed.CourseId, unit.Id));
+        Assert.NotNull(await fixture.AssessmentService.GetCourseAssessmentAsync(seed.CourseId, unit.Id));
     }
 
     [Fact]
@@ -144,17 +144,17 @@ public class ExamServiceTests
     {
         await using var fixture = await TestFixture.CreateAsync();
 
-        var learner = await fixture.DbContext.UserAccounts.SingleAsync(user => user.Email == "william.guest@wlr.com");
+        var learner = await fixture.DbContext.UserAccounts.SingleAsync(user => user.Email == "william.learner@wlr.com");
         var seed = await fixture.CreateCourseGraphWithEnrollmentAsync(learner.Id, "Authored Final Exam Course");
-        var exam = await fixture.DbContext.CourseExams
+        var exam = await fixture.DbContext.CourseAssessments
             .Include(existing => existing.Questions)
-            .SingleAsync(existing => existing.CourseId == seed.CourseId && existing.UnitId == null);
+            .SingleAsync(existing => existing.CourseId == seed.CourseId && existing.ModuleId == null);
         exam.Questions.First().Prompt = "Course-specific authored question";
         await fixture.DbContext.SaveChangesAsync();
 
-        await fixture.ExamService.EnsureDefaultExamForCourseAsync(seed.CourseId);
+        await fixture.AssessmentService.EnsureDefaultExamForCourseAsync(seed.CourseId);
 
-        var persistedPrompt = await fixture.DbContext.CourseExams
+        var persistedPrompt = await fixture.DbContext.CourseAssessments
             .Where(existing => existing.Id == exam.Id)
             .SelectMany(existing => existing.Questions.OrderBy(question => question.OrderIndex).Take(1))
             .Select(question => question.Prompt)
@@ -167,45 +167,45 @@ public class ExamServiceTests
     {
         await using var fixture = await TestFixture.CreateAsync();
 
-        var learner = await fixture.DbContext.UserAccounts.SingleAsync(user => user.Email == "william.guest@wlr.com");
+        var learner = await fixture.DbContext.UserAccounts.SingleAsync(user => user.Email == "william.learner@wlr.com");
         var seed = await fixture.CreateCourseGraphWithEnrollmentAsync(learner.Id, "Assistance Animals And Fair Housing");
         var course = await fixture.DbContext.Courses.SingleAsync(existing => existing.Id == seed.CourseId);
         course.DurationHours = 4;
-        var firstUnit = await fixture.DbContext.Units.SingleAsync(unit => unit.CourseId == seed.CourseId);
+        var firstUnit = await fixture.DbContext.Modules.SingleAsync(unit => unit.CourseId == seed.CourseId);
         firstUnit.Title = "Course Introduction";
-        fixture.DbContext.Units.AddRange(
-            new Unit { CourseId = seed.CourseId, Title = "Unit 1", OrderIndex = 2 },
-            new Unit { CourseId = seed.CourseId, Title = "Unit 2", OrderIndex = 3 },
-            new Unit { CourseId = seed.CourseId, Title = "Unit 3", OrderIndex = 4 });
+        fixture.DbContext.Modules.AddRange(
+            new Module { CourseId = seed.CourseId, Title = "Unit 1", OrderIndex = 2 },
+            new Module { CourseId = seed.CourseId, Title = "Unit 2", OrderIndex = 3 },
+            new Module { CourseId = seed.CourseId, Title = "Unit 3", OrderIndex = 4 });
         await fixture.DbContext.SaveChangesAsync();
-        var finalExam = await fixture.ExamService.GetCourseExamAsync(seed.CourseId);
+        var finalExam = await fixture.AssessmentService.GetCourseAssessmentAsync(seed.CourseId);
         Assert.NotNull(finalExam);
 
-        await CourseExamContentSeed.SeedAsync(fixture.DbContext);
-        await CourseExamContentSeed.SeedAsync(fixture.DbContext);
+        await CourseAssessmentContentSeed.SeedAsync(fixture.DbContext);
+        await CourseAssessmentContentSeed.SeedAsync(fixture.DbContext);
 
-        var seededExams = await fixture.DbContext.CourseExams
+        var seededExams = await fixture.DbContext.CourseAssessments
             .Include(exam => exam.Questions)
-            .Where(exam => exam.CourseId == seed.CourseId && exam.Kind != CourseExamKinds.Standard)
+            .Where(exam => exam.CourseId == seed.CourseId && exam.Kind != CourseAssessmentKinds.Standard)
             .ToListAsync();
-        var practiceExam = Assert.Single(seededExams, exam => exam.Kind == CourseExamKinds.Practice);
-        var intermediateExam = Assert.Single(seededExams, exam => exam.Kind == CourseExamKinds.Intermediate);
+        var practiceExam = Assert.Single(seededExams, exam => exam.Kind == CourseAssessmentKinds.Practice);
+        var intermediateExam = Assert.Single(seededExams, exam => exam.Kind == CourseAssessmentKinds.Intermediate);
         Assert.False(practiceExam.IsRequired);
         Assert.Equal(finalExam!.Questions.Select(question => question.Prompt),
             practiceExam.Questions.OrderBy(question => question.OrderIndex).Select(question => question.Prompt));
         Assert.True(intermediateExam.IsRequired);
-        Assert.True(intermediateExam.UnitId.HasValue);
+        Assert.True(intermediateExam.ModuleId.HasValue);
         Assert.NotEmpty(intermediateExam.Questions);
 
         var wrongAnswers = intermediateExam.Questions.ToDictionary(
             question => question.Id,
             question => question.CorrectOption == "A" ? "B" : "A");
-        var failedAttempt = await fixture.ExamService.SubmitAttemptForExamAsync(intermediateExam.Id, learner.Id, wrongAnswers);
+        var failedAttempt = await fixture.AssessmentService.SubmitAttemptForExamAsync(intermediateExam.Id, learner.Id, wrongAnswers);
         Assert.False(failedAttempt.Passed);
         Assert.True(failedAttempt.CorrectAnswers < failedAttempt.TotalQuestions);
 
-        var correctAnswers = await fixture.ExamService.GetCorrectAnswerMapForExamAsync(intermediateExam.Id);
-        var passedAttempt = await fixture.ExamService.SubmitAttemptForExamAsync(intermediateExam.Id, learner.Id, correctAnswers);
+        var correctAnswers = await fixture.AssessmentService.GetCorrectAnswerMapForExamAsync(intermediateExam.Id);
+        var passedAttempt = await fixture.AssessmentService.SubmitAttemptForExamAsync(intermediateExam.Id, learner.Id, correctAnswers);
         Assert.True(passedAttempt.Passed);
         Assert.Equal(passedAttempt.TotalQuestions, passedAttempt.CorrectAnswers);
     }
@@ -215,22 +215,22 @@ public class ExamServiceTests
     {
         await using var fixture = await TestFixture.CreateAsync();
 
-        var learner = await fixture.DbContext.UserAccounts.SingleAsync(user => user.Email == "william.guest@wlr.com");
+        var learner = await fixture.DbContext.UserAccounts.SingleAsync(user => user.Email == "william.learner@wlr.com");
         var admin = await fixture.DbContext.UserAccounts.SingleAsync(user => user.Email == "admin@wlr.com");
         var seed = await fixture.CreateCourseGraphWithEnrollmentAsync(learner.Id, "Practice Exam Course");
         var course = await fixture.DbContext.Courses.SingleAsync(existing => existing.Id == seed.CourseId);
         course.RequiresProctoredExam = true;
         await fixture.DbContext.SaveChangesAsync();
 
-        var finalExam = await fixture.ExamService.GetCourseExamAsync(seed.CourseId);
-        var practice = await fixture.ExamService.CreateSupplementalExamAsync(
+        var finalExam = await fixture.AssessmentService.GetCourseAssessmentAsync(seed.CourseId);
+        var practice = await fixture.AssessmentService.CreateSupplementalExamAsync(
             seed.CourseId,
-            CourseExamKinds.Practice,
+            CourseAssessmentKinds.Practice,
             null,
             null,
             admin.Id,
             admin.Email);
-        var practiceExam = await fixture.ExamService.GetExamViewAsync(practice.Id);
+        var practiceExam = await fixture.AssessmentService.GetExamViewAsync(practice.Id);
 
         Assert.NotNull(finalExam);
         Assert.NotNull(practiceExam);
@@ -240,20 +240,20 @@ public class ExamServiceTests
         Assert.Equal(
             finalExam.Questions.Select(question => (question.Prompt, question.OptionA, question.OptionB, question.OptionC, question.OptionD, question.HintText)),
             practiceExam.Questions.Select(question => (question.Prompt, question.OptionA, question.OptionB, question.OptionC, question.OptionD, question.HintText)));
-        var finalAnswers = await fixture.ExamService.GetCorrectAnswerMapAsync(seed.CourseId);
-        var practiceAnswers = await fixture.ExamService.GetCorrectAnswerMapForExamAsync(practice.Id);
+        var finalAnswers = await fixture.AssessmentService.GetCorrectAnswerMapAsync(seed.CourseId);
+        var practiceAnswers = await fixture.AssessmentService.GetCorrectAnswerMapForExamAsync(practice.Id);
         Assert.Equal(
             finalExam.Questions.OrderBy(question => question.OrderIndex).Select(question => finalAnswers[question.Id]),
             practiceExam.Questions.OrderBy(question => question.OrderIndex).Select(question => practiceAnswers[question.Id]));
 
-        var eligibility = await fixture.ExamService.GetEligibilityForExamAsync(practice.Id, learner.Id);
+        var eligibility = await fixture.AssessmentService.GetEligibilityForExamAsync(practice.Id, learner.Id);
         Assert.True(eligibility.HasUnlimitedAttempts);
         Assert.False(eligibility.RequiresProctorVerification);
 
-        var correctAnswers = await fixture.ExamService.GetCorrectAnswerMapForExamAsync(practice.Id);
-        Assert.True((await fixture.ExamService.SubmitAttemptForExamAsync(practice.Id, learner.Id, correctAnswers)).Passed);
-        Assert.True((await fixture.ExamService.SubmitAttemptForExamAsync(practice.Id, learner.Id, correctAnswers)).Passed);
-        Assert.False(await fixture.ExamService.HasPassedRequiredExamAsync(seed.CourseId, learner.Id));
+        var correctAnswers = await fixture.AssessmentService.GetCorrectAnswerMapForExamAsync(practice.Id);
+        Assert.True((await fixture.AssessmentService.SubmitAttemptForExamAsync(practice.Id, learner.Id, correctAnswers)).Passed);
+        Assert.True((await fixture.AssessmentService.SubmitAttemptForExamAsync(practice.Id, learner.Id, correctAnswers)).Passed);
+        Assert.False(await fixture.AssessmentService.HasPassedRequiredExamAsync(seed.CourseId, learner.Id));
     }
 
     [Fact]
@@ -261,28 +261,28 @@ public class ExamServiceTests
     {
         await using var fixture = await TestFixture.CreateAsync();
 
-        var learner = await fixture.DbContext.UserAccounts.SingleAsync(user => user.Email == "william.guest@wlr.com");
+        var learner = await fixture.DbContext.UserAccounts.SingleAsync(user => user.Email == "william.learner@wlr.com");
         var admin = await fixture.DbContext.UserAccounts.SingleAsync(user => user.Email == "admin@wlr.com");
         var seed = await fixture.CreateCourseGraphWithEnrollmentAsync(learner.Id, "Intermediate Exam Course");
-        var unit = new Unit
+        var unit = new Module
         {
             CourseId = seed.CourseId,
             Title = "Middle Unit",
             OrderIndex = 1
         };
-        fixture.DbContext.Units.Add(unit);
+        fixture.DbContext.Modules.Add(unit);
         await fixture.DbContext.SaveChangesAsync();
 
-        var exam = await fixture.ExamService.CreateSupplementalExamAsync(
+        var exam = await fixture.AssessmentService.CreateSupplementalExamAsync(
             seed.CourseId,
-            CourseExamKinds.Intermediate,
+            CourseAssessmentKinds.Intermediate,
             unit.Id,
             null,
             admin.Id,
             admin.Email);
-        var editor = await fixture.ExamService.GetExamEditorByIdAsync(exam.Id);
+        var editor = await fixture.AssessmentService.GetExamEditorByIdAsync(exam.Id);
         Assert.NotNull(editor);
-        editor!.Questions.Add(new ExamQuestionEditorItem
+        editor!.Questions.Add(new AssessmentQuestionEditorItem
         {
             Prompt = "Which answer is correct?",
             OptionA = "A",
@@ -291,17 +291,17 @@ public class ExamServiceTests
             OptionD = "D",
             CorrectOption = "C"
         });
-        await fixture.ExamService.SaveExamEditorByIdAsync(exam.Id, editor, admin.Id, admin.Email);
+        await fixture.AssessmentService.SaveExamEditorByIdAsync(exam.Id, editor, admin.Id, admin.Email);
 
-        var savedExam = await fixture.ExamService.GetExamViewAsync(exam.Id);
+        var savedExam = await fixture.AssessmentService.GetExamViewAsync(exam.Id);
         Assert.NotNull(savedExam);
-        var finalAnswers = await fixture.ExamService.GetCorrectAnswerMapAsync(seed.CourseId);
-        Assert.True((await fixture.ExamService.SubmitAttemptAsync(seed.CourseId, learner.Id, finalAnswers)).Passed);
-        Assert.False(await fixture.ExamService.HasPassedRequiredExamAsync(seed.CourseId, learner.Id));
+        var finalAnswers = await fixture.AssessmentService.GetCorrectAnswerMapAsync(seed.CourseId);
+        Assert.True((await fixture.AssessmentService.SubmitAttemptAsync(seed.CourseId, learner.Id, finalAnswers)).Passed);
+        Assert.False(await fixture.AssessmentService.HasPassedRequiredExamAsync(seed.CourseId, learner.Id));
 
         var answer = savedExam!.Questions.ToDictionary(question => question.Id, _ => "C");
-        Assert.True((await fixture.ExamService.SubmitAttemptForExamAsync(exam.Id, learner.Id, answer)).Passed);
-        Assert.True(await fixture.ExamService.HasPassedRequiredExamAsync(seed.CourseId, learner.Id));
+        Assert.True((await fixture.AssessmentService.SubmitAttemptForExamAsync(exam.Id, learner.Id, answer)).Passed);
+        Assert.True(await fixture.AssessmentService.HasPassedRequiredExamAsync(seed.CourseId, learner.Id));
     }
 
     [Fact]
@@ -309,23 +309,23 @@ public class ExamServiceTests
     {
         await using var fixture = await TestFixture.CreateAsync();
 
-        var learner = await fixture.DbContext.UserAccounts.SingleAsync(user => user.Email == "william.guest@wlr.com");
+        var learner = await fixture.DbContext.UserAccounts.SingleAsync(user => user.Email == "william.learner@wlr.com");
         var seed = await fixture.CreateCourseGraphWithEnrollmentAsync(learner.Id, "Unit Exam Course");
-        var unit = new Unit
+        var unit = new Module
         {
             CourseId = seed.CourseId,
             Title = "Unit 2",
             OrderIndex = 1
         };
-        var unitExam = new CourseExam
+        var unitExam = new CourseAssessment
         {
             CourseId = seed.CourseId,
-            UnitId = unit.Id,
+            ModuleId = unit.Id,
             Title = "Unit 2 Exam",
             PassPercent = 80m,
             IsRequired = true
         };
-        unitExam.Questions.Add(new ExamQuestion
+        unitExam.Questions.Add(new AssessmentQuestion
         {
             Prompt = "Which answer is correct?",
             OptionA = "A",
@@ -335,32 +335,32 @@ public class ExamServiceTests
             CorrectOption = "C",
             OrderIndex = 1
         });
-        fixture.DbContext.Units.Add(unit);
-        fixture.DbContext.CourseExams.Add(unitExam);
+        fixture.DbContext.Modules.Add(unit);
+        fixture.DbContext.CourseAssessments.Add(unitExam);
         await fixture.DbContext.SaveChangesAsync();
 
-        var unitView = await fixture.ExamService.GetCourseExamAsync(seed.CourseId, unit.Id);
-        var finalView = await fixture.ExamService.GetCourseExamAsync(seed.CourseId);
+        var unitView = await fixture.AssessmentService.GetCourseAssessmentAsync(seed.CourseId, unit.Id);
+        var finalView = await fixture.AssessmentService.GetCourseAssessmentAsync(seed.CourseId);
         Assert.Equal("Unit 2 Exam", unitView!.Title);
         Assert.NotEqual(unitView.Id, finalView!.Id);
 
         var unitAnswers = unitView.Questions.ToDictionary(question => question.Id, _ => "C");
-        var unitAttempt = await fixture.ExamService.SubmitAttemptAsync(seed.CourseId, learner.Id, unitAnswers, unit.Id);
+        var unitAttempt = await fixture.AssessmentService.SubmitAttemptAsync(seed.CourseId, learner.Id, unitAnswers, unit.Id);
         Assert.True(unitAttempt.Passed);
-        Assert.False(await fixture.ExamService.HasPassedRequiredExamAsync(seed.CourseId, learner.Id));
+        Assert.False(await fixture.AssessmentService.HasPassedRequiredExamAsync(seed.CourseId, learner.Id));
 
-        var finalAnswers = await fixture.ExamService.GetCorrectAnswerMapAsync(seed.CourseId);
-        var finalAttempt = await fixture.ExamService.SubmitAttemptAsync(seed.CourseId, learner.Id, finalAnswers);
+        var finalAnswers = await fixture.AssessmentService.GetCorrectAnswerMapAsync(seed.CourseId);
+        var finalAttempt = await fixture.AssessmentService.SubmitAttemptAsync(seed.CourseId, learner.Id, finalAnswers);
         Assert.True(finalAttempt.Passed);
-        Assert.True(await fixture.ExamService.HasPassedRequiredExamAsync(seed.CourseId, learner.Id));
+        Assert.True(await fixture.AssessmentService.HasPassedRequiredExamAsync(seed.CourseId, learner.Id));
     }
 
     [Fact]
-    public async Task SaveExamEditorAsync_PreservesAuditHistoryAndResetsCurrentVersionAttempts()
+    public async Task SaveAssessmentEditorAsync_PreservesAuditHistoryAndResetsCurrentVersionAttempts()
     {
         await using var fixture = await TestFixture.CreateAsync();
 
-        var learner = await fixture.DbContext.UserAccounts.SingleAsync(user => user.Email == "william.guest@wlr.com");
+        var learner = await fixture.DbContext.UserAccounts.SingleAsync(user => user.Email == "william.learner@wlr.com");
         var admin = await fixture.DbContext.UserAccounts.SingleAsync(user => user.Email == "admin@wlr.com");
 
         var seed = await fixture.CreateCourseGraphWithEnrollmentAsync(learner.Id, "Editable Exam Course");
@@ -374,23 +374,23 @@ public class ExamServiceTests
         Assert.NotNull(beforeCertificate);
         Assert.False(beforeCertificate!.IsRevoked);
 
-        var editor = await fixture.ExamService.GetExamEditorAsync(seed.CourseId);
+        var editor = await fixture.AssessmentService.GetAssessmentEditorAsync(seed.CourseId);
         Assert.NotNull(editor);
 
         editor!.Title = "Updated Final Exam";
         editor.PassPercent = 90m;
         editor.Questions[0].Prompt = "Updated prompt";
 
-        await fixture.ExamService.SaveExamEditorAsync(seed.CourseId, editor, admin.Id, admin.Email);
+        await fixture.AssessmentService.SaveAssessmentEditorAsync(seed.CourseId, editor, admin.Id, admin.Email);
 
-        var attemptCount = await fixture.DbContext.ExamAttempts
+        var attemptCount = await fixture.DbContext.AssessmentAttempts
             .CountAsync(attempt => attempt.UserAccountId == learner.Id);
         Assert.Equal(1, attemptCount);
 
-        var eligibility = await fixture.ExamService.GetEligibilityAsync(seed.CourseId, learner.Id);
+        var eligibility = await fixture.AssessmentService.GetEligibilityAsync(seed.CourseId, learner.Id);
         Assert.Equal(0, eligibility.AttemptsUsed);
         Assert.False(eligibility.HasPassed);
-        var auditHistory = await fixture.ExamService.GetAttemptHistoryForCourseAsync(seed.CourseId, learner.Id);
+        var auditHistory = await fixture.AssessmentService.GetAttemptHistoryForCourseAsync(seed.CourseId, learner.Id);
         Assert.Single(auditHistory);
         Assert.Equal("Editable Exam Course Final Exam", auditHistory[0].ExamTitle);
         Assert.NotEqual("Updated prompt", auditHistory[0].Answers[0].Prompt);
@@ -408,29 +408,29 @@ public class ExamServiceTests
     {
         await using var fixture = await TestFixture.CreateAsync();
 
-        var learner = await fixture.DbContext.UserAccounts.SingleAsync(user => user.Email == "william.guest@wlr.com");
+        var learner = await fixture.DbContext.UserAccounts.SingleAsync(user => user.Email == "william.learner@wlr.com");
         var admin = await fixture.DbContext.UserAccounts.SingleAsync(user => user.Email == "admin@wlr.com");
 
         var seed = await fixture.CreateCourseGraphWithEnrollmentAsync(learner.Id, "Retake Limits Course");
 
-        var editor = await fixture.ExamService.GetExamEditorAsync(seed.CourseId);
+        var editor = await fixture.AssessmentService.GetAssessmentEditorAsync(seed.CourseId);
         Assert.NotNull(editor);
         editor!.RetakeCooldownMinutes = 0;
-        await fixture.ExamService.SaveExamEditorAsync(seed.CourseId, editor, admin.Id, admin.Email);
+        await fixture.AssessmentService.SaveAssessmentEditorAsync(seed.CourseId, editor, admin.Id, admin.Email);
 
-        var view = await fixture.ExamService.GetCourseExamAsync(seed.CourseId);
+        var view = await fixture.AssessmentService.GetCourseAssessmentAsync(seed.CourseId);
         Assert.NotNull(view);
 
         var failingAnswers = view!.Questions.ToDictionary(question => question.Id, _ => "D");
-        await fixture.ExamService.SubmitAttemptAsync(seed.CourseId, learner.Id, failingAnswers);
-        await fixture.ExamService.SubmitAttemptAsync(seed.CourseId, learner.Id, failingAnswers);
+        await fixture.AssessmentService.SubmitAttemptAsync(seed.CourseId, learner.Id, failingAnswers);
+        await fixture.AssessmentService.SubmitAttemptAsync(seed.CourseId, learner.Id, failingAnswers);
 
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            fixture.ExamService.SubmitAttemptAsync(seed.CourseId, learner.Id, failingAnswers));
+            fixture.AssessmentService.SubmitAttemptAsync(seed.CourseId, learner.Id, failingAnswers));
 
-        await fixture.ExamService.GrantRetakeAsync(seed.CourseId, learner.Id, 1, false, admin.Id, admin.Email);
+        await fixture.AssessmentService.GrantRetakeAsync(seed.CourseId, learner.Id, 1, false, admin.Id, admin.Email);
 
-        var fourthAttempt = await fixture.ExamService.SubmitAttemptAsync(seed.CourseId, learner.Id, failingAnswers);
+        var fourthAttempt = await fixture.AssessmentService.SubmitAttemptAsync(seed.CourseId, learner.Id, failingAnswers);
         Assert.False(fourthAttempt.Passed);
     }
 
@@ -439,20 +439,20 @@ public class ExamServiceTests
     {
         await using var fixture = await TestFixture.CreateAsync();
 
-        var learner = await fixture.DbContext.UserAccounts.SingleAsync(user => user.Email == "william.guest@wlr.com");
+        var learner = await fixture.DbContext.UserAccounts.SingleAsync(user => user.Email == "william.learner@wlr.com");
         var seed = await fixture.CreateCourseGraphWithEnrollmentAsync(learner.Id, "Prelicensing Retake Course");
         var course = await fixture.DbContext.Courses.SingleAsync(existing => existing.Id == seed.CourseId);
         course.ComplianceType = CourseComplianceTypes.Prelicensing;
         await fixture.DbContext.SaveChangesAsync();
 
-        var view = await fixture.ExamService.GetCourseExamAsync(seed.CourseId);
+        var view = await fixture.AssessmentService.GetCourseAssessmentAsync(seed.CourseId);
         var failingAnswers = view!.Questions.ToDictionary(question => question.Id, _ => "D");
 
-        await fixture.ExamService.SubmitAttemptAsync(seed.CourseId, learner.Id, failingAnswers);
-        await fixture.ExamService.SubmitAttemptAsync(seed.CourseId, learner.Id, failingAnswers);
+        await fixture.AssessmentService.SubmitAttemptAsync(seed.CourseId, learner.Id, failingAnswers);
+        await fixture.AssessmentService.SubmitAttemptAsync(seed.CourseId, learner.Id, failingAnswers);
 
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            fixture.ExamService.SubmitAttemptAsync(seed.CourseId, learner.Id, failingAnswers));
+            fixture.AssessmentService.SubmitAttemptAsync(seed.CourseId, learner.Id, failingAnswers));
     }
 
     [Fact]
@@ -460,21 +460,21 @@ public class ExamServiceTests
     {
         await using var fixture = await TestFixture.CreateAsync();
 
-        var learner = await fixture.DbContext.UserAccounts.SingleAsync(user => user.Email == "william.guest@wlr.com");
+        var learner = await fixture.DbContext.UserAccounts.SingleAsync(user => user.Email == "william.learner@wlr.com");
         var seed = await fixture.CreateCourseGraphWithEnrollmentAsync(learner.Id, "Postlicensing Retake Course");
         var course = await fixture.DbContext.Courses.SingleAsync(existing => existing.Id == seed.CourseId);
         course.ComplianceType = CourseComplianceTypes.Postlicensing;
         await fixture.DbContext.SaveChangesAsync();
 
-        var view = await fixture.ExamService.GetCourseExamAsync(seed.CourseId);
+        var view = await fixture.AssessmentService.GetCourseAssessmentAsync(seed.CourseId);
         var failingAnswers = view!.Questions.ToDictionary(question => question.Id, _ => "D");
 
         for (var attempt = 0; attempt < 5; attempt++)
         {
-            await fixture.ExamService.SubmitAttemptAsync(seed.CourseId, learner.Id, failingAnswers);
+            await fixture.AssessmentService.SubmitAttemptAsync(seed.CourseId, learner.Id, failingAnswers);
         }
 
-        var eligibility = await fixture.ExamService.GetEligibilityAsync(seed.CourseId, learner.Id);
+        var eligibility = await fixture.AssessmentService.GetEligibilityAsync(seed.CourseId, learner.Id);
         Assert.True(eligibility.HasUnlimitedAttempts);
         Assert.Equal(5, eligibility.AttemptsUsed);
     }
@@ -484,28 +484,28 @@ public class ExamServiceTests
     {
         await using var fixture = await TestFixture.CreateAsync();
 
-        var learner = await fixture.DbContext.UserAccounts.SingleAsync(user => user.Email == "william.guest@wlr.com");
+        var learner = await fixture.DbContext.UserAccounts.SingleAsync(user => user.Email == "william.learner@wlr.com");
         var admin = await fixture.DbContext.UserAccounts.SingleAsync(user => user.Email == "admin@wlr.com");
 
         var seed = await fixture.CreateCourseGraphWithEnrollmentAsync(learner.Id, "Cooldown Reset Course");
 
-        var editor = await fixture.ExamService.GetExamEditorAsync(seed.CourseId);
+        var editor = await fixture.AssessmentService.GetAssessmentEditorAsync(seed.CourseId);
         Assert.NotNull(editor);
         editor!.RetakeCooldownMinutes = 30;
-        await fixture.ExamService.SaveExamEditorAsync(seed.CourseId, editor, admin.Id, admin.Email);
+        await fixture.AssessmentService.SaveAssessmentEditorAsync(seed.CourseId, editor, admin.Id, admin.Email);
 
-        var view = await fixture.ExamService.GetCourseExamAsync(seed.CourseId);
+        var view = await fixture.AssessmentService.GetCourseAssessmentAsync(seed.CourseId);
         Assert.NotNull(view);
 
         var failingAnswers = view!.Questions.ToDictionary(question => question.Id, _ => "D");
-        await fixture.ExamService.SubmitAttemptAsync(seed.CourseId, learner.Id, failingAnswers);
+        await fixture.AssessmentService.SubmitAttemptAsync(seed.CourseId, learner.Id, failingAnswers);
 
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            fixture.ExamService.SubmitAttemptAsync(seed.CourseId, learner.Id, failingAnswers));
+            fixture.AssessmentService.SubmitAttemptAsync(seed.CourseId, learner.Id, failingAnswers));
 
-        await fixture.ExamService.GrantRetakeAsync(seed.CourseId, learner.Id, 1, true, admin.Id, admin.Email);
+        await fixture.AssessmentService.GrantRetakeAsync(seed.CourseId, learner.Id, 1, true, admin.Id, admin.Email);
 
-        var retryAttempt = await fixture.ExamService.SubmitAttemptAsync(seed.CourseId, learner.Id, failingAnswers);
+        var retryAttempt = await fixture.AssessmentService.SubmitAttemptAsync(seed.CourseId, learner.Id, failingAnswers);
         Assert.False(retryAttempt.Passed);
     }
 
@@ -514,33 +514,33 @@ public class ExamServiceTests
     {
         await using var fixture = await TestFixture.CreateAsync();
 
-        var learner = await fixture.DbContext.UserAccounts.SingleAsync(user => user.Email == "william.guest@wlr.com");
+        var learner = await fixture.DbContext.UserAccounts.SingleAsync(user => user.Email == "william.learner@wlr.com");
         var admin = await fixture.DbContext.UserAccounts.SingleAsync(user => user.Email == "admin@wlr.com");
         var seed = await fixture.CreateCourseGraphWithEnrollmentAsync(learner.Id, "Eligibility Retake Grant Course");
 
-        var editor = await fixture.ExamService.GetExamEditorAsync(seed.CourseId);
+        var editor = await fixture.AssessmentService.GetAssessmentEditorAsync(seed.CourseId);
         Assert.NotNull(editor);
         editor!.RetakeCooldownMinutes = 0;
-        await fixture.ExamService.SaveExamEditorAsync(seed.CourseId, editor, admin.Id, admin.Email);
+        await fixture.AssessmentService.SaveAssessmentEditorAsync(seed.CourseId, editor, admin.Id, admin.Email);
 
-        var view = await fixture.ExamService.GetCourseExamAsync(seed.CourseId);
+        var view = await fixture.AssessmentService.GetCourseAssessmentAsync(seed.CourseId);
         Assert.NotNull(view);
 
         var failingAnswers = view!.Questions.ToDictionary(question => question.Id, _ => "D");
-        await fixture.ExamService.SubmitAttemptAsync(seed.CourseId, learner.Id, failingAnswers);
-        await fixture.ExamService.SubmitAttemptAsync(seed.CourseId, learner.Id, failingAnswers);
+        await fixture.AssessmentService.SubmitAttemptAsync(seed.CourseId, learner.Id, failingAnswers);
+        await fixture.AssessmentService.SubmitAttemptAsync(seed.CourseId, learner.Id, failingAnswers);
 
-        var beforeGrant = await fixture.ExamService.GetEligibilityAsync(seed.CourseId, learner.Id);
-        Assert.True(beforeGrant.RequiresExam);
+        var beforeGrant = await fixture.AssessmentService.GetEligibilityAsync(seed.CourseId, learner.Id);
+        Assert.True(beforeGrant.RequiresAssessment);
         Assert.False(beforeGrant.HasPassed);
         Assert.Equal(2, beforeGrant.AttemptsUsed);
         Assert.Equal(2, beforeGrant.AttemptsAllowed);
         Assert.Equal("Retake limit reached. Contact an admin for additional attempts.", beforeGrant.BlockingReason);
 
-        await fixture.ExamService.GrantRetakeAsync(seed.CourseId, learner.Id, 1, false, admin.Id, admin.Email);
+        await fixture.AssessmentService.GrantRetakeAsync(seed.CourseId, learner.Id, 1, false, admin.Id, admin.Email);
 
-        var afterGrant = await fixture.ExamService.GetEligibilityAsync(seed.CourseId, learner.Id);
-        Assert.True(afterGrant.RequiresExam);
+        var afterGrant = await fixture.AssessmentService.GetEligibilityAsync(seed.CourseId, learner.Id);
+        Assert.True(afterGrant.RequiresAssessment);
         Assert.False(afterGrant.HasPassed);
         Assert.True(afterGrant.HasRetakeGrantOverride);
         Assert.Equal(2, afterGrant.AttemptsUsed);
@@ -553,25 +553,25 @@ public class ExamServiceTests
     {
         await using var fixture = await TestFixture.CreateAsync();
 
-        var learner = await fixture.DbContext.UserAccounts.SingleAsync(user => user.Email == "william.guest@wlr.com");
+        var learner = await fixture.DbContext.UserAccounts.SingleAsync(user => user.Email == "william.learner@wlr.com");
         var admin = await fixture.DbContext.UserAccounts.SingleAsync(user => user.Email == "admin@wlr.com");
         var seed = await fixture.CreateCourseGraphWithEnrollmentAsync(learner.Id, "Retake Override Course");
 
-        var view = await fixture.ExamService.GetCourseExamAsync(seed.CourseId);
+        var view = await fixture.AssessmentService.GetCourseAssessmentAsync(seed.CourseId);
         Assert.NotNull(view);
 
-        var correctAnswers = await fixture.ExamService.GetCorrectAnswerMapAsync(seed.CourseId);
+        var correctAnswers = await fixture.AssessmentService.GetCorrectAnswerMapAsync(seed.CourseId);
         var passingAnswers = view!.Questions.ToDictionary(question => question.Id, question => correctAnswers[question.Id]);
-        await fixture.ExamService.SubmitAttemptAsync(seed.CourseId, learner.Id, passingAnswers);
-        var historicalPass = await fixture.ExamService.HasPassedRequiredExamAsync(seed.CourseId, learner.Id);
+        await fixture.AssessmentService.SubmitAttemptAsync(seed.CourseId, learner.Id, passingAnswers);
+        var historicalPass = await fixture.AssessmentService.HasPassedRequiredExamAsync(seed.CourseId, learner.Id);
         Assert.True(historicalPass);
 
-        await fixture.ExamService.GrantRetakeAsync(seed.CourseId, learner.Id, 1, false, admin.Id, admin.Email);
+        await fixture.AssessmentService.GrantRetakeAsync(seed.CourseId, learner.Id, 1, false, admin.Id, admin.Email);
 
-        var eligibility = await fixture.ExamService.GetEligibilityAsync(seed.CourseId, learner.Id);
+        var eligibility = await fixture.AssessmentService.GetEligibilityAsync(seed.CourseId, learner.Id);
         Assert.True(eligibility.HasRetakeGrantOverride);
         Assert.False(eligibility.HasPassed);
-        Assert.False(await fixture.ExamService.HasPassedRequiredExamAsync(seed.CourseId, learner.Id));
+        Assert.False(await fixture.AssessmentService.HasPassedRequiredExamAsync(seed.CourseId, learner.Id));
         Assert.NotNull(eligibility.BlockingReason);
     }
 
@@ -580,16 +580,16 @@ public class ExamServiceTests
     {
         await using var fixture = await TestFixture.CreateAsync();
 
-        var learner = await fixture.DbContext.UserAccounts.SingleAsync(user => user.Email == "william.guest@wlr.com");
+        var learner = await fixture.DbContext.UserAccounts.SingleAsync(user => user.Email == "william.learner@wlr.com");
         var seed = await fixture.CreateCourseGraphWithEnrollmentAsync(learner.Id, "History Course");
 
-        var view = await fixture.ExamService.GetCourseExamAsync(seed.CourseId);
+        var view = await fixture.AssessmentService.GetCourseAssessmentAsync(seed.CourseId);
         Assert.NotNull(view);
 
         var answers = view!.Questions.ToDictionary(question => question.Id, _ => "D");
-        await fixture.ExamService.SubmitAttemptAsync(seed.CourseId, learner.Id, answers);
+        await fixture.AssessmentService.SubmitAttemptAsync(seed.CourseId, learner.Id, answers);
 
-        var history = await fixture.ExamService.GetAttemptHistoryAsync(seed.CourseId, learner.Id);
+        var history = await fixture.AssessmentService.GetAttemptHistoryAsync(seed.CourseId, learner.Id);
 
         Assert.Single(history);
         Assert.Equal(1, history[0].AttemptNumber);
@@ -601,16 +601,16 @@ public class ExamServiceTests
     {
         await using var fixture = await TestFixture.CreateAsync();
 
-        var learner = await fixture.DbContext.UserAccounts.SingleAsync(user => user.Email == "william.guest@wlr.com");
+        var learner = await fixture.DbContext.UserAccounts.SingleAsync(user => user.Email == "william.learner@wlr.com");
         var seed = await fixture.CreateCourseGraphWithEnrollmentAsync(learner.Id, "Attempt Audit Course");
-        var exam = await fixture.ExamService.GetCourseExamAsync(seed.CourseId);
+        var exam = await fixture.AssessmentService.GetCourseAssessmentAsync(seed.CourseId);
         Assert.NotNull(exam);
-        var answers = await fixture.ExamService.GetCorrectAnswerMapAsync(seed.CourseId);
+        var answers = await fixture.AssessmentService.GetCorrectAnswerMapAsync(seed.CourseId);
         var startedAt = DateTime.UtcNow.AddMinutes(-17);
 
-        var result = await fixture.ExamService.SubmitAttemptForExamAsync(exam!.Id, learner.Id, answers, startedAt);
-        var history = await fixture.ExamService.GetAttemptHistoryForCourseAsync(seed.CourseId, learner.Id);
-        var audit = await fixture.ExamService.GetAttemptAuditAsync(seed.CourseId, learner.Id);
+        var result = await fixture.AssessmentService.SubmitAttemptForExamAsync(exam!.Id, learner.Id, answers, startedAt);
+        var history = await fixture.AssessmentService.GetAttemptHistoryForCourseAsync(seed.CourseId, learner.Id);
+        var audit = await fixture.AssessmentService.GetAttemptAuditAsync(seed.CourseId, learner.Id);
 
         Assert.True(result.Passed);
         Assert.True(result.Duration.TotalMinutes >= 16);
@@ -634,25 +634,25 @@ public class ExamServiceTests
     {
         await using var fixture = await TestFixture.CreateAsync();
 
-        var learner = await fixture.DbContext.UserAccounts.SingleAsync(user => user.Email == "william.guest@wlr.com");
+        var learner = await fixture.DbContext.UserAccounts.SingleAsync(user => user.Email == "william.learner@wlr.com");
         var admin = await fixture.DbContext.UserAccounts.SingleAsync(user => user.Email == "admin@wlr.com");
         var seed = await fixture.CreateCourseGraphWithEnrollmentAsync(learner.Id, "Grant Support Course");
 
-        await fixture.ExamService.GrantRetakeAsync(seed.CourseId, learner.Id, 2, false, admin.Id, admin.Email);
+        await fixture.AssessmentService.GrantRetakeAsync(seed.CourseId, learner.Id, 2, false, admin.Id, admin.Email);
 
-        var grants = await fixture.ExamService.GetRetakeGrantsAsync(seed.CourseId);
+        var grants = await fixture.AssessmentService.GetRetakeGrantsAsync(seed.CourseId);
         Assert.Single(grants);
         Assert.Equal(2, grants[0].GrantedAttempts);
 
-        await fixture.ExamService.SetRetakeGrantAttemptsAsync(seed.CourseId, learner.Id, 5, false, admin.Id, admin.Email);
+        await fixture.AssessmentService.SetRetakeGrantAttemptsAsync(seed.CourseId, learner.Id, 5, false, admin.Id, admin.Email);
 
-        grants = await fixture.ExamService.GetRetakeGrantsAsync(seed.CourseId);
+        grants = await fixture.AssessmentService.GetRetakeGrantsAsync(seed.CourseId);
         Assert.Single(grants);
         Assert.Equal(5, grants[0].GrantedAttempts);
 
-        await fixture.ExamService.RevokeRetakeGrantAsync(seed.CourseId, learner.Id, admin.Id, admin.Email);
+        await fixture.AssessmentService.RevokeRetakeGrantAsync(seed.CourseId, learner.Id, admin.Id, admin.Email);
 
-        grants = await fixture.ExamService.GetRetakeGrantsAsync(seed.CourseId);
+        grants = await fixture.AssessmentService.GetRetakeGrantsAsync(seed.CourseId);
         Assert.Empty(grants);
     }
 
@@ -661,32 +661,32 @@ public class ExamServiceTests
     {
         await using var fixture = await TestFixture.CreateAsync();
 
-        var learner = await fixture.DbContext.UserAccounts.SingleAsync(user => user.Email == "william.guest@wlr.com");
+        var learner = await fixture.DbContext.UserAccounts.SingleAsync(user => user.Email == "william.learner@wlr.com");
         var admin = await fixture.DbContext.UserAccounts.SingleAsync(user => user.Email == "admin@wlr.com");
         var seed = await fixture.CreateCourseGraphWithEnrollmentAsync(learner.Id, "Proctored Course");
         var course = await fixture.DbContext.Courses.SingleAsync(existing => existing.Id == seed.CourseId);
         course.RequiresProctoredExam = true;
         await fixture.DbContext.SaveChangesAsync();
 
-        var blocked = await fixture.ExamService.GetEligibilityAsync(seed.CourseId, learner.Id);
+        var blocked = await fixture.AssessmentService.GetEligibilityAsync(seed.CourseId, learner.Id);
         Assert.Contains("proctoring session", blocked.BlockingReason, StringComparison.OrdinalIgnoreCase);
         Assert.True(blocked.RequiresProctorVerification);
 
-        var firstSession = await fixture.ExamService.RegisterProctoringSessionAsync(
+        var firstSession = await fixture.AssessmentService.RegisterProctoringSessionAsync(
             seed.CourseId, learner.Id, ProctoringDefaults.CompanyName, null, 120, admin.Id, admin.Email);
         Assert.Equal(ProctoringDefaults.CompanyName, firstSession.ProctorName);
-        Assert.NotNull(await fixture.ExamService.GetActiveProctoringSessionAsync(seed.CourseId, learner.Id));
-        Assert.False((await fixture.ExamService.GetEligibilityAsync(seed.CourseId, learner.Id)).RequiresProctorVerification);
+        Assert.NotNull(await fixture.AssessmentService.GetActiveProctoringSessionAsync(seed.CourseId, learner.Id));
+        Assert.False((await fixture.AssessmentService.GetEligibilityAsync(seed.CourseId, learner.Id)).RequiresProctorVerification);
 
-        var replacement = await fixture.ExamService.RegisterProctoringSessionAsync(
+        var replacement = await fixture.AssessmentService.RegisterProctoringSessionAsync(
             seed.CourseId, learner.Id, ProctoringDefaults.CompanyName, "replacement", 120, admin.Id, admin.Email);
         var expiredFirst = await fixture.DbContext.ExamProctoringSessions.AsNoTracking().SingleAsync(session => session.Id == firstSession.Id);
         Assert.True(expiredFirst.ExpiresAtUtc <= replacement.IdentityVerifiedAtUtc);
 
-        await fixture.ExamService.ReportProctoringIncidentAsync(replacement.Id, "Unauthorized material observed.", admin.Id, admin.Email);
-        Assert.Null(await fixture.ExamService.GetActiveProctoringSessionAsync(seed.CourseId, learner.Id));
+        await fixture.AssessmentService.ReportProctoringIncidentAsync(replacement.Id, "Unauthorized material observed.", admin.Id, admin.Email);
+        Assert.Null(await fixture.AssessmentService.GetActiveProctoringSessionAsync(seed.CourseId, learner.Id));
 
-        var finalSession = await fixture.ExamService.RegisterProctoringSessionAsync(
+        var finalSession = await fixture.AssessmentService.RegisterProctoringSessionAsync(
             seed.CourseId, learner.Id, ProctoringDefaults.CompanyName, null, 120, admin.Id, admin.Email);
         fixture.DbContext.ExamProctoringSessions.Add(new ExamProctoringSession
         {
@@ -698,8 +698,8 @@ public class ExamServiceTests
             ExpiresAtUtc = DateTime.UtcNow.AddMinutes(120)
         });
         await fixture.DbContext.SaveChangesAsync();
-        await fixture.ExamService.ExpireProctoringSessionAsync(finalSession.Id, admin.Id, admin.Email);
-        Assert.Null(await fixture.ExamService.GetActiveProctoringSessionAsync(seed.CourseId, learner.Id));
+        await fixture.AssessmentService.ExpireProctoringSessionAsync(finalSession.Id, admin.Id, admin.Email);
+        Assert.Null(await fixture.AssessmentService.GetActiveProctoringSessionAsync(seed.CourseId, learner.Id));
     }
 
     [Fact]
@@ -723,14 +723,14 @@ public class ExamServiceTests
 
         public ApplicationDbContext DbContext { get; }
         public IEnrollmentService EnrollmentService { get; }
-        public IExamService ExamService { get; }
+        public IAssessmentService AssessmentService { get; }
 
-        private TestFixture(SqliteConnection connection, ApplicationDbContext dbContext, IEnrollmentService enrollmentService, IExamService examService)
+        private TestFixture(SqliteConnection connection, ApplicationDbContext dbContext, IEnrollmentService enrollmentService, IAssessmentService examService)
         {
             _connection = connection;
             DbContext = dbContext;
             EnrollmentService = enrollmentService;
-            ExamService = examService;
+            AssessmentService = examService;
         }
 
         public static async Task<TestFixture> CreateAsync(string? databaseFile = null)
@@ -750,7 +750,7 @@ public class ExamServiceTests
             var userAccountService = new UserAccountService(dbContext, auditLogService);
             await userAccountService.EnsureSeedUsersAsync();
 
-            var examService = new ExamService(dbContext, auditLogService);
+            var examService = new AssessmentService(dbContext, auditLogService);
             var enrollmentService = new EnrollmentService(dbContext, auditLogService, examService, new SchoolProfileService(dbContext, auditLogService));
             return new TestFixture(connection, dbContext, enrollmentService, examService);
         }
@@ -771,18 +771,18 @@ public class ExamServiceTests
 
             DbContext.Courses.Add(course);
 
-            var unit = new Unit
+            var unit = new Module
             {
                 Course = course,
                 Title = "Unit 1",
                 OrderIndex = 1
             };
 
-            DbContext.Units.Add(unit);
+            DbContext.Modules.Add(unit);
 
             var lessonA = new Lesson
             {
-                Unit = unit,
+                Module = unit,
                 Title = "Lesson A",
                 ContentType = "Text",
                 TextContent = "A",
@@ -793,7 +793,7 @@ public class ExamServiceTests
 
             var lessonB = new Lesson
             {
-                Unit = unit,
+                Module = unit,
                 Title = "Lesson B",
                 ContentType = "Text",
                 TextContent = "B",
@@ -818,7 +818,7 @@ public class ExamServiceTests
             DbContext.Enrollments.Add(enrollment);
             await DbContext.SaveChangesAsync();
 
-            await ExamService.EnsureDefaultExamForCourseAsync(course.Id);
+            await AssessmentService.EnsureDefaultExamForCourseAsync(course.Id);
 
             return (course.Id, enrollment.Id, [lessonA.Id, lessonB.Id]);
         }
@@ -833,14 +833,14 @@ public class ExamServiceTests
 
         public async Task PassExamAsync(Guid courseId, Guid learnerId)
         {
-            await ExamService.EnsureDefaultExamForCourseAsync(courseId);
+            await AssessmentService.EnsureDefaultExamForCourseAsync(courseId);
 
-            var exam = await DbContext.CourseExams
+            var exam = await DbContext.CourseAssessments
                 .Include(existing => existing.Questions)
                 .FirstAsync(existing => existing.CourseId == courseId && existing.IsRequired);
 
             var answers = exam.Questions.ToDictionary(question => question.Id, question => question.CorrectOption);
-            await ExamService.SubmitAttemptAsync(courseId, learnerId, answers);
+            await AssessmentService.SubmitAttemptAsync(courseId, learnerId, answers);
         }
 
         public async ValueTask DisposeAsync()

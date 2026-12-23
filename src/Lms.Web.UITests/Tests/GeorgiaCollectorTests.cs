@@ -87,11 +87,16 @@ public sealed class GeorgiaCollectorTests
             var path = Path.Combine(root, GeorgiaGrecRosterImportService.ZipFileName);
             using var stop = new CancellationTokenSource();
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => provider.DownloadFileAsync(client,
-                path, provider.Files[0], stop.Token, (_, _) => { }, (_, _, _) => stop.Cancel()));
+                path, provider.Files[0], stop.Token, (_, _) => { }, StopAfterFirstCheckpoint));
             Assert.False(File.Exists(path));
             await provider.DownloadFileAsync(client, path, provider.Files[0], default, (_, _) => { });
             Assert.Equal(180, handler.Searches.Count);
             Assert.Equal(2, (await GeorgiaGrecRosterImportService.ValidateAsync(path)).Rows.Count);
+
+            void StopAfterFirstCheckpoint(string phase, long rows, long? expected)
+            {
+                if (phase.Contains("lookup page 1 complete", StringComparison.Ordinal)) stop.Cancel();
+            }
         }
         finally { Directory.Delete(root, true); }
     }
@@ -130,7 +135,10 @@ public sealed class GeorgiaCollectorTests
             var path = Path.Combine(root, GeorgiaGrecRosterImportService.ZipFileName);
             using var stop = new CancellationTokenSource();
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => provider.DownloadFileAsync(client, path,
-                provider.Files[0], stop.Token, (_, _) => { }, (_, _, _) => stop.Cancel()));
+                provider.Files[0], stop.Token, (_, _) => { }, (phase, _, _) =>
+                {
+                    if (phase.Contains("lookup page 1 complete", StringComparison.Ordinal)) stop.Cancel();
+                }));
             var checkpoint = Directory.GetFiles(Path.Combine(root, "checkpoints"), "RE-PR-10.json",
                 SearchOption.AllDirectories).Single();
             var query = JsonSerializer.Deserialize<GeorgiaRosterQuery>(await File.ReadAllBytesAsync(checkpoint),

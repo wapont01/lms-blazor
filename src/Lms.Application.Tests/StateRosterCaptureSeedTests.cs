@@ -878,7 +878,7 @@ public class StateRosterCaptureSeedTests
         Assert.Equal(57, stats.Statuses.Single(r => r.Kind == "Licensees" && r.Status == "Active").Collected);
         Assert.Equal(212, stats.Statuses.Single(r => r.Kind == "Licensees" && r.Status == "Inactive").Collected);
         Assert.Equal(14, stats.Professions.Sum(r => r.Current));
-        Assert.False(RegulatoryRoster.HasBulkProvider("Minnesota"));
+        Assert.True(RegulatoryRoster.HasBulkProvider("Minnesota"));
     }
 
     [Fact]

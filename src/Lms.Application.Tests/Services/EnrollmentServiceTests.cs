@@ -36,7 +36,7 @@ public class EnrollmentServiceTests
                 await start.Task;
                 await using var db = OpenIndependentContext(path);
                 var audit = new AuditLogService(db);
-                var service = new EnrollmentService(db, audit, new ExamService(db, audit), new SchoolProfileService(db, audit));
+                var service = new EnrollmentService(db, audit, new AssessmentService(db, audit), new SchoolProfileService(db, audit));
                 foreach (var lessonId in graph.RequiredLessonIds)
                     await service.SetLessonCompletionAsync(student.Id, lessonId, true);
             })).ToArray();
@@ -72,7 +72,7 @@ public class EnrollmentServiceTests
                 await start.Task;
                 await using var db = OpenIndependentContext(path);
                 var audit = new AuditLogService(db);
-                var service = new EnrollmentService(db, audit, new ExamService(db, audit),
+                var service = new EnrollmentService(db, audit, new AssessmentService(db, audit),
                     new SchoolProfileService(db, audit), new CourseActivityService(db));
                 await service.SetLessonCompletionAsync(user.Id, lessonId, true);
             })).ToArray();
@@ -136,17 +136,17 @@ public class EnrollmentServiceTests
             await using var fixture = await TestFixture.CreateAsync(path);
             var user = await fixture.DbContext.UserAccounts.SingleAsync(x => x.Email == "william.guest@wlr.com");
             var graph = await fixture.CreateCourseGraphWithEnrollmentAsync(user.Id, "Concurrent unit exam");
-            var definition = (await new UnitExamService(fixture.DbContext).GetUnitExamDefinitionsAsync(graph.CourseId))
+            var definition = (await new ModuleCheckpointService(fixture.DbContext).GetCheckpointDefinitionsAsync(graph.CourseId))
                 .First(x => !x.IsFinal);
             var answers = definition.Options.Where(x => x.IsCorrect).Select(x => x.Key).ToArray();
             var results = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => Task.Run(async () =>
             {
                 await using var db = OpenIndependentContext(path);
-                return await new UnitExamService(db).SubmitUnitExamAsync(user.Id, graph.CourseId, definition.Key, answers);
+                return await new ModuleCheckpointService(db).SubmitCheckpointAsync(user.Id, graph.CourseId, definition.Key, answers);
             })));
             Assert.All(results, result => Assert.True(result.IsPassed));
-            Assert.Equal(1, await fixture.DbContext.UnitExamProgresses.CountAsync(x =>
-                x.UserAccountId == user.Id && x.CourseId == graph.CourseId && x.UnitExamKey == definition.Key && x.Passed));
+            Assert.Equal(1, await fixture.DbContext.ModuleCheckpointProgresses.CountAsync(x =>
+                x.UserAccountId == user.Id && x.CourseId == graph.CourseId && x.CheckpointKey == definition.Key && x.Passed));
         }
         finally { File.Delete(path); }
     }
@@ -164,7 +164,7 @@ public class EnrollmentServiceTests
                 .UseSqlite($"Data Source={path};Pooling=False")
                 .AddInterceptors(new RejectAuditSave()).Options);
             var audit = new AuditLogService(db);
-            var service = new EnrollmentService(db, audit, new ExamService(db, audit), new SchoolProfileService(db, audit));
+            var service = new EnrollmentService(db, audit, new AssessmentService(db, audit), new SchoolProfileService(db, audit));
             await Assert.ThrowsAsync<IOException>(() => service.SetLessonCompletionAsync(user.Id, graph.RequiredLessonIds[0], true));
             await using var verification = OpenIndependentContext(path);
             Assert.Equal(0, await verification.LessonProgresses.CountAsync(x => x.UserAccountId == user.Id));
@@ -191,17 +191,17 @@ public class EnrollmentServiceTests
         var learner = await fixture.DbContext.UserAccounts.SingleAsync(user => user.Email == "william.guest@wlr.com");
         var admin = await fixture.DbContext.UserAccounts.FirstAsync(user => user.Role == "Admin");
         var graph = await fixture.CreateCourseGraphWithEnrollmentAsync(learner.Id, "Exam log course");
-        var exam = await fixture.DbContext.CourseExams.FirstAsync(candidate => candidate.CourseId == graph.CourseId);
-        fixture.DbContext.ExamAttempts.Add(new ExamAttempt
+        var exam = await fixture.DbContext.CourseAssessments.FirstAsync(candidate => candidate.CourseId == graph.CourseId);
+        fixture.DbContext.AssessmentAttempts.Add(new AssessmentAttempt
         {
-            CourseExamId = exam.Id,
+            CourseAssessmentId = exam.Id,
             UserAccountId = learner.Id,
             ScorePercent = 60,
             Passed = false
         });
         fixture.DbContext.RetakeGrants.Add(new RetakeGrant
         {
-            CourseExamId = exam.Id,
+            CourseAssessmentId = exam.Id,
             UserAccountId = learner.Id,
             GrantedByAdminId = admin.Id
         });
@@ -232,7 +232,7 @@ public class EnrollmentServiceTests
         Assert.DoesNotContain(await fixture.EnrollmentService.GetAvailableCoursesForLearnerAsync(learner.Id), c => c.Id == sample.Id);
         await Assert.ThrowsAsync<InvalidOperationException>(() => fixture.EnrollmentService.EnrollAsync(learner.Id, sample.Id));
         var enabledService = new EnrollmentService(fixture.DbContext, new AuditLogService(fixture.DbContext),
-            fixture.ExamService, developmentCatalog: new DevelopmentCatalogOptions { Enabled = true });
+            fixture.AssessmentService, developmentCatalog: new DevelopmentCatalogOptions { Enabled = true });
         Assert.Contains(await enabledService.GetAvailableCoursesForLearnerAsync(learner.Id), c => c.Id == sample.Id);
         await enabledService.EnrollAsync(learner.Id, sample.Id);
         Assert.True(await enabledService.IsEnrolledAsync(learner.Id, sample.Id));
@@ -1102,9 +1102,9 @@ public class EnrollmentServiceTests
         };
         fixture.DbContext.Courses.Add(course);
 
-        var unit = new Unit { Course = course, Title = "Unit 1", OrderIndex = 1 };
-        fixture.DbContext.Units.Add(unit);
-        var lesson = new Lesson { Unit = unit, Title = "Lesson A", ContentType = "Text", TextContent = "A", DurationMinutes = 10, OrderIndex = 1, IsRequired = true };
+        var unit = new Module { Course = course, Title = "Unit 1", OrderIndex = 1 };
+        fixture.DbContext.Modules.Add(unit);
+        var lesson = new Lesson { Module = unit, Title = "Lesson A", ContentType = "Text", TextContent = "A", DurationMinutes = 10, OrderIndex = 1, IsRequired = true };
         fixture.DbContext.Lessons.Add(lesson);
 
         var enrollment = new Enrollment
@@ -1119,7 +1119,7 @@ public class EnrollmentServiceTests
         };
         fixture.DbContext.Enrollments.Add(enrollment);
         await fixture.DbContext.SaveChangesAsync();
-        await fixture.ExamService.EnsureDefaultExamForCourseAsync(course.Id);
+        await fixture.AssessmentService.EnsureDefaultExamForCourseAsync(course.Id);
 
         await fixture.PassExamAsync(course.Id, learner.Id);
         await fixture.EnrollmentService.SetLessonCompletionAsync(learner.Id, lesson.Id, true);
@@ -1347,15 +1347,15 @@ public class EnrollmentServiceTests
 
         public ApplicationDbContext DbContext { get; }
         public IEnrollmentService EnrollmentService { get; }
-        public IExamService ExamService { get; }
+        public IAssessmentService AssessmentService { get; }
         public ICourseActivityService CourseActivityService { get; }
 
-        private TestFixture(SqliteConnection connection, ApplicationDbContext dbContext, IEnrollmentService enrollmentService, IExamService examService, ICourseActivityService courseActivityService)
+        private TestFixture(SqliteConnection connection, ApplicationDbContext dbContext, IEnrollmentService enrollmentService, IAssessmentService examService, ICourseActivityService courseActivityService)
         {
             _connection = connection;
             DbContext = dbContext;
             EnrollmentService = enrollmentService;
-            ExamService = examService;
+            AssessmentService = examService;
             CourseActivityService = courseActivityService;
         }
 
@@ -1376,7 +1376,7 @@ public class EnrollmentServiceTests
             var userAccountService = new UserAccountService(dbContext, auditLogService);
             await userAccountService.EnsureSeedUsersAsync();
 
-            var examService = new ExamService(dbContext, auditLogService);
+            var examService = new AssessmentService(dbContext, auditLogService);
             var courseActivityService = new CourseActivityService(dbContext);
             var enrollmentService = new EnrollmentService(dbContext, auditLogService, examService, new SchoolProfileService(dbContext, auditLogService), courseActivityService);
             return new TestFixture(connection, dbContext, enrollmentService, examService, courseActivityService);
@@ -1398,18 +1398,18 @@ public class EnrollmentServiceTests
 
             DbContext.Courses.Add(course);
 
-            var unit = new Unit
+            var unit = new Module
             {
                 Course = course,
                 Title = "Unit 1",
                 OrderIndex = 1
             };
 
-            DbContext.Units.Add(unit);
+            DbContext.Modules.Add(unit);
 
             var lessonA = new Lesson
             {
-                Unit = unit,
+                Module = unit,
                 Title = "Lesson A",
                 ContentType = "Text",
                 TextContent = "A",
@@ -1420,7 +1420,7 @@ public class EnrollmentServiceTests
 
             var lessonB = new Lesson
             {
-                Unit = unit,
+                Module = unit,
                 Title = "Lesson B",
                 ContentType = "Text",
                 TextContent = "B",
@@ -1445,7 +1445,7 @@ public class EnrollmentServiceTests
             DbContext.Enrollments.Add(enrollment);
             await DbContext.SaveChangesAsync();
 
-            await ExamService.EnsureDefaultExamForCourseAsync(course.Id);
+            await AssessmentService.EnsureDefaultExamForCourseAsync(course.Id);
 
             return (course.Id, enrollment.Id, [lessonA.Id, lessonB.Id]);
         }
@@ -1489,14 +1489,14 @@ public class EnrollmentServiceTests
 
         public async Task PassExamAsync(Guid courseId, Guid learnerId)
         {
-            await ExamService.EnsureDefaultExamForCourseAsync(courseId);
+            await AssessmentService.EnsureDefaultExamForCourseAsync(courseId);
 
-            var exam = await DbContext.CourseExams
+            var exam = await DbContext.CourseAssessments
                 .Include(existing => existing.Questions)
                 .FirstAsync(existing => existing.CourseId == courseId && existing.IsRequired);
 
             var answers = exam.Questions.ToDictionary(question => question.Id, question => question.CorrectOption);
-            await ExamService.SubmitAttemptAsync(courseId, learnerId, answers);
+            await AssessmentService.SubmitAttemptAsync(courseId, learnerId, answers);
         }
 
         public async ValueTask DisposeAsync()

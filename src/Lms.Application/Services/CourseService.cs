@@ -11,14 +11,14 @@ public interface ICourseService
     Task<Course?> GetByIdAsync(Guid id);
     Task<Course> CreateAsync(Course course);
     Task UpdateAsync(Course course);
-    Task<Unit> AddUnitAsync(Guid courseId, Unit unit);
-    Task UpdateUnitAsync(Unit unit);
-    Task<Lesson> AddLessonAsync(Guid unitId, Lesson lesson);
+    Task<Module> AddModuleAsync(Guid courseId, Module module);
+    Task UpdateModuleAsync(Module module);
+    Task<Lesson> AddLessonAsync(Guid moduleId, Lesson lesson);
     Task UpdateLessonAsync(Lesson lesson);
     Task ImportCourseStructureAsync(Guid courseId, string importText);
-    Task<List<CourseUnitExamDefinition>> GetUnitExamDefinitionsForEditingAsync(Guid courseId);
-    Task<CourseUnitExamDefinition> SaveUnitExamDefinitionAsync(UnitExamDefinitionEditorModel editor);
-    Task DeleteUnitExamDefinitionAsync(Guid unitExamDefinitionId);
+    Task<List<CourseCheckpointDefinition>> GetCheckpointDefinitionsForEditingAsync(Guid courseId);
+    Task<CourseCheckpointDefinition> SaveCheckpointDefinitionAsync(CheckpointDefinitionEditorModel editor);
+    Task DeleteCheckpointDefinitionAsync(Guid checkpointDefinitionId);
     Task<List<Course>> GetCoursesForInstructorAsync(Guid instructorId);
     Task<bool> SubmitForReviewAsync(Guid courseId, Guid instructorId);
     Task<bool> ApproveCourseAsync(Guid courseId, Guid adminUserId);
@@ -26,19 +26,19 @@ public interface ICourseService
     Task<bool> RejectCourseAsync(Guid courseId, Guid adminUserId, string note);
 }
 
-public sealed class UnitExamDefinitionEditorModel
+public sealed class CheckpointDefinitionEditorModel
 {
     public Guid? Id { get; set; }
     public Guid CourseId { get; set; }
-    public Guid? UnitId { get; set; }
+    public Guid? ModuleId { get; set; }
     public bool IsFinal { get; set; }
-    public string Title { get; set; } = "Unit Exam";
+    public string Title { get; set; } = "Checkpoint";
     public string Prompt { get; set; } = string.Empty;
     public string Description { get; set; } = string.Empty;
-    public List<UnitExamOptionEditorItem> Options { get; set; } = new();
+    public List<CheckpointOptionEditorItem> Options { get; set; } = new();
 }
 
-public sealed class UnitExamOptionEditorItem
+public sealed class CheckpointOptionEditorItem
 {
     public Guid? Id { get; set; }
     public string Label { get; set; } = string.Empty;
@@ -47,36 +47,31 @@ public sealed class UnitExamOptionEditorItem
 
 public class CourseService : ICourseService
 {
-    private const string GettingStartedUnitTitle = "Getting Started";
+    private const string GettingStartedModuleTitle = "Getting Started";
     private const string WelcomeLessonTitle = "Welcome";
     private const string WelcomeLessonText = """
         Welcome!
 
-        This course is organized into units that contain lessons.
+        This course is organized into modules that contain lessons.
 
-        Use the course menu to your right to jump directly into units and lessons,
+        Use the course menu to your right to jump directly into modules and lessons,
 
         or use the arrow buttons for step-by-step progression.
         """;
     private static readonly string[] DeprecatedNavigationTitles = ["Navigation", "How to navigate this course"];
 
     private readonly ApplicationDbContext _dbContext;
-    private readonly bool _developmentCatalogEnabled;
 
-    public CourseService(ApplicationDbContext dbContext, DevelopmentCatalogOptions? developmentCatalog = null)
+    public CourseService(ApplicationDbContext dbContext)
     {
         _dbContext = dbContext;
-        _developmentCatalogEnabled = developmentCatalog?.Enabled == true;
     }
 
     public async Task<List<Course>> GetPublishedCoursesAsync()
     {
         return await _dbContext.Courses
             .AsNoTracking()
-            .Where(c => !c.IsArchived
-                && (c.Slug.StartsWith(DevelopmentCourseCatalog.SlugPrefix)
-                    ? _developmentCatalogEnabled
-                    : c.IsPublished))
+            .Where(c => c.IsPublished && !c.IsArchived)
             .OrderBy(c => c.Title)
             .ToListAsync();
     }
@@ -85,8 +80,8 @@ public class CourseService : ICourseService
     {
         return await _dbContext.Courses
             .AsNoTracking()
-            .Include(course => course.Units)
-                .ThenInclude(unit => unit.Lessons)
+            .Include(course => course.Modules)
+                .ThenInclude(module => module.Lessons)
             .OrderBy(c => c.Title)
             .ToListAsync();
     }
@@ -95,9 +90,8 @@ public class CourseService : ICourseService
     {
         return await _dbContext.Courses
             .AsNoTracking()
-            .Include(course => course.Units)
-                .ThenInclude(unit => unit.Lessons)
-            .Where(course => _developmentCatalogEnabled || !course.Slug.StartsWith(DevelopmentCourseCatalog.SlugPrefix))
+            .Include(course => course.Modules)
+                .ThenInclude(module => module.Lessons)
             .FirstOrDefaultAsync(course => course.Id == id);
     }
 
@@ -121,11 +115,6 @@ public class CourseService : ICourseService
             return;
         }
 
-        if (existingCourse.IsDevelopmentSample && course.IsPublished)
-        {
-            throw new InvalidOperationException("Development samples cannot be published or approved for credit.");
-        }
-
         _dbContext.Entry(existingCourse).CurrentValues.SetValues(course);
         existingCourse.UpdatedAt = DateTime.UtcNow;
 
@@ -136,8 +125,8 @@ public class CourseService : ICourseService
     {
         return await _dbContext.Courses
             .AsNoTracking()
-            .Include(course => course.Units)
-                .ThenInclude(unit => unit.Lessons)
+            .Include(course => course.Modules)
+                .ThenInclude(module => module.Lessons)
             .Where(course => course.OwnerInstructorId == instructorId)
             .OrderBy(course => course.Title)
             .ToListAsync();
@@ -146,7 +135,7 @@ public class CourseService : ICourseService
     public async Task<bool> SubmitForReviewAsync(Guid courseId, Guid instructorId)
     {
         var course = await GetCourseForPublishingAsync(courseId);
-        if (course is null || course.IsDevelopmentSample || course.OwnerInstructorId != instructorId)
+        if (course is null || course.OwnerInstructorId != instructorId)
         {
             return false;
         }
@@ -174,7 +163,7 @@ public class CourseService : ICourseService
     public async Task<bool> ApproveCourseAsync(Guid courseId, Guid adminUserId)
     {
         var course = await GetCourseForPublishingAsync(courseId);
-        if (course is null || course.IsDevelopmentSample)
+        if (course is null)
         {
             return false;
         }
@@ -198,8 +187,8 @@ public class CourseService : ICourseService
     private Task<Course?> GetCourseForPublishingAsync(Guid courseId)
     {
         return _dbContext.Courses
-            .Include(course => course.Units)
-                .ThenInclude(unit => unit.Lessons)
+            .Include(course => course.Modules)
+                .ThenInclude(module => module.Lessons)
             .FirstOrDefaultAsync(course => course.Id == courseId);
     }
 
@@ -241,43 +230,43 @@ public class CourseService : ICourseService
         return true;
     }
 
-    public async Task<Unit> AddUnitAsync(Guid courseId, Unit unit)
+    public async Task<Module> AddModuleAsync(Guid courseId, Module module)
     {
-        var nextOrderIndex = await _dbContext.Units
+        var nextOrderIndex = await _dbContext.Modules
             .Where(existing => existing.CourseId == courseId)
             .Select(existing => (int?)existing.OrderIndex)
             .MaxAsync() ?? 0;
 
-        unit.CourseId = courseId;
-        unit.OrderIndex = nextOrderIndex + 1;
+        module.CourseId = courseId;
+        module.OrderIndex = nextOrderIndex + 1;
 
-        _dbContext.Units.Add(unit);
+        _dbContext.Modules.Add(module);
         await _dbContext.SaveChangesAsync();
 
         await EnsureCourseIntroStructureAsync(courseId);
-        return unit;
+        return module;
     }
 
-    public async Task UpdateUnitAsync(Unit unit)
+    public async Task UpdateModuleAsync(Module module)
     {
-        var existingUnit = await _dbContext.Units.FirstOrDefaultAsync(existing => existing.Id == unit.Id);
-        if (existingUnit is null)
+        var existingModule = await _dbContext.Modules.FirstOrDefaultAsync(existing => existing.Id == module.Id);
+        if (existingModule is null)
         {
             return;
         }
 
-        _dbContext.Entry(existingUnit).CurrentValues.SetValues(unit);
+        _dbContext.Entry(existingModule).CurrentValues.SetValues(module);
         await _dbContext.SaveChangesAsync();
     }
 
-    public async Task<Lesson> AddLessonAsync(Guid unitId, Lesson lesson)
+    public async Task<Lesson> AddLessonAsync(Guid moduleId, Lesson lesson)
     {
         var nextOrderIndex = await _dbContext.Lessons
-            .Where(existing => existing.UnitId == unitId)
+            .Where(existing => existing.ModuleId == moduleId)
             .Select(existing => (int?)existing.OrderIndex)
             .MaxAsync() ?? 0;
 
-        lesson.UnitId = unitId;
+        lesson.ModuleId = moduleId;
         lesson.OrderIndex = nextOrderIndex + 1;
 
         _dbContext.Lessons.Add(lesson);
@@ -305,8 +294,8 @@ public class CourseService : ICourseService
         }
 
         var course = await _dbContext.Courses
-            .Include(course => course.Units)
-                .ThenInclude(unit => unit.Lessons)
+            .Include(course => course.Modules)
+                .ThenInclude(module => module.Lessons)
             .FirstOrDefaultAsync(course => course.Id == courseId);
 
         if (course is null)
@@ -315,54 +304,54 @@ public class CourseService : ICourseService
         }
 
         var parsedImport = ParseImportText(importText);
-        if (parsedImport.Units.Count == 0 && parsedImport.Exams.Count == 0 && parsedImport.UnitExams.Count == 0)
+        if (parsedImport.Modules.Count == 0 && parsedImport.Assessments.Count == 0 && parsedImport.Checkpoints.Count == 0)
         {
             return;
         }
 
-        foreach (var unit in course.Units.ToList())
+        foreach (var module in course.Modules.ToList())
         {
-            _dbContext.Units.Remove(unit);
+            _dbContext.Modules.Remove(module);
         }
 
-        var existingExams = await _dbContext.CourseExams
-            .Where(exam => exam.CourseId == courseId)
+        var existingAssessments = await _dbContext.CourseAssessments
+            .Where(assessment => assessment.CourseId == courseId)
             .ToListAsync();
-        if (existingExams.Count > 0)
+        if (existingAssessments.Count > 0)
         {
-            _dbContext.CourseExams.RemoveRange(existingExams);
+            _dbContext.CourseAssessments.RemoveRange(existingAssessments);
         }
 
-        var existingUnitExamDefinitions = await _dbContext.CourseUnitExamDefinitions
+        var existingCheckpointDefinitions = await _dbContext.CourseCheckpointDefinitions
             .Where(definition => definition.CourseId == courseId)
             .ToListAsync();
-        if (existingUnitExamDefinitions.Count > 0)
+        if (existingCheckpointDefinitions.Count > 0)
         {
-            _dbContext.CourseUnitExamDefinitions.RemoveRange(existingUnitExamDefinitions);
+            _dbContext.CourseCheckpointDefinitions.RemoveRange(existingCheckpointDefinitions);
         }
 
         await _dbContext.SaveChangesAsync();
 
-        var createdUnits = new List<Unit>();
-        foreach (var parsedUnit in parsedImport.Units)
+        var createdModules = new List<Module>();
+        foreach (var parsedModule in parsedImport.Modules)
         {
-            var unitEntity = new Unit
+            var moduleEntity = new Module
             {
                 CourseId = courseId,
-                Title = parsedUnit.Title,
-                OrderIndex = parsedUnit.OrderIndex
+                Title = parsedModule.Title,
+                OrderIndex = parsedModule.OrderIndex
             };
 
-            _dbContext.Units.Add(unitEntity);
+            _dbContext.Modules.Add(moduleEntity);
             await _dbContext.SaveChangesAsync();
 
-            createdUnits.Add(unitEntity);
+            createdModules.Add(moduleEntity);
 
-            foreach (var parsedLesson in parsedUnit.Lessons)
+            foreach (var parsedLesson in parsedModule.Lessons)
             {
                 _dbContext.Lessons.Add(new Lesson
                 {
-                    UnitId = unitEntity.Id,
+                    ModuleId = moduleEntity.Id,
                     Title = parsedLesson.Title,
                     TextContent = parsedLesson.TextContent,
                     DurationMinutes = parsedLesson.DurationMinutes,
@@ -373,33 +362,33 @@ public class CourseService : ICourseService
             }
         }
 
-        if (parsedImport.UnitExams.Count > 0)
+        if (parsedImport.Checkpoints.Count > 0)
         {
-            foreach (var parsedUnitExam in parsedImport.UnitExams)
+            foreach (var parsedCheckpoint in parsedImport.Checkpoints)
             {
-                var unitId = parsedUnitExam.UnitTitle is null
+                var moduleId = parsedCheckpoint.ModuleTitle is null
                     ? null
-                    : createdUnits.FirstOrDefault(unit => string.Equals(unit.Title, parsedUnitExam.UnitTitle, StringComparison.OrdinalIgnoreCase))?.Id;
+                    : createdModules.FirstOrDefault(module => string.Equals(module.Title, parsedCheckpoint.ModuleTitle, StringComparison.OrdinalIgnoreCase))?.Id;
 
-                var definitionEntity = new CourseUnitExamDefinition
+                var definitionEntity = new CourseCheckpointDefinition
                 {
                     CourseId = courseId,
-                    Key = parsedUnitExam.IsFinal ? UnitExamService.FinalUnitExamKey : (unitId is null ? ToUnitExamKey(parsedUnitExam.Title) : UnitExamService.BuildUnitExamKey(unitId.Value)),
-                    Title = parsedUnitExam.Title,
-                    Prompt = parsedUnitExam.Prompt,
-                    Description = parsedUnitExam.Description,
-                    UnitId = unitId,
-                    IsFinal = parsedUnitExam.IsFinal
+                    Key = parsedCheckpoint.IsFinal ? ModuleCheckpointService.FinalModuleCheckpointKey : (moduleId is null ? ToCheckpointKey(parsedCheckpoint.Title) : ModuleCheckpointService.BuildModuleCheckpointKey(moduleId.Value)),
+                    Title = parsedCheckpoint.Title,
+                    Prompt = parsedCheckpoint.Prompt,
+                    Description = parsedCheckpoint.Description,
+                    ModuleId = moduleId,
+                    IsFinal = parsedCheckpoint.IsFinal
                 };
 
-                _dbContext.CourseUnitExamDefinitions.Add(definitionEntity);
+                _dbContext.CourseCheckpointDefinitions.Add(definitionEntity);
 
-                for (var index = 0; index < parsedUnitExam.Options.Count; index++)
+                for (var index = 0; index < parsedCheckpoint.Options.Count; index++)
                 {
-                    var option = parsedUnitExam.Options[index];
-                    definitionEntity.Options.Add(new CourseUnitExamOption
+                    var option = parsedCheckpoint.Options[index];
+                    definitionEntity.Options.Add(new CourseCheckpointOption
                     {
-                        Key = string.IsNullOrWhiteSpace(option.Key) ? ToUnitExamOptionKey(option.Label, index) : option.Key,
+                        Key = string.IsNullOrWhiteSpace(option.Key) ? ToCheckpointOptionKey(option.Label, index) : option.Key,
                         Label = option.Label,
                         IsCorrect = option.IsCorrect,
                         OrderIndex = index + 1
@@ -408,31 +397,31 @@ public class CourseService : ICourseService
             }
         }
 
-        foreach (var parsedExam in parsedImport.Exams)
+        foreach (var parsedAssessment in parsedImport.Assessments)
         {
-            var unit = parsedExam.UnitTitle is null
+            var module = parsedAssessment.ModuleTitle is null
                 ? null
-                : createdUnits.FirstOrDefault(candidate => string.Equals(candidate.Title, parsedExam.UnitTitle, StringComparison.OrdinalIgnoreCase));
+                : createdModules.FirstOrDefault(candidate => string.Equals(candidate.Title, parsedAssessment.ModuleTitle, StringComparison.OrdinalIgnoreCase));
 
-            if (parsedExam.UnitTitle is not null && unit is null)
+            if (parsedAssessment.ModuleTitle is not null && module is null)
             {
-                throw new InvalidOperationException($"Exam '{parsedExam.Title}' references unknown unit '{parsedExam.UnitTitle}'.");
+                throw new InvalidOperationException($"Assessment '{parsedAssessment.Title}' references unknown unit '{parsedAssessment.ModuleTitle}'.");
             }
 
-            var examEntity = new CourseExam
+            var assessmentEntity = new CourseAssessment
             {
                 CourseId = courseId,
-                UnitId = unit?.Id,
-                Title = parsedExam.Title,
-                PassPercent = parsedExam.PassPercent,
+                ModuleId = module?.Id,
+                Title = parsedAssessment.Title,
+                PassPercent = parsedAssessment.PassPercent,
                 IsRequired = true
             };
 
-            _dbContext.CourseExams.Add(examEntity);
+            _dbContext.CourseAssessments.Add(assessmentEntity);
 
-            foreach (var parsedQuestion in parsedExam.Questions)
+            foreach (var parsedQuestion in parsedAssessment.Questions)
             {
-                examEntity.Questions.Add(new ExamQuestion
+                assessmentEntity.Questions.Add(new AssessmentQuestion
                 {
                     Prompt = parsedQuestion.Prompt,
                     OptionA = parsedQuestion.OptionA,
@@ -449,42 +438,42 @@ public class CourseService : ICourseService
         await _dbContext.SaveChangesAsync();
     }
 
-    public async Task<List<CourseUnitExamDefinition>> GetUnitExamDefinitionsForEditingAsync(Guid courseId)
+    public async Task<List<CourseCheckpointDefinition>> GetCheckpointDefinitionsForEditingAsync(Guid courseId)
     {
-        return await _dbContext.CourseUnitExamDefinitions
+        return await _dbContext.CourseCheckpointDefinitions
             .AsNoTracking()
             .Include(definition => definition.Options)
             .Where(definition => definition.CourseId == courseId)
-            .OrderBy(definition => definition.UnitId == null ? 1 : 0)
+            .OrderBy(definition => definition.ModuleId == null ? 1 : 0)
             .ThenBy(definition => definition.Title)
             .ToListAsync();
     }
 
-    public async Task<CourseUnitExamDefinition> SaveUnitExamDefinitionAsync(UnitExamDefinitionEditorModel editor)
+    public async Task<CourseCheckpointDefinition> SaveCheckpointDefinitionAsync(CheckpointDefinitionEditorModel editor)
     {
         var entity = editor.Id.HasValue
-            ? await _dbContext.CourseUnitExamDefinitions
+            ? await _dbContext.CourseCheckpointDefinitions
                 .Include(definition => definition.Options)
                 .FirstOrDefaultAsync(definition => definition.Id == editor.Id.Value)
             : null;
 
         if (entity is null)
         {
-            entity = new CourseUnitExamDefinition
+            entity = new CourseCheckpointDefinition
             {
                 CourseId = editor.CourseId
             };
-            _dbContext.CourseUnitExamDefinitions.Add(entity);
+            _dbContext.CourseCheckpointDefinitions.Add(entity);
         }
 
         entity.Title = editor.Title.Trim();
         entity.Prompt = editor.Prompt.Trim();
         entity.Description = editor.Description?.Trim() ?? string.Empty;
         entity.IsFinal = editor.IsFinal;
-        entity.UnitId = editor.IsFinal ? null : editor.UnitId;
+        entity.ModuleId = editor.IsFinal ? null : editor.ModuleId;
         entity.Key = editor.IsFinal
-            ? UnitExamService.FinalUnitExamKey
-            : (entity.UnitId is null ? ToUnitExamKey(entity.Title) : UnitExamService.BuildUnitExamKey(entity.UnitId.Value));
+            ? ModuleCheckpointService.FinalModuleCheckpointKey
+            : (entity.ModuleId is null ? ToCheckpointKey(entity.Title) : ModuleCheckpointService.BuildModuleCheckpointKey(entity.ModuleId.Value));
 
         var keepOptionIds = new HashSet<Guid>();
         for (var index = 0; index < editor.Options.Count; index++)
@@ -496,7 +485,7 @@ public class CourseService : ICourseService
 
             if (optionEntity is null)
             {
-                optionEntity = new CourseUnitExamOption();
+                optionEntity = new CourseCheckpointOption();
                 entity.Options.Add(optionEntity);
             }
 
@@ -505,7 +494,7 @@ public class CourseService : ICourseService
             optionEntity.OrderIndex = index + 1;
             if (string.IsNullOrWhiteSpace(optionEntity.Key))
             {
-                optionEntity.Key = ToUnitExamOptionKey(optionEntity.Label, index);
+                optionEntity.Key = ToCheckpointOptionKey(optionEntity.Label, index);
             }
 
             keepOptionIds.Add(optionEntity.Id);
@@ -514,33 +503,33 @@ public class CourseService : ICourseService
         foreach (var staleOption in entity.Options.Where(option => !keepOptionIds.Contains(option.Id)).ToList())
         {
             entity.Options.Remove(staleOption);
-            _dbContext.CourseUnitExamOptions.Remove(staleOption);
+            _dbContext.CourseCheckpointOptions.Remove(staleOption);
         }
 
         await _dbContext.SaveChangesAsync();
         return entity;
     }
 
-    public async Task DeleteUnitExamDefinitionAsync(Guid unitExamDefinitionId)
+    public async Task DeleteCheckpointDefinitionAsync(Guid checkpointDefinitionId)
     {
-        var entity = await _dbContext.CourseUnitExamDefinitions.FindAsync(unitExamDefinitionId);
+        var entity = await _dbContext.CourseCheckpointDefinitions.FindAsync(checkpointDefinitionId);
         if (entity is null)
         {
             return;
         }
 
-        _dbContext.CourseUnitExamDefinitions.Remove(entity);
+        _dbContext.CourseCheckpointDefinitions.Remove(entity);
         await _dbContext.SaveChangesAsync();
     }
 
     private static ParsedImportDocument ParseImportText(string importText)
     {
         var document = new ParsedImportDocument();
-        ParsedUnit? currentUnit = null;
+        ParsedModule? currentModule = null;
         var currentLessonText = new List<string>();
         ParsedLesson? currentLesson = null;
-        ParsedUnitExamDefinition? currentUnitExam = null;
-        ParsedExamDefinition? currentExam = null;
+        ParsedCheckpointDefinition? currentCheckpoint = null;
+        ParsedAssessmentDefinition? currentAssessment = null;
 
         foreach (var rawLine in importText.Replace("\r\n", "\n").Split('\n'))
         {
@@ -554,88 +543,89 @@ public class CourseService : ICourseService
                 continue;
             }
 
-            if (line.StartsWith("[unit]", StringComparison.OrdinalIgnoreCase))
+            if (line.StartsWith("[unit]", StringComparison.OrdinalIgnoreCase)
+                || line.StartsWith("[module]", StringComparison.OrdinalIgnoreCase))
             {
-                var markerLength = "[unit]".Length;
-                if (currentLesson is not null && currentUnit is not null)
+                var markerLength = line.StartsWith("[unit]", StringComparison.OrdinalIgnoreCase) ? "[unit]".Length : "[module]".Length;
+                if (currentLesson is not null && currentModule is not null)
                 {
                     currentLesson.TextContent = string.Join("\n", currentLessonText).Trim();
                     currentLessonText.Clear();
-                    currentUnit.Lessons.Add(currentLesson);
+                    currentModule.Lessons.Add(currentLesson);
                 }
 
                 currentLesson = null;
                 currentLessonText.Clear();
-                currentUnitExam = null;
-                currentExam = null;
+                currentCheckpoint = null;
+                currentAssessment = null;
 
-                currentUnit = new ParsedUnit
+                currentModule = new ParsedModule
                 {
                     Title = line[markerLength..].Trim(),
-                    OrderIndex = document.Units.Count + 1,
+                    OrderIndex = document.Modules.Count + 1,
                     Lessons = new List<ParsedLesson>()
                 };
-                document.Units.Add(currentUnit);
+                document.Modules.Add(currentModule);
                 continue;
             }
 
             if (line.StartsWith("[lesson]", StringComparison.OrdinalIgnoreCase))
             {
-                if (currentLesson is not null && currentUnit is not null)
+                if (currentLesson is not null && currentModule is not null)
                 {
                     currentLesson.TextContent = string.Join("\n", currentLessonText).Trim();
                     currentLessonText.Clear();
-                    currentUnit.Lessons.Add(currentLesson);
+                    currentModule.Lessons.Add(currentLesson);
                 }
 
                 currentLesson = ParseLessonDefinition(line);
-                currentUnitExam = null;
-                currentExam = null;
-                if (currentUnit is null)
+                currentCheckpoint = null;
+                currentAssessment = null;
+                if (currentModule is null)
                 {
-                    currentUnit = new ParsedUnit
+                    currentModule = new ParsedModule
                     {
-                        Title = "Unit 1",
-                        OrderIndex = document.Units.Count + 1,
+                        Title = "Module 1",
+                        OrderIndex = document.Modules.Count + 1,
                         Lessons = new List<ParsedLesson>()
                     };
-                    document.Units.Add(currentUnit);
+                    document.Modules.Add(currentModule);
                 }
 
                 currentLessonText.Clear();
                 continue;
             }
 
-            if (line.StartsWith("[unit exam]", StringComparison.OrdinalIgnoreCase))
+            if (line.StartsWith("[checkpoint]", StringComparison.OrdinalIgnoreCase))
             {
-                if (currentLesson is not null && currentUnit is not null)
+                if (currentLesson is not null && currentModule is not null)
                 {
                     currentLesson.TextContent = string.Join("\n", currentLessonText).Trim();
                     currentLessonText.Clear();
-                    currentUnit.Lessons.Add(currentLesson);
+                    currentModule.Lessons.Add(currentLesson);
                 }
 
                 currentLesson = null;
                 currentLessonText.Clear();
-                currentExam = null;
-                currentUnitExam = new ParsedUnitExamDefinition
+                currentAssessment = null;
+                currentCheckpoint = new ParsedCheckpointDefinition
                 {
-                    Title = "Unit Exam",
+                    Title = "Checkpoint",
                     Prompt = "Select every correct answer.",
                     Description = string.Empty,
-                    UnitTitle = line["[unit exam]".Length..].Trim(),
-                    IsFinal = string.Equals(line["[unit exam]".Length..].Trim(), "final", StringComparison.OrdinalIgnoreCase)
+                    ModuleTitle = line["[checkpoint]".Length..].Trim(),
+                    IsFinal = string.Equals(line["[checkpoint]".Length..].Trim(), "final", StringComparison.OrdinalIgnoreCase)
                 };
-                document.UnitExams.Add(currentUnitExam);
+                document.Checkpoints.Add(currentCheckpoint);
                 continue;
             }
 
             if (line.StartsWith("[option]", StringComparison.OrdinalIgnoreCase))
             {
-                if (currentUnitExam is null)
+                if (currentCheckpoint is null)
                 {
-                    currentUnitExam = new ParsedUnitExamDefinition { Title = "Unit Exam", Prompt = "Select every correct answer.", Description = string.Empty };
-                    document.UnitExams.Add(currentUnitExam);
+                    currentCheckpoint = new ParsedCheckpointDefinition { Title = "Checkpoint", Prompt = "Select every correct answer.", Description = string.Empty };
+                    document.Checkpoints.Add(currentCheckpoint);
                 }
 
                 var optionPayload = line["[option]".Length..].Trim();
@@ -651,7 +641,7 @@ public class CourseService : ICourseService
                     }
                 }
 
-                currentUnitExam.Options.Add(new ParsedUnitExamOption
+                currentCheckpoint.Options.Add(new ParsedCheckpointOption
                 {
                     Label = label,
                     IsCorrect = isCorrect,
@@ -660,65 +650,65 @@ public class CourseService : ICourseService
                 continue;
             }
 
-            if (line.StartsWith("[exam]", StringComparison.OrdinalIgnoreCase))
+            if (line.StartsWith("[assessment]", StringComparison.OrdinalIgnoreCase))
             {
-                if (currentLesson is not null && currentUnit is not null)
+                if (currentLesson is not null && currentModule is not null)
                 {
                     currentLesson.TextContent = string.Join("\n", currentLessonText).Trim();
                     currentLessonText.Clear();
-                    currentUnit.Lessons.Add(currentLesson);
+                    currentModule.Lessons.Add(currentLesson);
                 }
 
                 currentLesson = null;
                 currentLessonText.Clear();
-                currentUnitExam = null;
-                var examParts = line["[exam]".Length..].Trim()
+                currentCheckpoint = null;
+                var assessmentParts = line["[assessment]".Length..].Trim()
                     .Split('|', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
-                currentExam = new ParsedExamDefinition
+                currentAssessment = new ParsedAssessmentDefinition
                 {
-                    Title = examParts.FirstOrDefault() ?? "Final Exam"
+                    Title = assessmentParts.FirstOrDefault() ?? "Final Assessment"
                 };
-                foreach (var part in examParts.Skip(1))
+                foreach (var part in assessmentParts.Skip(1))
                 {
                     var keyValue = part.Split('=', 2, StringSplitOptions.TrimEntries);
                     if (keyValue.Length == 2 && (string.Equals(keyValue[0], "unit", StringComparison.OrdinalIgnoreCase)
-                        || string.Equals(keyValue[0], "unit", StringComparison.OrdinalIgnoreCase)))
+                        || string.Equals(keyValue[0], "module", StringComparison.OrdinalIgnoreCase)))
                     {
-                        currentExam.UnitTitle = keyValue[1];
+                        currentAssessment.ModuleTitle = keyValue[1];
                     }
                     else if (keyValue.Length == 2 && string.Equals(keyValue[0], "passpercent", StringComparison.OrdinalIgnoreCase)
                         && decimal.TryParse(keyValue[1], out var passPercent))
                     {
-                        currentExam.PassPercent = passPercent;
+                        currentAssessment.PassPercent = passPercent;
                     }
                 }
-                document.Exams.Add(currentExam);
+                document.Assessments.Add(currentAssessment);
                 continue;
             }
 
             if (line.StartsWith("[question]", StringComparison.OrdinalIgnoreCase))
             {
-                if (currentExam is null)
+                if (currentAssessment is null)
                 {
-                    currentExam = new ParsedExamDefinition();
-                    document.Exams.Add(currentExam);
+                    currentAssessment = new ParsedAssessmentDefinition();
+                    document.Assessments.Add(currentAssessment);
                 }
 
-                var parsedQuestion = ParseExamQuestionDefinition(line);
-                parsedQuestion.OrderIndex = currentExam.Questions.Count + 1;
-                currentExam.Questions.Add(parsedQuestion);
+                var parsedQuestion = ParseAssessmentQuestionDefinition(line);
+                parsedQuestion.OrderIndex = currentAssessment.Questions.Count + 1;
+                currentAssessment.Questions.Add(parsedQuestion);
                 continue;
             }
 
-            if (currentUnitExam is not null)
+            if (currentCheckpoint is not null)
             {
-                ParseUnitExamMetadata(line, currentUnitExam);
+                ParseCheckpointMetadata(line, currentCheckpoint);
                 continue;
             }
 
-            if (currentExam is not null)
+            if (currentAssessment is not null)
             {
-                ParseExamMetadata(line, currentExam);
+                ParseAssessmentMetadata(line, currentAssessment);
                 continue;
             }
 
@@ -731,7 +721,7 @@ public class CourseService : ICourseService
         if (currentLesson is not null)
         {
             currentLesson.TextContent = string.Join("\n", currentLessonText).Trim();
-            currentUnit?.Lessons.Add(currentLesson);
+            currentModule?.Lessons.Add(currentLesson);
         }
 
         return document;
@@ -774,7 +764,7 @@ public class CourseService : ICourseService
         };
     }
 
-    private static void ParseUnitExamMetadata(string line, ParsedUnitExamDefinition unitExam)
+    private static void ParseCheckpointMetadata(string line, ParsedCheckpointDefinition checkpoint)
     {
         var keyValue = line.Split('=', 2, StringSplitOptions.TrimEntries);
         if (keyValue.Length != 2)
@@ -785,25 +775,26 @@ public class CourseService : ICourseService
         switch (keyValue[0].ToLowerInvariant())
         {
             case "title":
-                unitExam.Title = keyValue[1];
+                checkpoint.Title = keyValue[1];
                 break;
             case "prompt":
-                unitExam.Prompt = keyValue[1];
+                checkpoint.Prompt = keyValue[1];
                 break;
             case "description":
-                unitExam.Description = keyValue[1];
+                checkpoint.Description = keyValue[1];
                 break;
             case "unit":
-                unitExam.UnitTitle = keyValue[1];
+            case "module":
+                checkpoint.ModuleTitle = keyValue[1];
                 break;
             case "isfinal":
                 bool.TryParse(keyValue[1], out var isFinal);
-                unitExam.IsFinal = isFinal;
+                checkpoint.IsFinal = isFinal;
                 break;
         }
     }
 
-    private static void ParseExamMetadata(string line, ParsedExamDefinition exam)
+    private static void ParseAssessmentMetadata(string line, ParsedAssessmentDefinition assessment)
     {
         var keyValue = line.Split('=', 2, StringSplitOptions.TrimEntries);
         if (keyValue.Length != 2)
@@ -814,21 +805,22 @@ public class CourseService : ICourseService
         switch (keyValue[0].ToLowerInvariant())
         {
             case "title":
-                exam.Title = keyValue[1];
+                assessment.Title = keyValue[1];
                 break;
             case "passpercent":
                 if (decimal.TryParse(keyValue[1], out var passPercent))
                 {
-                    exam.PassPercent = passPercent;
+                    assessment.PassPercent = passPercent;
                 }
                 break;
             case "unit":
-                exam.UnitTitle = keyValue[1];
+            case "module":
+                assessment.ModuleTitle = keyValue[1];
                 break;
         }
     }
 
-    private static ParsedExamQuestion ParseExamQuestionDefinition(string line)
+    private static ParsedAssessmentQuestion ParseAssessmentQuestionDefinition(string line)
     {
         var payload = line["[question]".Length..].Trim();
         var parts = payload.Split('|', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
@@ -880,7 +872,7 @@ public class CourseService : ICourseService
             }
         }
 
-        return new ParsedExamQuestion
+        return new ParsedAssessmentQuestion
         {
             Prompt = prompt,
             OptionA = optionA,
@@ -904,13 +896,13 @@ public class CourseService : ICourseService
         return normalized is "A" or "B" or "C" or "D" ? normalized : "A";
     }
 
-    private static string ToUnitExamKey(string label)
+    private static string ToCheckpointKey(string label)
     {
         var cleaned = new string(label.Where(char.IsLetterOrDigit).ToArray());
-        return string.IsNullOrWhiteSpace(cleaned) ? "unit exam" : cleaned.ToLowerInvariant();
+        return string.IsNullOrWhiteSpace(cleaned) ? "checkpoint" : cleaned.ToLowerInvariant();
     }
 
-    private static string ToUnitExamOptionKey(string label, int index)
+    private static string ToCheckpointOptionKey(string label, int index)
     {
         var cleaned = new string(label.Where(char.IsLetterOrDigit).ToArray());
         if (string.IsNullOrWhiteSpace(cleaned))
@@ -923,40 +915,40 @@ public class CourseService : ICourseService
 
     private async Task EnsureCourseIntroStructureAsync(Guid courseId)
     {
-        var units = await _dbContext.Units
+        var modules = await _dbContext.Modules
             .Where(existing => existing.CourseId == courseId)
             .OrderBy(existing => existing.OrderIndex)
             .ToListAsync();
 
-        var introUnit = units.FirstOrDefault(existing => existing.Title == GettingStartedUnitTitle);
-        if (introUnit is null)
+        var introModule = modules.FirstOrDefault(existing => existing.Title == GettingStartedModuleTitle);
+        if (introModule is null)
         {
-            foreach (var existingUnit in units)
+            foreach (var existingModule in modules)
             {
-                existingUnit.OrderIndex += 1;
+                existingModule.OrderIndex += 1;
             }
 
-            introUnit = new Unit
+            introModule = new Module
             {
                 Id = Guid.NewGuid(),
                 CourseId = courseId,
-                Title = GettingStartedUnitTitle,
+                Title = GettingStartedModuleTitle,
                 OrderIndex = 1
             };
 
-            _dbContext.Units.Add(introUnit);
+            _dbContext.Modules.Add(introModule);
             await _dbContext.SaveChangesAsync();
         }
 
         var introLessons = await _dbContext.Lessons
-            .Where(existing => existing.UnitId == introUnit.Id)
+            .Where(existing => existing.ModuleId == introModule.Id)
             .OrderBy(existing => existing.OrderIndex)
             .ToListAsync();
 
         var hasWelcome = introLessons.Any(existing => existing.Title == WelcomeLessonTitle);
         if (!hasWelcome)
         {
-            _dbContext.Lessons.Add(BuildWelcomeLesson(introUnit.Id));
+            _dbContext.Lessons.Add(BuildWelcomeLesson(introModule.Id));
         }
         else
         {
@@ -967,7 +959,7 @@ public class CourseService : ICourseService
         var deprecatedNavigationLessons = await _dbContext.Lessons
             .Where(existing =>
                 DeprecatedNavigationTitles.Contains(existing.Title)
-                && _dbContext.Units.Any(unit => unit.Id == existing.UnitId && unit.CourseId == courseId))
+                && _dbContext.Modules.Any(module => module.Id == existing.ModuleId && module.CourseId == courseId))
             .ToListAsync();
 
         if (deprecatedNavigationLessons.Count > 0)
@@ -978,17 +970,17 @@ public class CourseService : ICourseService
         await _dbContext.SaveChangesAsync();
     }
 
-    private static Lesson BuildWelcomeLesson(Guid unitId)
+    private static Lesson BuildWelcomeLesson(Guid moduleId)
     {
         return new Lesson
         {
-            UnitId = unitId,
+            ModuleId = moduleId,
             Title = WelcomeLessonTitle,
             ContentType = "Text",
             TextContent = """
                 Welcome!
 
-                This course is organized into units that contains lessons.
+                This course is organized into modules that contains lessons.
 
                 Use the course menu to your right to jump directly to topics,
 
@@ -1002,12 +994,12 @@ public class CourseService : ICourseService
 
     private sealed class ParsedImportDocument
     {
-        public List<ParsedUnit> Units { get; } = new();
-        public List<ParsedUnitExamDefinition> UnitExams { get; } = new();
-        public List<ParsedExamDefinition> Exams { get; } = new();
+        public List<ParsedModule> Modules { get; } = new();
+        public List<ParsedCheckpointDefinition> Checkpoints { get; } = new();
+        public List<ParsedAssessmentDefinition> Assessments { get; } = new();
     }
 
-    private sealed class ParsedUnit
+    private sealed class ParsedModule
     {
         public string Title { get; set; } = string.Empty;
         public int OrderIndex { get; set; }
@@ -1023,32 +1015,32 @@ public class CourseService : ICourseService
         public int OrderIndex { get; set; }
     }
 
-    private sealed class ParsedUnitExamDefinition
+    private sealed class ParsedCheckpointDefinition
     {
-        public string Title { get; set; } = "Unit Exam";
+        public string Title { get; set; } = "Checkpoint";
         public string Prompt { get; set; } = "Select every correct answer.";
         public string Description { get; set; } = string.Empty;
-        public string? UnitTitle { get; set; }
+        public string? ModuleTitle { get; set; }
         public bool IsFinal { get; set; }
-        public List<ParsedUnitExamOption> Options { get; } = new();
+        public List<ParsedCheckpointOption> Options { get; } = new();
     }
 
-    private sealed class ParsedUnitExamOption
+    private sealed class ParsedCheckpointOption
     {
         public string Key { get; set; } = string.Empty;
         public string Label { get; set; } = string.Empty;
         public bool IsCorrect { get; set; }
     }
 
-    private sealed class ParsedExamDefinition
+    private sealed class ParsedAssessmentDefinition
     {
-        public string Title { get; set; } = "Final Exam";
+        public string Title { get; set; } = "Final Assessment";
         public decimal PassPercent { get; set; } = 80m;
-        public string? UnitTitle { get; set; }
-        public List<ParsedExamQuestion> Questions { get; } = new();
+        public string? ModuleTitle { get; set; }
+        public List<ParsedAssessmentQuestion> Questions { get; } = new();
     }
 
-    private sealed class ParsedExamQuestion
+    private sealed class ParsedAssessmentQuestion
     {
         public string Prompt { get; set; } = string.Empty;
         public string OptionA { get; set; } = string.Empty;

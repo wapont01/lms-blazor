@@ -44,9 +44,9 @@
                             </span>
                         </span>
                     </summary>
-                    @if (!string.IsNullOrWhiteSpace(attempt.UnitTitle))
+                    @if (!string.IsNullOrWhiteSpace(attempt.ModuleTitle))
                     {
-                        <p class="muted-text">Unit: @attempt.UnitTitle</p>
+                        <p class="muted-text">Module: @attempt.ModuleTitle</p>
                     }
                     @if (attempt.Answers.Count > 0)
                     {
@@ -74,9 +74,9 @@
 
 @code {
     [Parameter, EditorRequired]
-    public IReadOnlyList<ExamAttemptHistoryItem> Attempts { get; set; } = Array.Empty<ExamAttemptHistoryItem>();
+    public IReadOnlyList<AssessmentAttemptHistoryItem> Attempts { get; set; } = Array.Empty<AssessmentAttemptHistoryItem>();
 
-    private static bool HasDistinctStartTime(ExamAttemptHistoryItem attempt)
+    private static bool HasDistinctStartTime(AssessmentAttemptHistoryItem attempt)
     {
         return attempt.StartedAt.HasValue
             && FormatDateTime(attempt.StartedAt.Value) != FormatDateTime(attempt.SubmittedAt);
@@ -97,7 +97,7 @@
             : $"{(int)duration.TotalMinutes}m";
     }
 
-    private static string FormatOption(ExamAttemptAnswerReview answer, string option)
+    private static string FormatOption(AssessmentAttemptAnswerReview answer, string option)
     {
         var text = option switch
         {

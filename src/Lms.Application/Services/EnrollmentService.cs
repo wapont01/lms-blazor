@@ -70,12 +70,12 @@ public class EnrollmentService : IEnrollmentService
 
     private readonly ApplicationDbContext _dbContext;
     private readonly IAuditLogService _auditLogService;
-    private readonly IExamService _examService;
+    private readonly IAssessmentService _examService;
     private readonly ISchoolProfileService? _schoolProfileService;
     private readonly ICourseActivityService? _courseActivityService;
     private readonly bool _developmentCatalogEnabled;
 
-    public EnrollmentService(ApplicationDbContext dbContext, IAuditLogService auditLogService, IExamService examService, ISchoolProfileService? schoolProfileService = null, ICourseActivityService? courseActivityService = null, DevelopmentCatalogOptions? developmentCatalog = null)
+    public EnrollmentService(ApplicationDbContext dbContext, IAuditLogService auditLogService, IAssessmentService examService, ISchoolProfileService? schoolProfileService = null, ICourseActivityService? courseActivityService = null, DevelopmentCatalogOptions? developmentCatalog = null)
     {
         _dbContext = dbContext;
         _auditLogService = auditLogService;
@@ -280,12 +280,12 @@ public class EnrollmentService : IEnrollmentService
         return await _dbContext.LessonProgresses
             .AsNoTracking()
             .Include(progress => progress.Lesson)
-                .ThenInclude(lesson => lesson!.Unit)
+                .ThenInclude(lesson => lesson!.Module)
             .Where(progress =>
                 progress.UserAccountId == userId &&
                 progress.Lesson != null &&
-                progress.Lesson.Unit != null &&
-                progress.Lesson.Unit.CourseId == courseId)
+                progress.Lesson.Module != null &&
+                progress.Lesson.Module.CourseId == courseId)
             .ToDictionaryAsync(progress => progress.LessonId, progress => progress.Completed);
     }
 
@@ -295,7 +295,7 @@ public class EnrollmentService : IEnrollmentService
         var lessonCourse = await _dbContext.Lessons
             .AsNoTracking()
             .Where(lesson => lesson.Id == lessonId)
-            .Select(lesson => new { lesson.Id, lesson.UnitId, lesson.IsRequired, CourseId = lesson.Unit!.CourseId })
+            .Select(lesson => new { lesson.Id, lesson.ModuleId, lesson.IsRequired, CourseId = lesson.Module!.CourseId })
             .FirstOrDefaultAsync();
 
         if (lessonCourse is null)
@@ -704,7 +704,7 @@ public class EnrollmentService : IEnrollmentService
         foreach (var enrollment in enrollments)
         {
             var eligibility = await _examService.GetEligibilityAsync(enrollment.CourseId, enrollment.UserAccountId);
-            if (!eligibility.RequiresExam || eligibility.HasPassed)
+            if (!eligibility.RequiresAssessment || eligibility.HasPassed)
             {
                 continue;
             }
@@ -831,7 +831,7 @@ public class EnrollmentService : IEnrollmentService
 
         var lessonIds = await _dbContext.Lessons
             .AsNoTracking()
-            .Where(lesson => lesson.Unit!.CourseId == courseId)
+            .Where(lesson => lesson.Module!.CourseId == courseId)
             .Select(lesson => lesson.Id)
             .ToListAsync();
 
@@ -978,7 +978,7 @@ public class EnrollmentService : IEnrollmentService
 
         var lessonIds = await _dbContext.Lessons
             .AsNoTracking()
-            .Where(lesson => lesson.Unit!.CourseId == courseId)
+            .Where(lesson => lesson.Module!.CourseId == courseId)
             .Select(lesson => lesson.Id)
             .ToListAsync();
 
@@ -1108,9 +1108,9 @@ public class EnrollmentService : IEnrollmentService
             $"Lesson completed: {progress.Lesson?.Title ?? "Unknown Lesson"}",
             "Required progression milestone reached.")));
 
-        var attempts = await _dbContext.ExamAttempts
+        var attempts = await _dbContext.AssessmentAttempts
             .AsNoTracking()
-            .Include(attempt => attempt.CourseExam)
+            .Include(attempt => attempt.CourseAssessment)
                 .ThenInclude(exam => exam!.Course)
             .Where(attempt => attempt.UserAccountId == learnerUserId)
             .ToListAsync();
@@ -1118,12 +1118,12 @@ public class EnrollmentService : IEnrollmentService
         events.AddRange(attempts.Select(attempt => new LearnerLogItem(
             attempt.SubmittedAt,
             "exam",
-            $"Exam attempt: {attempt.CourseExam?.Course?.Title ?? attempt.CourseExam?.Title ?? "Exam"}",
+            $"Exam attempt: {attempt.CourseAssessment?.Course?.Title ?? attempt.CourseAssessment?.Title ?? "Exam"}",
             $"Score={attempt.ScorePercent:0.##}; Passed={attempt.Passed}; Attempt={attempt.AttemptNumber}")));
 
         var retakeGrants = await _dbContext.RetakeGrants
             .AsNoTracking()
-            .Include(grant => grant.CourseExam)
+            .Include(grant => grant.CourseAssessment)
                 .ThenInclude(exam => exam!.Course)
             .Where(grant => grant.UserAccountId == learnerUserId)
             .ToListAsync();
@@ -1131,7 +1131,7 @@ public class EnrollmentService : IEnrollmentService
         events.AddRange(retakeGrants.Select(grant => new LearnerLogItem(
             grant.GrantedAt,
             "retake",
-            $"Retake granted: {grant.CourseExam?.Course?.Title ?? grant.CourseExam?.Title ?? "Exam"}",
+            $"Retake granted: {grant.CourseAssessment?.Course?.Title ?? grant.CourseAssessment?.Title ?? "Exam"}",
             $"GrantedAttempts={grant.GrantedAttempts}")));
 
         var certificates = await _dbContext.CompletionCertificates
@@ -1198,7 +1198,7 @@ public class EnrollmentService : IEnrollmentService
     {
         var courseLessons = await _dbContext.Lessons
             .AsNoTracking()
-            .Where(lesson => lesson.Unit!.CourseId == courseId)
+            .Where(lesson => lesson.Module!.CourseId == courseId)
             .Select(lesson => new { lesson.Id, lesson.IsRequired })
             .ToListAsync();
 
@@ -1216,7 +1216,7 @@ public class EnrollmentService : IEnrollmentService
         var completedIds = await _dbContext.LessonProgresses
             .AsNoTracking()
             .Where(progress => progress.UserAccountId == userId && progress.Completed
-                && progress.Lesson!.Unit!.CourseId == courseId)
+                && progress.Lesson!.Module!.CourseId == courseId)
             .Select(progress => progress.LessonId)
             .ToListAsync();
 

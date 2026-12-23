@@ -14,6 +14,31 @@ namespace Lms.Web.UITests.Tests;
 public sealed class CampaignDetailReviewTests
 {
     [Fact]
+    public void ReasonSummaryGroupsDistinctFailuresWithoutRecordIdentifiers()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var summary = CampaignDetailGaps.SummarizeReasons(
+        [
+            new("SA00000001", "Arkansas detail name was missing for SA00000001.", 3, now),
+            new("SA00000002", "Arkansas detail name was missing for SA00000002.", 3, now),
+            new("7", "Invalid North Dakota license detail at row 7: required dates were missing (issued).", 3, now),
+            new("1234567", "New Jersey profile did not validate: license status was not active.", 2, now)
+        ]);
+        Assert.Equal(3, summary.Count);
+        Assert.Equal(("Arkansas detail name was missing.", 2), summary[0]);
+        Assert.Contains(summary, item => item.Reason
+            == "Invalid North Dakota license detail: required dates were missing (issued).");
+        Assert.DoesNotContain(summary, item => item.Reason.Contains("SA0000"));
+    }
+
+    [Fact]
+    public void MinnesotaUsesSharedCampaignDetailTracking()
+    {
+        Assert.True(CampaignDetailGaps.Supports("Minnesota"));
+        Assert.False(CampaignDetailGaps.Supports("California"));
+    }
+
+    [Fact]
     public async Task AdminReviewRendersGapAndDoesNotHideUnreadableEvidence()
     {
         var root = Path.Combine(Path.GetTempPath(), "campaign-review-" + Guid.NewGuid().ToString("N"));

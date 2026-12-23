@@ -11,10 +11,30 @@ internal sealed class RejectedCampaignDetail(string reason) : Exception(reason);
 
 internal sealed class CampaignDetailGaps(string directory)
 {
-    public static bool Supports(string state) => state is "Arkansas" or "Mississippi" or "North Dakota";
+    public static bool Supports(string state) =>
+        !string.IsNullOrWhiteSpace(state)
+        && state is "Arkansas" or "Georgia" or "Indiana" or "Minnesota" or "Mississippi" or "Nebraska" or "New Jersey" or "New Mexico"
+            or "North Dakota" or "Oklahoma" or "Pennsylvania" or "South Dakota" or "Tennessee"
+            or "North Carolina"
+            or "Rhode Island" or "Wisconsin";
 
     public static string DirectoryFor(string contentRoot, string state) =>
         Path.Combine(contentRoot, "App_Data", "campaign-detail-gaps", state);
+
+    // Reasons can embed license numbers or row indexes; remove them so identical failures group together.
+    public static string ReasonCategory(string reason)
+    {
+        var category = System.Text.RegularExpressions.Regex.Replace(reason.Trim(), @"\s+at row \d+", "");
+        category = System.Text.RegularExpressions.Regex.Replace(
+            category, @"\s+for\s+[A-Za-z]{0,4}\d[\w-]*(?=\.?$)", "");
+        return System.Text.RegularExpressions.Regex.Replace(category, @"\b[A-Za-z]{0,4}\d{4,}[\w-]*\b", "#");
+    }
+
+    public static IReadOnlyList<(string Reason, int Count)> SummarizeReasons(IEnumerable<CampaignDetailGap> rows) =>
+        rows.GroupBy(row => ReasonCategory(row.Reason), StringComparer.OrdinalIgnoreCase)
+            .Select(group => (group.Key, group.Count()))
+            .OrderByDescending(pair => pair.Item2).ThenBy(pair => pair.Key, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
 
     private string EntryPath(string license) => Path.Combine(directory,
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(license))) + ".json");
@@ -24,6 +44,26 @@ internal sealed class CampaignDetailGaps(string directory)
     public void Resolve(string license)
     {
         if (IsPending(license)) File.Delete(EntryPath(license));
+    }
+
+    public async Task DeferAsync(string license, string reason, CancellationToken ct, string? name = null,
+        int attempts = 3)
+    {
+        Directory.CreateDirectory(directory);
+        var target = EntryPath(license);
+        var temporary = target + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            await using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                await JsonSerializer.SerializeAsync(stream,
+                    new CampaignDetailGap(license, reason, attempts, DateTimeOffset.UtcNow, name),
+                    cancellationToken: ct);
+            await ScrapingCollectorKit.ReplaceAtomicallyAsync(temporary, target, ct);
+        }
+        finally
+        {
+            try { File.Delete(temporary); } catch (IOException) { }
+        }
     }
 
     public async Task<T?> TryDetailAsync<T>(string license, Func<Task<T>> fetchAndValidate,
@@ -44,22 +84,53 @@ internal sealed class CampaignDetailGaps(string directory)
                     continue;
                 }
 
-                Directory.CreateDirectory(directory);
-                var target = EntryPath(license);
-                var temporary = target + "." + Guid.NewGuid().ToString("N") + ".tmp";
-                try
-                {
-                    await using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-                        await JsonSerializer.SerializeAsync(stream,
-                            new CampaignDetailGap(license, error.Message, attempts, DateTimeOffset.UtcNow, name),
-                            cancellationToken: ct);
-                    File.Move(temporary, target, true);
-                }
-                finally { File.Delete(temporary); }
+                await DeferAsync(license, error.Message, ct, name, attempts);
                 report($"Unresolved detail {license}; continuing collection without it.");
                 return null;
             }
         }
+    }
+
+    public async Task<T?> RetryDeferredOnceAsync<T>(CampaignDetailGap gap,
+        Func<Task<T>> fetchAndValidate, CancellationToken ct) where T : class
+    {
+        ct.ThrowIfCancellationRequested();
+        if (!IsPending(gap.License)) return null;
+        try
+        {
+            return await fetchAndValidate();
+        }
+        catch (RejectedCampaignDetail error)
+        {
+            await DeferAsync(gap.License, error.Message, ct, gap.Name, gap.Attempts + 1);
+            return null;
+        }
+    }
+
+    public async Task<int> RetryPendingOnceAsync(IEnumerable<CampaignDetailGap> candidates,
+        Func<CampaignDetailGap, CancellationToken, Task<bool>> retry,
+        Action<int, int, CampaignDetailGap> report, CancellationToken ct)
+    {
+        var pending = candidates
+            .GroupBy(gap => gap.License, StringComparer.OrdinalIgnoreCase)
+            .Select(group => group.OrderByDescending(gap => gap.CheckedAtUtc).First())
+            .Where(gap => IsPending(gap.License))
+            .OrderBy(gap => gap.License, StringComparer.Ordinal)
+            .ToArray();
+        var resolved = 0;
+        for (var index = 0; index < pending.Length; index++)
+        {
+            ct.ThrowIfCancellationRequested();
+            var gap = pending[index];
+            if (!IsPending(gap.License)) continue;
+            report(index + 1, pending.Length, gap);
+            if (await retry(gap, ct))
+            {
+                Resolve(gap.License);
+                resolved++;
+            }
+        }
+        return resolved;
     }
 
     public async Task<IReadOnlyList<CampaignDetailGap>> ReadAsync(CancellationToken ct)
@@ -86,6 +157,110 @@ internal sealed class CampaignDetailGaps(string directory)
         catch (DirectoryNotFoundException) when (!Directory.Exists(directory)) { return []; }
         return rows.OrderByDescending(row => row.CheckedAtUtc).ToArray();
     }
+
+    public static async Task<IReadOnlyList<CampaignDetailGap>> ReadVisibleAsync(
+        string contentRoot, string state, CancellationToken ct)
+    {
+        var regular = await new CampaignDetailGaps(DirectoryFor(contentRoot, state))
+            .ReadAsync(ct);
+        var checkpoint = await ReadCollectorCheckpointsAsync(
+            Path.Combine(contentRoot, "App_Data"), state, ct);
+        return regular.Concat(checkpoint)
+            .GroupBy(row => row.License + "\n" + row.Reason, StringComparer.OrdinalIgnoreCase)
+            .Select(group => group
+                .OrderByDescending(row => row.CheckedAtUtc)
+                .First())
+            .OrderByDescending(row => row.CheckedAtUtc)
+            .ToArray();
+    }
+
+    private static async Task<IReadOnlyList<CampaignDetailGap>> ReadCollectorCheckpointsAsync(
+        string appData, string state, CancellationToken ct)
+    {
+        var archiveFolder = state switch
+        {
+            "Arkansas" => "arkansas-arec-bulk",
+            "Georgia" => "georgia-grec-bulk",
+            "Indiana" => "indiana-pla-bulk",
+            "Minnesota" => "minnesota-pulse-bulk",
+            "Mississippi" => "mississippi-mrec-bulk",
+            "Nebraska" => "nebraska-nrec-bulk",
+            "New Jersey" => "new-jersey-njdobi-bulk",
+            "New Mexico" => "new-mexico-rld-bulk",
+            "North Carolina" => "north-carolina-ncrec-bulk",
+            "North Dakota" => "north-dakota-ndrec-bulk",
+            "Oklahoma" => "oklahoma-orec-bulk",
+            "Pennsylvania" => "pennsylvania-pals-bulk",
+            "Rhode Island" => "rhode-island-dbr-bulk",
+            "South Dakota" => "south-dakota-sdrec-bulk",
+            "Tennessee" => "tennessee-verify-bulk",
+            "Wisconsin" => "wisconsin-dsps-bulk",
+            _ => null
+        };
+        if (archiveFolder is null) return [];
+        var root = Path.Combine(appData, archiveFolder, "checkpoints");
+        if (!Directory.Exists(root)) return [];
+        var rows = new List<CampaignDetailGap>();
+        foreach (var path in Directory.EnumerateFiles(root, "*.json", SearchOption.AllDirectories))
+        {
+            ct.ThrowIfCancellationRequested();
+            if (path.Contains("browser-profile", StringComparison.OrdinalIgnoreCase))
+                continue;
+            try
+            {
+                var info = new FileInfo(path);
+                if (info.Length is <= 0 or > 2 * 1024 * 1024) continue;
+                await using var stream = File.OpenRead(path);
+                using var document = await JsonDocument.ParseAsync(stream, cancellationToken: ct);
+                if (!TryReadDeferred(document.RootElement, out var license, out var reason,
+                        out var name, out var attempts, out var checkedAtUtc))
+                    continue;
+                rows.Add(new(license, reason, attempts,
+                    checkedAtUtc ?? info.LastWriteTimeUtc, name));
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
+            {
+                // A collector may be atomically replacing its checkpoint while the UI refreshes.
+            }
+        }
+        return rows;
+    }
+
+    private static bool TryReadDeferred(JsonElement root, out string license, out string reason,
+        out string? name, out int attempts, out DateTimeOffset? checkedAtUtc)
+    {
+        license = "";
+        reason = "";
+        name = null;
+        attempts = 3;
+        checkedAtUtc = null;
+        var detail = root.ValueKind == JsonValueKind.Object
+            && root.TryGetProperty("Detail", out var nested) ? nested : root;
+        reason = String(detail, "ProfileError") ?? String(detail, "DetailError")
+            ?? String(detail, "Error") ?? "";
+        if (string.IsNullOrWhiteSpace(reason)) return false;
+        license = String(detail, "LicenseReference") ?? String(detail, "LicenseNumber")
+            ?? String(detail, "CredentialNumber") ?? String(detail, "Number")
+            ?? "";
+        if (string.IsNullOrWhiteSpace(license)) return false;
+        name = String(detail, "Name") ?? String(detail, "PublishedName")
+            ?? String(detail, "LicenseeName") ?? String(detail, "FullName");
+        if (root.TryGetProperty("CapturedAtUtc", out var captured)
+            && captured.ValueKind == JsonValueKind.String
+            && captured.TryGetDateTimeOffset(out var capturedAt))
+            checkedAtUtc = capturedAt;
+        if (detail.TryGetProperty("Attempts", out var attempt)
+            && attempt.TryGetInt32(out var attemptCount))
+            attempts = attemptCount;
+        return true;
+    }
+
+    private static string? String(JsonElement element, string property) =>
+        element.ValueKind == JsonValueKind.Object
+        && element.TryGetProperty(property, out var value)
+        && value.ValueKind == JsonValueKind.String
+            ? value.GetString()
+            : null;
 
     public static InvalidDataException Incomplete(int count) =>
         new($"Campaign pass finished with {count:N0} unresolved license details. Checkpoints were retained; no roster was published.");

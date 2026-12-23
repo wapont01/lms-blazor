@@ -24,6 +24,7 @@ public sealed record FloridaBulkFileStatus(string Name, string State, long Rows,
     public long? ExpectedRows { get; init; }
 }
 public sealed record BulkRosterUpload(string TargetName, string FileName, long Size, Func<Stream> OpenReadStream);
+public sealed record RetainedRosterCapture(string Attempt, DateTime CapturedAtUtc, long Bytes, string? FailureReason);
 public sealed record FloridaBulkCollectionStatus(string State, string? Error, DateTime? StartedAtUtc,
     DateTime? CompletedAtUtc, DateTime? NextRunAtUtc, Guid? SnapshotId, IReadOnlyList<FloridaBulkFileStatus> Files)
 {
@@ -38,10 +39,22 @@ public sealed record FloridaBulkCollectionStatus(string State, string? Error, Da
     public Guid? ReviewSnapshotId { get; init; }
     public string? ReviewMessage { get; init; }
     public string? AttemptArchive { get; init; }
+    public DateTime? LastProgressAtUtc { get; init; }
+    public string? CurrentProgress { get; init; }
+    public int RecoveryCount { get; init; }
+    public int DeferredCount { get; init; }
+    public int CheckpointCount { get; init; }
+    public DateTime? VerificationStartedAtUtc { get; init; }
+    public CollectionRunDiagnostics? Diagnostics { get; init; }
 }
 
 public class BulkCollectionService : IAsyncDisposable
 {
+    private static readonly System.Text.RegularExpressions.Regex DeferredSummary = new(
+        @"(?:[,;]\s*|\bfor\s+)(?<count>[0-9][0-9,]*)\s+(?:details\s+)?deferred\b",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase
+        | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
     private sealed record SavedStatus(FloridaBulkCollectionStatus Status, DateTime? LastSuccessUtc,
         string? LastArchive, DateTime? RetryAfterUtc, string? ReviewArchive = null);
 
@@ -81,32 +94,60 @@ public class BulkCollectionService : IAsyncDisposable
             ? Path.Combine(environment.ContentRootPath, "App_Data", provider.ArchiveFolder)
             : Path.Combine(environment.ContentRootPath, this.options.ArchiveDirectory));
         Directory.CreateDirectory(root);
+        var externalRunIsActive = IsRunLeaseHeld();
         saved = new(new("Idle", null, null, null, null, null, Array.Empty<FloridaBulkFileStatus>()), null, null, null);
         var statusPath = Path.Combine(root, "status.json");
-        if (File.Exists(statusPath))
+        var statusCandidates = Directory.EnumerateFiles(root, "status.*.next.json")
+            .Concat(File.Exists(statusPath) ? [statusPath] : [])
+            .OrderByDescending(File.GetLastWriteTimeUtc)
+            .ToArray();
+        string? persistedStatusPath = null;
+        Exception? lastStatusError = null;
+        foreach (var candidate in statusCandidates)
         {
             try
             {
-                saved = JsonSerializer.Deserialize<SavedStatus>(File.ReadAllText(statusPath))
+                var candidateStatus = JsonSerializer.Deserialize<SavedStatus>(File.ReadAllText(candidate))
                     ?? throw new InvalidDataException("Empty persisted bulk status.");
-                if (saved.Status is null || saved.Status.Files is null
-                    || saved.LastArchive is { } lastArchive && !Path.GetFullPath(lastArchive).StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
-                    || saved.ReviewArchive is { } reviewArchive && !Path.GetFullPath(reviewArchive).StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                if (candidateStatus.Status is null || candidateStatus.Status.Files is null
+                    || candidateStatus.LastArchive is { } lastArchive && !Path.GetFullPath(lastArchive).StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
+                    || candidateStatus.ReviewArchive is { } reviewArchive && !Path.GetFullPath(reviewArchive).StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
                     throw new InvalidDataException("Invalid persisted bulk status.");
-                saved = saved with { Status = saved.Status with { Files = Array.AsReadOnly(saved.Status.Files.ToArray()) } };
-                if (saved.Status.State is "Downloading" or "Validating" or "Importing" or "Running" or "Stopping")
+                saved = candidateStatus with
+                {
+                    Status = candidateStatus.Status with
+                    {
+                        Files = Array.AsReadOnly(candidateStatus.Status.Files.ToArray())
+                    }
+                };
+                persistedStatusPath = candidate;
+                if (candidate != statusPath)
+                    logger.LogWarning("{State} restored the newest valid pending status after a previous replacement failure",
+                        provider.State);
+                if (!externalRunIsActive
+                    && saved.Status.State is "Downloading" or "Validating" or "Importing" or "Running" or "Stopping")
                     saved = saved with { Status = saved.Status with { State = "Interrupted", Error = "The application stopped before this run completed.",
                         LastScheduledFailureAtUtc = saved.Status.ScheduledRun
                             ? saved.Status.StartedAtUtc : saved.Status.LastScheduledFailureAtUtc },
                         RetryAfterUtc = DateTime.UtcNow.AddHours(24) };
+                break;
             }
             catch (Exception ex) when (ex is JsonException or IOException or InvalidDataException)
             {
-                logger.LogError(ex, "Cannot read {State} bulk status", provider.State);
-                saved = saved with { Status = saved.Status with { State = "Failed", Error = "Persisted collection status is unreadable; check server logs." },
-                    RetryAfterUtc = DateTime.UtcNow.AddHours(24) };
+                lastStatusError = ex;
+                logger.LogWarning(ex, "Skipping unreadable {State} bulk status candidate {Path}",
+                    provider.State, candidate);
             }
         }
+        if (statusCandidates.Length > 0 && persistedStatusPath is null)
+        {
+            logger.LogError(lastStatusError, "Cannot read any persisted {State} bulk status", provider.State);
+            saved = saved with { Status = saved.Status with { State = "Failed", Error = "Persisted collection status is unreadable; check server logs." },
+                RetryAfterUtc = DateTime.UtcNow.AddHours(24) };
+        }
+        foreach (var stalePending in Directory.EnumerateFiles(root, "status.*.next.json")
+            .Where(path => path != persistedStatusPath))
+            try { File.Delete(stalePending); } catch (IOException) { }
         if (schedules is not null)
         {
             var schedule = schedules.GetOrCreate(provider.State, options.WeeklyEnabled, options.RefreshDays,
@@ -114,11 +155,15 @@ public class BulkCollectionService : IAsyncDisposable
             ApplyScheduleOptions(schedule);
         }
         saved = saved with { Status = WithSchedule(saved.Status) };
-        Persist();
+        if (!externalRunIsActive) Persist();
     }
 
     public string State => provider.State;
     public bool SupportsDownload => provider.SupportsDownload;
+    public bool IsDirectHttpCollector => provider is IBulkRosterFileDownloader;
+    public BulkRosterResumePolicy? ResumePolicy =>
+        (provider as IBulkRosterCheckpointProvider)?.ResumePolicy;
+    public BulkRosterHumanVerificationPolicy? HumanVerification => provider.HumanVerification;
     public IReadOnlyList<FloridaBulkFileDefinition> RequiredFiles => provider.Files;
     public const long MaxManualFileBytes = 1024L * 1024 * 1024;
     public const long MaxManualTotalBytes = 4L * MaxManualFileBytes;
@@ -211,15 +256,127 @@ public class BulkCollectionService : IAsyncDisposable
         if (!provider.SupportsDownload)
             throw new InvalidOperationException($"{provider.State} requires an administrator-supplied export after CAPTCHA.");
         await gate.WaitAsync(cancellationToken);
+        FileStream? runLease = null;
         try
         {
             EnsureAvailable();
+            runLease = AcquireRunLease();
             Begin(scheduled);
             // The request token governs accepting a run, not the lifetime of an accepted background job.
             var token = currentRun!.Token;
-            running = Task.Run(() => RunAsync(null, token), CancellationToken.None);
+            var lease = runLease;
+            runLease = null;
+            running = Task.Run(async () =>
+            {
+                using (lease)
+                    await RunAsync(null, token, runLease: lease);
+            }, CancellationToken.None);
         }
-        finally { gate.Release(); }
+        finally
+        {
+            runLease?.Dispose();
+            gate.Release();
+        }
+    }
+
+    private const string RetainedImportMarker = "retained-import.json";
+
+    /// <summary>
+    /// Completed source captures whose post-collection check or import failed. They can be imported again
+    /// without recollecting; captures older than the current roster or held review are never offered.
+    /// </summary>
+    public IReadOnlyList<RetainedRosterCapture> GetRetainedCaptures(int take = 3)
+    {
+        var current = saved.Status.State == "NeedsReview" && saved.Status.FinishedAtUtc > saved.LastSuccessUtc
+            ? saved.Status.FinishedAtUtc : saved.LastSuccessUtc;
+        var captures = new List<RetainedRosterCapture>();
+        foreach (var day in Directory.EnumerateDirectories(root))
+        {
+            if (!DateOnly.TryParseExact(Path.GetFileName(day), "yyyy-MM-dd", out _)) continue;
+            foreach (var attempt in Directory.EnumerateDirectories(day))
+            {
+                if (!File.Exists(Path.Combine(attempt, "failure.json"))
+                    || new[] { RetainedImportMarker, "completion.json", "review.json", "original-manifest.json" }
+                        .Any(name => File.Exists(Path.Combine(attempt, name))))
+                    continue;
+                var files = provider.Files
+                    .Select(definition => new FileInfo(FloridaBulkImportService.ArchiveFile(attempt, definition.RelativePath)))
+                    .ToArray();
+                if (files.Any(file => !file.Exists || file.Length == 0)) continue;
+                var capturedAt = files.Max(file => file.LastWriteTimeUtc);
+                if (current is { } newest && capturedAt <= newest) continue;
+                string? reason = null;
+                try
+                {
+                    using var failure = JsonDocument.Parse(File.ReadAllText(Path.Combine(attempt, "failure.json")));
+                    if (failure.RootElement.TryGetProperty("error", out var error)) reason = error.GetString();
+                }
+                catch (Exception error) when (error is IOException or JsonException) { }
+                captures.Add(new(Path.GetRelativePath(root, attempt), capturedAt, files.Sum(file => file.Length), reason));
+            }
+        }
+        return captures.OrderByDescending(capture => capture.CapturedAtUtc).Take(take).ToArray();
+    }
+
+    public async Task StartRetainedImportAsync(string attempt, CancellationToken cancellationToken = default)
+    {
+        var capture = GetRetainedCaptures(int.MaxValue).SingleOrDefault(item => item.Attempt == attempt)
+            ?? throw new InvalidOperationException("That saved capture is no longer available to import.");
+        var importPath = Path.GetFullPath(Path.Combine(root, capture.Attempt));
+        await gate.WaitAsync(cancellationToken);
+        FileStream? runLease = null;
+        try
+        {
+            EnsureAvailable();
+            runLease = AcquireRunLease();
+            Begin();
+            var token = currentRun!.Token;
+            var lease = runLease;
+            runLease = null;
+            running = Task.Run(async () =>
+            {
+                using (lease)
+                    await RunAsync(importPath, token, runLease: lease);
+            }, CancellationToken.None);
+        }
+        finally
+        {
+            runLease?.Dispose();
+            gate.Release();
+        }
+    }
+
+    private bool IsRetainedAttempt(string path) =>
+        Path.GetFullPath(path).StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+
+    private bool HasCompleteCapture(string attempt) =>
+        provider.Files.All(definition =>
+            new FileInfo(FloridaBulkImportService.ArchiveFile(attempt, definition.RelativePath)) is { Exists: true, Length: > 0 });
+
+    // Failed post-collection checks happen before the manifest is written; rebuild it from the retained files.
+    private async Task WriteRetainedManifestAsync(string attempt, CancellationToken token)
+    {
+        var entries = new List<FloridaBulkManifestEntry>();
+        foreach (var definition in provider.Files)
+        {
+            token.ThrowIfCancellationRequested();
+            var path = FloridaBulkImportService.ArchiveFile(attempt, definition.RelativePath);
+            await UpdateAsync("Validating", definition.Name, "Checking saved capture");
+            var rows = await provider.CheckFileAsync(path, definition, token,
+                count => UpdateAsync("Validating", definition.Name, "Checking saved capture", count)
+                    .GetAwaiter().GetResult());
+            await using var file = File.OpenRead(path);
+            entries.Add(new(definition.RelativePath, rows, file.Length,
+                Convert.ToHexString(await SHA256.HashDataAsync(file, token)).ToLowerInvariant(), definition.Url,
+                new DateTimeOffset(File.GetLastWriteTimeUtc(path), TimeSpan.Zero),
+                (provider is IBulkRosterFileDownloader
+                    ? "Official HTTP source workflow; saved output may be a lookup capture rather than a commission-provided file."
+                    : "official HTTP download") + " Retained after a failed post-collection check and imported again.",
+                new() { [definition.Columns.ToString(CultureInfo.InvariantCulture)] = rows })
+                { Parsing = provider.Layout, Encoding = definition.Encoding });
+        }
+        await File.WriteAllTextAsync(Path.Combine(attempt, "manifest.json"),
+            JsonSerializer.Serialize(entries, new JsonSerializerOptions { WriteIndented = true }), token);
     }
 
     public async Task ImportArchiveAsync(string archivePath, CancellationToken cancellationToken = default)
@@ -237,18 +394,30 @@ public class BulkCollectionService : IAsyncDisposable
             throw new InvalidOperationException($"{provider.State} requires an administrator-supplied export after CAPTCHA.");
         Task task;
         await gate.WaitAsync(cancellationToken);
+        FileStream? runLease = null;
         try
         {
             EnsureAvailable();
+            runLease = AcquireRunLease();
             Begin();
             var runToken = currentRun!.Token;
+            var lease = runLease;
+            runLease = null;
             running = task = Task.Run(async () =>
             {
-                using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, runToken);
-                await RunAsync(archivePath, linked.Token, propagateFailure: true, uploads: uploads, acquiredAt: acquiredAt);
+                using (lease)
+                {
+                    using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, runToken);
+                    await RunAsync(archivePath, linked.Token, propagateFailure: true, uploads: uploads,
+                        acquiredAt: acquiredAt, runLease: lease);
+                }
             }, CancellationToken.None);
         }
-        finally { gate.Release(); }
+        finally
+        {
+            runLease?.Dispose();
+            gate.Release();
+        }
         await task;
     }
 
@@ -384,6 +553,10 @@ public class BulkCollectionService : IAsyncDisposable
             Array.AsReadOnly(provider.Files.Select(d => new FloridaBulkFileStatus(d.Name, "Waiting", 0, 0)).ToArray()))
             {
                 ScheduledRun = scheduled,
+                LastProgressAtUtc = DateTime.UtcNow,
+                CurrentProgress = ResumePolicy is null ? "Starting acquisition" : "Starting acquisition; validated checkpoints will be reused when available",
+                Diagnostics = CollectionRunDiagnostics.Empty,
+                VerificationStartedAtUtc = null,
                 LastScheduledFailureAtUtc = saved.Status.LastScheduledFailureAtUtc,
                 LastScheduledSuccessAtUtc = saved.Status.LastScheduledSuccessAtUtc,
                 LastScheduledSuccessSnapshotId = saved.Status.LastScheduledSuccessSnapshotId,
@@ -422,38 +595,86 @@ public class BulkCollectionService : IAsyncDisposable
     private void Persist()
     {
         var path = Path.Combine(root, "status.json");
-        var next = Path.Combine(root, "status.next.json");
+        var next = Path.Combine(root, "status." + Guid.NewGuid().ToString("N") + ".next.json");
         File.WriteAllText(next, JsonSerializer.Serialize(saved, new JsonSerializerOptions { WriteIndented = true }));
-        for (var attempt = 1; ; attempt++)
+        try
         {
-            try
+            for (var attempt = 1; ; attempt++)
             {
-                File.Move(next, path, true);
-                break;
+                try
+                {
+                    File.Move(next, path, true);
+                    return;
+                }
+                catch (Exception exception) when (attempt < 8
+                    && exception is IOException or UnauthorizedAccessException)
+                {
+                    logger.LogWarning(exception, "{State} status replacement blocked; retry {Attempt} of 8",
+                        provider.State, attempt + 1);
+                    Thread.Sleep(TimeSpan.FromMilliseconds(100 * attempt));
+                }
             }
-            catch (Exception exception) when (attempt < 3 && exception is IOException or UnauthorizedAccessException)
-            {
-                logger.LogWarning(exception, "{State} status replacement blocked; retry {Attempt} of 3",
-                    provider.State, attempt + 1);
-                Thread.Sleep(TimeSpan.FromMilliseconds(100 * attempt));
-            }
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            logger.LogError(exception,
+                "{State} status could not be persisted after bounded retries; in-memory progress remains active and the pending file is retained at {Path}",
+                provider.State, next);
         }
     }
 
-    private async Task UpdateAsync(string state, string? name = null, string? fileState = null, long rows = 0, long bytes = 0,
+    private async Task UpdateAsync(string state, string? name = null, string? fileState = null, long? rows = null, long? bytes = null,
         long? expectedBytes = null, long? expectedRows = null, long? stagedRecords = null)
     {
         await gate.WaitAsync();
         try
         {
+            var now = DateTime.UtcNow;
+            var verificationRequired = HumanVerification is not null
+                && BulkRosterHumanVerification.IsRequiredMessage(fileState);
             saved = saved with { Status = saved.Status with { State = cancelRequested ? "Stopping" : state,
                 StagedRecords = stagedRecords ?? saved.Status.StagedRecords,
+                LastProgressAtUtc = now,
+                CurrentProgress = fileState ?? state,
+                Diagnostics = saved.Status.Diagnostics?.Observe(saved.Status.CurrentProgress, fileState),
+                VerificationStartedAtUtc = verificationRequired
+                    ? saved.Status.VerificationStartedAtUtc ?? now
+                    : null,
+                RecoveryCount = saved.Status.RecoveryCount + ProgressDelta(
+                    saved.Status.CurrentProgress, fileState, "retrying", "retry", "recovery", "resuming", "rechecking"),
+                DeferredCount = DeferredCount(saved.Status.DeferredCount,
+                    saved.Status.CurrentProgress, fileState),
+                CheckpointCount = saved.Status.CheckpointCount + ProgressDelta(
+                    saved.Status.CurrentProgress, fileState, "saved checkpoint", "checkpoint saved",
+                    "revalidated", "saved page", "saved partition"),
                 Files = name is null ? saved.Status.Files : Array.AsReadOnly(saved.Status.Files.Select(f =>
-                    f.Name == name ? new FloridaBulkFileStatus(name, fileState ?? state, rows, bytes)
+                    f.Name == name ? new FloridaBulkFileStatus(name, fileState ?? state,
+                        rows ?? f.Rows, bytes ?? f.Bytes)
                         { ExpectedBytes = expectedBytes ?? f.ExpectedBytes, ExpectedRows = expectedRows ?? f.ExpectedRows } : f).ToArray()) } };
             Persist();
         }
         finally { gate.Release(); }
+    }
+
+    private static int ProgressDelta(string? previous, string? current, params string[] markers)
+    {
+        if (string.IsNullOrWhiteSpace(current)
+            || string.Equals(previous, current, StringComparison.Ordinal)
+            || !markers.Any(marker => current.Contains(marker, StringComparison.OrdinalIgnoreCase)))
+            return 0;
+        return 1;
+    }
+
+    internal static int DeferredCount(int current, string? previous, string? next)
+    {
+        if (string.IsNullOrWhiteSpace(next) || string.Equals(previous, next, StringComparison.Ordinal))
+            return current;
+        var reported = DeferredSummary.Match(next);
+        if (reported.Success
+            && int.TryParse(reported.Groups["count"].Value.Replace(",", ""),
+                NumberStyles.AllowThousands, CultureInfo.InvariantCulture, out var parsed))
+            return Math.Max(0, parsed);
+        return current;
     }
 
     protected virtual IDisposable? AcquireSleepPrevention()
@@ -465,8 +686,10 @@ public class BulkCollectionService : IAsyncDisposable
     }
 
     private async Task RunAsync(string? importPath, CancellationToken token, bool propagateFailure = false,
-        IReadOnlyList<BulkRosterUpload>? uploads = null, DateTimeOffset acquiredAt = default)
+        IReadOnlyList<BulkRosterUpload>? uploads = null, DateTimeOffset acquiredAt = default,
+        FileStream? runLease = null)
     {
+        GC.KeepAlive(runLease);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, lifetime.ApplicationStopping);
         token = linked.Token;
         string? work = null;
@@ -503,6 +726,9 @@ public class BulkCollectionService : IAsyncDisposable
             else
             {
                 await UpdateAsync("Validating");
+                if (IsRetainedAttempt(importPath)
+                    && !File.Exists(FloridaBulkImportService.ArchiveFile(importPath, "manifest.json")))
+                    await WriteRetainedManifestAsync(importPath, token);
                 entries = await provider.ValidateAsync(importPath, token,
                     (name, rows, bytes) => UpdateAsync("Validating", name, "Validating archive", rows, bytes).GetAwaiter().GetResult());
                 foreach (var entry in entries)
@@ -546,12 +772,56 @@ public class BulkCollectionService : IAsyncDisposable
             // Once the importer has committed, cancellation cannot undo the published transaction.
             importedSnapshotId = id;
             token = CancellationToken.None;
+            if (importPath is not null && IsRetainedAttempt(importPath))
+                await File.WriteAllTextAsync(Path.Combine(importPath, RetainedImportMarker), JsonSerializer.Serialize(new
+                {
+                    snapshotId = id, importedInto = Path.GetRelativePath(root, work), importedAtUtc = DateTime.UtcNow
+                }), token);
             var importedStatus = await db.RegulatoryDataSnapshots.AsNoTracking()
                 .Where(snapshot => snapshot.Id == id).Select(snapshot => snapshot.Status).SingleAsync(token);
+            RosterDeltaSummary? delta = null;
+            if (runPreviousSnapshotId is { } previousSnapshotId)
+            {
+                if (previousSnapshotId == id)
+                {
+                    var unchanged = (int)Math.Min(int.MaxValue, entries.Sum(entry => entry.Rows));
+                    delta = new(0, 0, unchanged, 0);
+                }
+                else
+                {
+                    var statistics = new RegulatoryStatisticsService(db);
+                    var comparison = await statistics.GetAsync(provider.State, id, bulkOnly: true);
+                    delta = new(
+                        comparison.Records.Count(record => record.Classification == "New license"),
+                        comparison.Records.Count(record =>
+                            record.Classification is "Status changed" or "Other updates"),
+                        comparison.Records.Count(record => record.Classification == "Unchanged"),
+                        comparison.Records.Count(record => record.Classification == "Not observed"));
+                }
+                await File.WriteAllTextAsync(Path.Combine(work, "delta.json"),
+                    JsonSerializer.Serialize(new
+                    {
+                        state = provider.State,
+                        previousSnapshotId,
+                        incomingSnapshotId = id,
+                        delta
+                    }, new JsonSerializerOptions { WriteIndented = true }), token);
+                var summary = delta.Value;
+                await UpdateAsync("Importing", entries[0].File,
+                    $"Roster delta: {summary.Added:N0} new, {summary.Changed:N0} changed, "
+                    + $"{summary.Unchanged:N0} unchanged, {summary.Removed:N0} removed",
+                    entries.Sum(entry => entry.Rows), entries.Sum(entry => entry.Bytes));
+            }
             if (importedStatus == Lms.Domain.Entities.RegulatorySnapshotStatuses.PendingReview)
             {
                 var review = await BulkRosterPublicationGuard.AssessAsync(db, id, token);
-                var message = review?.Message ?? "Roster held for review. Explicit admin approval is required; the current roster is unchanged.";
+                var deltaMessage = delta is { } summary
+                    ? $" Delta: {summary.Added:N0} new, {summary.Changed:N0} changed, "
+                      + $"{summary.Unchanged:N0} unchanged, {summary.Removed:N0} removed."
+                    : "";
+                var message = (review?.Message
+                    ?? "Roster held for review. Explicit admin approval is required; the current roster is unchanged.")
+                    + deltaMessage;
                 var finished = DateTime.UtcNow;
                 await File.WriteAllTextAsync(Path.Combine(work, "review.json"),
                     JsonSerializer.Serialize(new { snapshotId = id, review, message, finishedAtUtc = finished }), token);
@@ -622,11 +892,15 @@ public class BulkCollectionService : IAsyncDisposable
             try
             {
                 saved = saved with { Status = saved.Status with { State = cancelled ? "Cancelled" : "Failed",
+                    Diagnostics = cancelled ? saved.Status.Diagnostics
+                        : saved.Status.Diagnostics?.RecordFailure(ex, saved.Status.CurrentProgress),
                     LastScheduledFailureAtUtc = !cancelled && saved.Status.ScheduledRun
                         ? saved.Status.StartedAtUtc : saved.Status.LastScheduledFailureAtUtc,
                     Error = importedSnapshotId is { } committed
                         ? $"Snapshot {committed} was committed, but collection finalization failed: {ex.Message}. Check roster history; the last completed export archive is retained."
                         : cancelled ? "Collection stopped. No partial snapshot was published. Captured evidence and the last completed archive are retained."
+                        : importPath is null && uploads is null && work is not null && HasCompleteCapture(work)
+                        ? ex.Message + " The completed capture was saved; use Import saved capture to retry the import without collecting again."
                         : ex.Message + (options.WeeklyEnabled && provider.SupportsDownload && !token.IsCancellationRequested
                         ? $" Automatic retry will not run before {retryAfter:yyyy-MM-dd HH:mm} UTC; file attempts are bounded and source-specific request retries may also apply."
                         : ""), CompletedAtUtc = saved.LastSuccessUtc, FinishedAtUtc = DateTime.UtcNow }, RetryAfterUtc = retryAfter };
@@ -637,15 +911,49 @@ public class BulkCollectionService : IAsyncDisposable
         }
     }
 
+    private FileStream AcquireRunLease()
+    {
+        var path = Path.Combine(root, "collection.run.lock");
+        try
+        {
+            return new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None,
+                1, FileOptions.Asynchronous);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            throw new InvalidOperationException(
+                $"{provider.State} collection is already owned by another process. Wait for the active run to finish or cancel it in that process.",
+                error);
+        }
+    }
+
+    private bool IsRunLeaseHeld()
+    {
+        try
+        {
+            using var lease = AcquireRunLease();
+            return false;
+        }
+        catch (InvalidOperationException)
+        {
+            return true;
+        }
+    }
+
     private async Task<FloridaBulkManifestEntry> DownloadAsync(string archive, FloridaBulkFileDefinition definition, CancellationToken token)
     {
         var path = Path.Combine(archive, definition.RelativePath);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        DateTime? lastRecordProgressAt = null;
+        var maximumScheduledWait = provider is IBulkRosterRecoveryPolicy recoveryPolicy
+            ? recoveryPolicy.MaximumScheduledRecoveryWait
+            : (TimeSpan?)null;
         var recovery = new CollectionRequestRecovery(message =>
-        {
-            logger.LogWarning("{State} download {File}: {Recovery}", provider.State, definition.Name, message);
-            UpdateAsync("Downloading", definition.Name, message).GetAwaiter().GetResult();
-        });
+            {
+                logger.LogWarning("{State} download {File}: {Recovery}", provider.State, definition.Name, message);
+                UpdateAsync("Downloading", definition.Name, message).GetAwaiter().GetResult();
+            },
+            maximumScheduledWait);
         for (var attempt = 1; ; attempt++)
         {
             await UpdateAsync("Downloading", definition.Name, $"Downloading (attempt {attempt})");
@@ -676,8 +984,14 @@ public class BulkCollectionService : IAsyncDisposable
                         download = await downloader.DownloadFileAsync(client, path, definition, requestTimeout.Token,
                         (bytes, expectedBytes) => UpdateAsync("Downloading", definition.Name,
                             $"Downloading (attempt {attempt})", bytes: bytes, expectedBytes: expectedBytes).GetAwaiter().GetResult(),
-                        (phase, rows, expectedRows) => UpdateAsync("Downloading", definition.Name,
-                            phase, rows: rows, expectedRows: expectedRows).GetAwaiter().GetResult());
+                        (phase, rows, expectedRows) =>
+                        {
+                            if (!ShouldPersistRecordProgress(phase, ref lastRecordProgressAt))
+                                return;
+                            UpdateAsync("Downloading", definition.Name,
+                                phase, rows: rows < 0 ? null : rows,
+                                expectedRows: expectedRows).GetAwaiter().GetResult();
+                        });
                     }
                     catch (BulkRosterSourceException ex) when (ex.RetryAfterUtc is { } requested)
                     {
@@ -692,7 +1006,16 @@ public class BulkCollectionService : IAsyncDisposable
                 }
                 else
                 {
-                    using var response = await client.GetAsync(definition.Url, HttpCompletionOption.ResponseHeadersRead, requestTimeout.Token);
+                    using var request = new HttpRequestMessage(HttpMethod.Get, definition.Url);
+                    var previous = await GetPreviousManifestEntryAsync(definition.RelativePath, token);
+                    if (!string.IsNullOrWhiteSpace(previous?.SourceETag)
+                        && System.Net.Http.Headers.EntityTagHeaderValue.TryParse(
+                            previous.SourceETag, out var etag))
+                        request.Headers.IfNoneMatch.Add(etag);
+                    if (previous?.SourceLastModifiedUtc is { } modified)
+                        request.Headers.IfModifiedSince = modified;
+                    using var response = await client.SendAsync(
+                        request, HttpCompletionOption.ResponseHeadersRead, requestTimeout.Token);
                     // Named client must disable redirects, so even an official response cannot redirect the archive fetch to another host.
                     if (response.RequestMessage?.RequestUri?.AbsoluteUri != definition.Url)
                         throw new InvalidDataException("Official download redirected away from the allowlisted URL.");
@@ -707,6 +1030,17 @@ public class BulkCollectionService : IAsyncDisposable
                             throw new HttpRequestException($"Official source returned HTTP {(int)response.StatusCode}; retry requested after {requestedAt:yyyy-MM-dd HH:mm:ss} UTC. No immediate retry will be made.",
                                 null, response.StatusCode);
                     }
+                    if (response.StatusCode == System.Net.HttpStatusCode.NotModified && previous is not null)
+                    {
+                        var priorPath = FloridaBulkImportService.ArchiveFile(saved.LastArchive!, previous.File);
+                        await FileCopyAsync(priorPath, path, requestTimeout.Token);
+                        sourceLastModifiedUtc = previous.SourceLastModifiedUtc;
+                        sourceETag = previous.SourceETag;
+                        await UpdateAsync("Downloading", definition.Name,
+                            "Source unchanged; reused verified prior file", previous.Rows, previous.Bytes);
+                    }
+                    else
+                    {
                     response.EnsureSuccessStatusCode();
                     var expectedBytes = response.Content.Headers.ContentLength;
                     await UpdateAsync("Downloading", definition.Name, $"Downloading (attempt {attempt})", expectedBytes: expectedBytes);
@@ -728,11 +1062,13 @@ public class BulkCollectionService : IAsyncDisposable
                             lastReport = DateTime.UtcNow;
                         }
                     }
+
                     if (response.Content.Headers.ContentLength is { } expected && expected != bytes)
                         throw new HttpRequestException("Incomplete official roster download.");
                     await UpdateAsync("Downloading", definition.Name, "Checking downloaded rows", bytes: bytes, expectedBytes: expectedBytes);
                     sourceLastModifiedUtc = response.Content.Headers.LastModified;
                     sourceETag = response.Headers.ETag?.ToString();
+                    }
                 }
                 await using var file = File.OpenRead(path);
                 if (reportedBytes is { } downloadedBytes && downloadedBytes != file.Length)
@@ -759,6 +1095,56 @@ public class BulkCollectionService : IAsyncDisposable
                 if (!await recovery.WaitToRetryAsync(ex, token, retryAfter)) throw;
             }
         }
+    }
+
+    private static bool ShouldPersistRecordProgress(string phase, ref DateTime? lastPersistedAt)
+    {
+        var now = DateTime.UtcNow;
+        if (lastPersistedAt is null
+            || now - lastPersistedAt >= TimeSpan.FromSeconds(1)
+            || IsImportantRecordProgress(phase))
+        {
+            lastPersistedAt = now;
+            return true;
+        }
+        return false;
+    }
+
+    private static bool IsImportantRecordProgress(string phase) =>
+        CollectionRunDiagnostics.IsDiagnostic(phase)
+        || phase.Contains("complete", StringComparison.OrdinalIgnoreCase)
+        || phase.Contains("failed", StringComparison.OrdinalIgnoreCase)
+        || phase.Contains("recovery", StringComparison.OrdinalIgnoreCase)
+        || phase.Contains("verification", StringComparison.OrdinalIgnoreCase)
+        || phase.Contains("captcha", StringComparison.OrdinalIgnoreCase)
+        || phase.Contains("restored", StringComparison.OrdinalIgnoreCase)
+        || phase.Contains("starting", StringComparison.OrdinalIgnoreCase)
+        || phase.Contains("checkpoint index unavailable", StringComparison.OrdinalIgnoreCase)
+        || phase.Contains("writing capture", StringComparison.OrdinalIgnoreCase);
+
+    private async Task<FloridaBulkManifestEntry?> GetPreviousManifestEntryAsync(
+        string relativePath, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(saved.LastArchive))
+            return null;
+        var manifestPath = FloridaBulkImportService.ArchiveFile(saved.LastArchive, "manifest.json");
+        if (!File.Exists(manifestPath))
+            return null;
+        await using var stream = File.OpenRead(manifestPath);
+        var entries = await JsonSerializer.DeserializeAsync<List<FloridaBulkManifestEntry>>(
+            stream, cancellationToken: ct);
+        var entry = entries?.FirstOrDefault(candidate =>
+            candidate.File == relativePath && candidate.Bytes > 0);
+        var priorPath = entry is null ? null : FloridaBulkImportService.ArchiveFile(saved.LastArchive, entry.File);
+        return priorPath is not null && File.Exists(priorPath) ? entry : null;
+    }
+
+    private static async Task FileCopyAsync(string source, string destination, CancellationToken ct)
+    {
+        await using var input = File.OpenRead(source);
+        await using var output = new FileStream(destination, FileMode.CreateNew, FileAccess.Write,
+            FileShare.None, 81920, true);
+        await input.CopyToAsync(output, ct);
     }
 
     private static async Task<int> ReadSourceAsync(Stream source, byte[] buffer, CancellationToken ct)
@@ -793,6 +1179,8 @@ public class BulkCollectionService : IAsyncDisposable
         gate.Dispose();
     }
 }
+
+public readonly record struct RosterDeltaSummary(int Added, int Changed, int Unchanged, int Removed);
 
 public class BulkRefreshBackgroundService(BulkCollectionService collection,
     ILogger logger, IServiceScopeFactory? scopes = null, string state = "Florida") : BackgroundService
@@ -998,7 +1386,13 @@ public sealed class RhodeIslandBulkCollectionOptions : FloridaBulkCollectionOpti
 public sealed class RhodeIslandBulkCollectionService(IServiceScopeFactory scopes, IHttpClientFactory clients,
     IHostApplicationLifetime lifetime, IWebHostEnvironment environment, IOptions<RhodeIslandBulkCollectionOptions> options,
     ILogger<RhodeIslandBulkCollectionService> logger, BulkCollectionScheduleStore? schedules = null)
-    : BulkCollectionService(scopes, clients, lifetime, environment, options.Value, logger, new RhodeIslandDbrBulkRosterProvider(), schedules);
+    : BulkCollectionService(scopes, clients, lifetime, environment, options.Value, logger,
+        new RhodeIslandDbrBulkRosterProvider(Path.Combine(environment.ContentRootPath,
+            string.IsNullOrWhiteSpace(options.Value.ArchiveDirectory)
+                ? Path.Combine("App_Data", "rhode-island-bulk") : options.Value.ArchiveDirectory,
+            "checkpoints"),
+            CampaignDetailGaps.DirectoryFor(
+                environment.ContentRootPath, RhodeIslandDbrBulkImportService.State)), schedules);
 public sealed class RhodeIslandBulkRefreshBackgroundService(RhodeIslandBulkCollectionService collection,
     ILogger<RhodeIslandBulkRefreshBackgroundService> logger, IServiceScopeFactory scopes)
     : BulkRefreshBackgroundService(collection, logger, scopes, "Rhode Island");

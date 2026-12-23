@@ -13,6 +13,7 @@ public interface IBulkRosterProvider
     string ArchiveFolder { get; }
     string ParserVersion { get; }
     string Layout { get; }
+    BulkRosterHumanVerificationPolicy? HumanVerification => null;
     IReadOnlyList<FloridaBulkFileDefinition> Files { get; }
     string? RowCountUrl { get; }
     Task<long?> GetPublishedRowsAsync(IHttpClientFactory clients, CancellationToken ct);
@@ -25,12 +26,57 @@ public interface IBulkRosterProvider
         Action<string, long, long>? progress, Action<long>? staged);
 }
 
+public sealed record BulkRosterHumanVerificationPolicy(
+    string Trigger, string WaitPolicy, string ResumePolicy);
+
+public static class BulkRosterHumanVerification
+{
+    public const string StandardWaitPolicy =
+        "Waits indefinitely within the same campaign. After 30 minutes it is marked parked; after 24 hours it is marked expired. Checkpoints remain valid.";
+    public const string StandardResumePolicy =
+        "Complete the site's normal check. The same campaign resumes from its saved category, page and detail checkpoint; it is not a new collection.";
+
+    public static bool IsRequiredMessage(string? message)
+    {
+        if (string.IsNullOrWhiteSpace(message)) return false;
+        return message.Contains("verification is visible", StringComparison.OrdinalIgnoreCase)
+            || message.Contains("challenge is visible", StringComparison.OrdinalIgnoreCase)
+            || message.Contains("waiting for verification", StringComparison.OrdinalIgnoreCase)
+            || message.Contains("complete the normal verification", StringComparison.OrdinalIgnoreCase)
+                && !message.Contains("if shown", StringComparison.OrdinalIgnoreCase);
+    }
+
+    public static string? Phase(DateTime? startedAtUtc, DateTime utcNow)
+    {
+        if (startedAtUtc is null) return null;
+        var elapsed = utcNow - startedAtUtc.Value;
+        return elapsed < TimeSpan.FromMinutes(30) ? "Waiting for verification"
+            : elapsed < TimeSpan.FromHours(24) ? "Parked for verification"
+            : "Verification expired; manual resume required";
+    }
+}
+
+public sealed record BulkRosterResumePolicy(TimeSpan FreshnessWindow, bool RevalidatesSavedEvidence,
+    string Description);
+
+public interface IBulkRosterCheckpointProvider
+{
+    BulkRosterResumePolicy ResumePolicy { get; }
+}
+
+public interface IBulkRosterRecoveryPolicy
+{
+    TimeSpan MaximumScheduledRecoveryWait { get; }
+}
+
 public sealed record BulkRosterDownloadResult(long Bytes, DateTimeOffset? SourceLastModifiedUtc, string? SourceETag);
 
-public class BulkRosterSourceException(string message, System.Net.HttpStatusCode status, DateTimeOffset? retryAfterUtc)
+public class BulkRosterSourceException(string message, System.Net.HttpStatusCode status,
+    DateTimeOffset? retryAfterUtc, bool stopRetryingCurrentRun = false)
     : HttpRequestException(message, null, status)
 {
     public DateTimeOffset? RetryAfterUtc { get; } = retryAfterUtc;
+    public bool StopRetryingCurrentRun { get; } = stopRetryingCurrentRun;
 }
 
 public interface IBulkRosterFileDownloader

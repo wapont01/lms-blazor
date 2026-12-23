@@ -215,7 +215,7 @@ public sealed class MississippiCollectorTests
     }
 
     [Fact]
-    public async Task CampaignContinuesAcrossScopesAndDefersEmptyDetailUntilNextUpdate()
+    public async Task CampaignRetriesDeferredEmptyDetailBeforeCompletingUpdate()
     {
         var root = Path.Combine(Path.GetTempPath(), "mrec-campaign-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
@@ -226,20 +226,38 @@ public sealed class MississippiCollectorTests
             var path = Path.Combine(root, MississippiMrecCapture.FileName);
             using var bad = new LookupHandler { Failure = "first-empty", SalespersonCount = 2 };
             using var client = new HttpClient(bad);
-            var error = await Assert.ThrowsAsync<InvalidDataException>(() => provider.DownloadFileAsync(
-                client, path, provider.Files[0], default, (_, _) => { }));
-            Assert.Contains("1 unresolved", error.Message);
+            await provider.DownloadFileAsync(client, path, provider.Files[0], default, (_, _) => { });
             Assert.Equal(new[] { "S", "B", "C", "BR" }, bad.Scopes);
-            Assert.Equal(7, bad.ExactQueries);
-            Assert.False(File.Exists(path));
-            var gap = Assert.Single(Directory.GetFiles(gaps, "*.json"));
-            Assert.Contains("S-123", await File.ReadAllTextAsync(gap));
-
-            using var good = new LookupHandler { SalespersonCount = 2 };
-            using var resumed = new HttpClient(good);
-            await provider.DownloadFileAsync(resumed, path, provider.Files[0], default, (_, _) => { });
+            Assert.Equal(8, bad.ExactQueries);
+            Assert.True(File.Exists(path));
+            Assert.Empty(Directory.GetFiles(gaps, "*.json"));
             Assert.Equal(5, (await MississippiMrecImportService.ValidateAsync(path)).Rows.Count);
-            Assert.False(File.Exists(gap));
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public async Task CampaignRetainsDeferredReasonWhenFinalDetailRetryAlsoFails()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "mrec-campaign-unresolved-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var gaps = Path.Combine(root, "review");
+            var provider = new MississippiMrecBulkRosterProvider(gaps);
+            var path = Path.Combine(root, MississippiMrecCapture.FileName);
+            using var handler = new LookupHandler { Failure = "always-empty" };
+            using var client = new HttpClient(handler);
+
+            var error = await Assert.ThrowsAsync<InvalidDataException>(() =>
+                provider.DownloadFileAsync(client, path, provider.Files[0], default, (_, _) => { }));
+
+            Assert.Contains("1 unresolved", error.Message);
+            Assert.False(File.Exists(path));
+            var gap = Assert.Single(await new CampaignDetailGaps(gaps).ReadAsync(default));
+            Assert.Equal("S-123", gap.License);
+            Assert.Equal(4, gap.Attempts);
+            Assert.Contains("schema", gap.Reason, StringComparison.OrdinalIgnoreCase);
         }
         finally { Directory.Delete(root, true); }
     }
@@ -290,6 +308,7 @@ public sealed class MississippiCollectorTests
         private string kind = "S";
         private int page = 1;
         private string numeric = "123";
+        private int rejectedDetailCalls;
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
@@ -318,7 +337,9 @@ public sealed class MississippiCollectorTests
                     ("Type", type), ("Status", "Active"), ("EffDate", "01/01/2026"), ("ExpDate", "12/31/2028"),
                     ("OrgIssueDate", "01/01/2020") }.Select(p => $"<span id='{prefix}{p.Item1}'>{p.Item2}</span>"));
                 if (Failure == "efficiency") html += new string('x', 1024 * 1024);
-                if (Failure == "first-empty" && kind == "S" && numeric == "123") html = "";
+                if (Failure == "always-empty" && kind == "S" && numeric == "123"
+                    || Failure == "first-empty" && kind == "S" && numeric == "123"
+                    && ++rejectedDetailCalls <= 3) html = "";
             }
             else
             {

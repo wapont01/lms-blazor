@@ -1,6 +1,6 @@
 @using Lms.Application.Services
 @using Lms.Domain.Entities
-@inject IExamService ExamService
+@inject IAssessmentService ExamService
 
 <section class="card exam-attempt-audit" aria-label="Exam attempt audit">
     <h2>Exam Attempt Audit</h2>
@@ -84,7 +84,7 @@
                                 <td>@attempt.CourseTitle</td>
                             }
                             <td>@attempt.LearnerName <span class="muted-text">(@attempt.LearnerEmail)</span></td>
-                            <td>@attempt.ExamTitle@if (!string.IsNullOrWhiteSpace(attempt.UnitTitle)) { <span class="muted-text"> · @attempt.UnitTitle</span> }</td>
+                            <td>@attempt.ExamTitle@if (!string.IsNullOrWhiteSpace(attempt.ModuleTitle)) { <span class="muted-text"> · @attempt.ModuleTitle</span> }</td>
                             <td>@attempt.AttemptNumber</td>
                             <td>@attempt.StartedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm")</td>
                             <td>@attempt.SubmittedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm")</td>
@@ -110,7 +110,7 @@
     [Parameter]
     public Guid? InitialCourseId { get; set; }
 
-    private List<ExamAttemptAuditRecord> _attempts = new();
+    private List<AssessmentAttemptAuditRecord> _attempts = new();
     private Guid? _selectedCourseId;
     private string _resultFilter = "all";
     private DateTime? _fromDate;
@@ -120,7 +120,7 @@
     private Guid? _loadedCourseId;
     private bool _hasLoaded;
 
-    private List<ExamAttemptAuditRecord> FilteredAttempts => _attempts
+    private List<AssessmentAttemptAuditRecord> FilteredAttempts => _attempts
         .Where(attempt => _resultFilter == "all"
             || (_resultFilter == "passed" && attempt.Passed)
             || (_resultFilter == "failed" && !attempt.Passed))

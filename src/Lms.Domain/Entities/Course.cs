@@ -39,12 +39,12 @@ public class Course
     [StringLength(40)]
     public string? ContinuingEducationType { get; set; }
 
+    [StringLength(40)]
+    public string? Tier { get; set; }
+
     [Required]
     [StringLength(80)]
     public string Industry { get; set; } = CourseIndustries.RealEstate;
-
-    [StringLength(40)]
-    public string? Tier { get; set; }
 
     [StringLength(80)]
     public string? CommissionCourseNumber { get; set; }
@@ -72,7 +72,7 @@ public class Course
     public bool RequiresCommissionRecord => string.Equals(ComplianceType, CourseComplianceTypes.Postlicensing, StringComparison.OrdinalIgnoreCase)
         || string.Equals(ComplianceType, CourseComplianceTypes.ContinuingEducation, StringComparison.OrdinalIgnoreCase);
 
-    // NC 21 NCAC 58H .0207(a)-(b): only in-person/synchronous/blended delivery requires time-based attendance; pure distance courses satisfy attendance via full unit/exam completion instead.
+    // NC 21 NCAC 58H .0207(a)-(b): only in-person/synchronous/blended delivery requires time-based attendance; pure distance courses satisfy attendance via full unit/assessment completion instead.
     public bool RequiresTimedAttendance => DeliveryMethod is CourseDeliveryMethods.InPerson or CourseDeliveryMethods.SynchronousDistanceLearning or CourseDeliveryMethods.Blended;
 
     public string SectionLabel => "Unit";
@@ -107,13 +107,29 @@ public class Course
 
     public DateTime? EnrollmentClosesAtUtc { get; set; }
 
-    public ICollection<Unit> Units { get; set; } = new List<Unit>();
+    public ICollection<Module> Modules { get; set; } = new List<Module>();
     public ICollection<Enrollment> Enrollments { get; set; } = new List<Enrollment>();
     public ICollection<CompletionCertificate> CompletionCertificates { get; set; } = new List<CompletionCertificate>();
-    public ICollection<CourseExam> Exams { get; set; } = new List<CourseExam>();
-    public ICollection<UnitExamProgress> UnitExamProgresses { get; set; } = new List<UnitExamProgress>();
+    public ICollection<CourseAssessment> Assessments { get; set; } = new List<CourseAssessment>();
+    public ICollection<ModuleCheckpointProgress> ModuleCheckpointProgresses { get; set; } = new List<ModuleCheckpointProgress>();
     public ICollection<ExamProctoringSession> ExamProctoringSessions { get; set; } = new List<ExamProctoringSession>();
     public ICollection<CourseActivitySession> ActivitySessions { get; set; } = new List<CourseActivitySession>();
+}
+
+public static class CourseIndustries
+{
+    public const string RealEstate = "Real Estate";
+    public const string Mortgage = "Mortgage";
+    public const string Appraisal = "Appraisal";
+    public const string HomeInspection = "Home Inspection";
+
+    public static readonly IReadOnlyList<string> All =
+    [
+        RealEstate,
+        Mortgage,
+        Appraisal,
+        HomeInspection
+    ];
 }
 
 public static class CourseComplianceTypes
@@ -134,22 +150,6 @@ public static class CourseComplianceTypes
         ContinuingEducation => "Continuing education",
         _ => "Not selected"
     };
-}
-
-public static class CourseIndustries
-{
-    public const string RealEstate = "Real Estate";
-    public const string Mortgage = "Mortgage";
-    public const string Appraisal = "Appraisal";
-    public const string HomeInspection = "Home Inspection";
-
-    public static readonly IReadOnlyList<string> All =
-    [
-        RealEstate,
-        Mortgage,
-        Appraisal,
-        HomeInspection
-    ];
 }
 
 public static class CourseTiers
@@ -234,7 +234,7 @@ public static class CourseReviewStatuses
 }
 
 
-public class Unit
+public class Module
 {
     public Guid Id { get; set; } = Guid.NewGuid();
     public Guid CourseId { get; set; }
@@ -248,7 +248,7 @@ public class Unit
 public class Lesson
 {
     public Guid Id { get; set; } = Guid.NewGuid();
-    public Guid UnitId { get; set; }
+    public Guid ModuleId { get; set; }
 
     [Required(ErrorMessage = "Title is required.")]
     public string Title { get; set; } = string.Empty;
@@ -263,7 +263,7 @@ public class Lesson
     public int OrderIndex { get; set; }
     public bool IsRequired { get; set; } = true;
 
-    public Unit? Unit { get; set; }
+    public Module? Module { get; set; }
     public ICollection<LessonProgress> LessonProgresses { get; set; } = new List<LessonProgress>();
 }
 
@@ -338,8 +338,8 @@ public class UserAccount
     public ICollection<Enrollment> Enrollments { get; set; } = new List<Enrollment>();
     public ICollection<LessonProgress> LessonProgresses { get; set; } = new List<LessonProgress>();
     public ICollection<CompletionCertificate> CompletionCertificates { get; set; } = new List<CompletionCertificate>();
-    public ICollection<ExamAttempt> ExamAttempts { get; set; } = new List<ExamAttempt>();
-    public ICollection<UnitExamProgress> UnitExamProgresses { get; set; } = new List<UnitExamProgress>();
+    public ICollection<AssessmentAttempt> AssessmentAttempts { get; set; } = new List<AssessmentAttempt>();
+    public ICollection<ModuleCheckpointProgress> ModuleCheckpointProgresses { get; set; } = new List<ModuleCheckpointProgress>();
     public ICollection<BrokerLearnerAssignment> BrokerAssignments { get; set; } = new List<BrokerLearnerAssignment>();
     public ICollection<BrokerLearnerAssignment> LearnerAssignments { get; set; } = new List<BrokerLearnerAssignment>();
     public ICollection<SystemNotification> Notifications { get; set; } = new List<SystemNotification>();
@@ -398,7 +398,7 @@ public class LicenseComplianceReminder
     public UserAccount? UserAccount { get; set; }
 }
 
-public class UnitExamProgress
+public class ModuleCheckpointProgress
 {
     public Guid Id { get; set; } = Guid.NewGuid();
     public Guid UserAccountId { get; set; }
@@ -406,7 +406,7 @@ public class UnitExamProgress
 
     [Required]
     [StringLength(80)]
-    public string UnitExamKey { get; set; } = string.Empty;
+    public string CheckpointKey { get; set; } = string.Empty;
 
     public bool Passed { get; set; }
     public DateTime PassedAt { get; set; } = DateTime.UtcNow;
@@ -415,7 +415,7 @@ public class UnitExamProgress
     public Course? Course { get; set; }
 }
 
-public class CourseUnitExamDefinition
+public class CourseCheckpointDefinition
 {
     public Guid Id { get; set; } = Guid.NewGuid();
     public Guid CourseId { get; set; }
@@ -426,7 +426,7 @@ public class CourseUnitExamDefinition
 
     [Required]
     [StringLength(160)]
-    public string Title { get; set; } = "Unit Exam";
+    public string Title { get; set; } = "Checkpoint";
 
     [Required]
     [StringLength(500)]
@@ -435,34 +435,34 @@ public class CourseUnitExamDefinition
     [StringLength(500)]
     public string Description { get; set; } = string.Empty;
 
-    public Guid? UnitId { get; set; }
+    public Guid? ModuleId { get; set; }
     public Guid? LessonId { get; set; }
     public bool GatesProgression { get; set; }
-    public static readonly Guid StartOfUnitAnchor = Guid.Empty;
+    public static readonly Guid StartOfModuleAnchor = Guid.Empty;
     public int OrderIndex { get; set; }
 
     [NotMapped]
     public bool IsFinal
     {
-        get => UnitId is null;
+        get => ModuleId is null;
         set
         {
             if (value)
             {
-                UnitId = null;
+                ModuleId = null;
             }
         }
     }
 
     public Course? Course { get; set; }
-    public Unit? Unit { get; set; }
-    public ICollection<CourseUnitExamOption> Options { get; set; } = new List<CourseUnitExamOption>();
+    public Module? Module { get; set; }
+    public ICollection<CourseCheckpointOption> Options { get; set; } = new List<CourseCheckpointOption>();
 }
 
-public class CourseUnitExamOption
+public class CourseCheckpointOption
 {
     public Guid Id { get; set; } = Guid.NewGuid();
-    public Guid CourseUnitExamDefinitionId { get; set; }
+    public Guid CourseCheckpointDefinitionId { get; set; }
 
     [Required]
     [StringLength(80)]
@@ -475,7 +475,7 @@ public class CourseUnitExamOption
     public bool IsCorrect { get; set; }
     public int OrderIndex { get; set; }
 
-    public CourseUnitExamDefinition? CourseUnitExamDefinition { get; set; }
+    public CourseCheckpointDefinition? CourseCheckpointDefinition { get; set; }
 }
 
 public class CourseSession
@@ -529,7 +529,7 @@ public class Enrollment
     public DateTime? OverdueReminderSentAt { get; set; }
     public DateTime? CourseStartReminderSentAt { get; set; }
     public DateTime? EnrollmentClosingReminderSentAt { get; set; }
-    public DateTime? ExamReminderSentAt { get; set; }
+    public DateTime? AssessmentReminderSentAt { get; set; }
     public decimal ProgressPercent { get; set; }
     public bool Completed { get; set; }
     public Guid? PaymentTransactionId { get; set; }
@@ -582,6 +582,7 @@ public class AuditLog
 
     public Guid? TargetId { get; set; }
 
+    [StringLength(800)]
     public string? Details { get; set; }
 
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
@@ -664,34 +665,22 @@ public class CompletionCertificate
     public Enrollment? Enrollment { get; set; }
 }
 
-public static class CourseExamKinds
-{
-    // Standard is the original behavior: the final exam when UnitId is null, otherwise the unit-scoped exam.
-    public const string Standard = "Standard";
-    // Intermediate exams sit after the unit in UnitId; a course can have several.
-    public const string Intermediate = "Intermediate";
-    // Practice exams have no unit, mimic the final exam, and are taken right before it.
-    public const string Practice = "Practice";
-
-    public static readonly string[] All = [Standard, Intermediate, Practice];
-}
-
-public class CourseExam
+public class CourseAssessment
 {
     public Guid Id { get; set; } = Guid.NewGuid();
     public Guid CourseId { get; set; }
-    public Guid? UnitId { get; set; }
+    public Guid? ModuleId { get; set; }
     public int ContentVersion { get; set; } = 1;
 
     [Required]
     [StringLength(20)]
-    public string Kind { get; set; } = CourseExamKinds.Standard;
+    public string Kind { get; set; } = CourseAssessmentKinds.Standard;
 
     public int OrderIndex { get; set; }
 
     [Required]
     [StringLength(160)]
-    public string Title { get; set; } = "Final Exam";
+    public string Title { get; set; } = "Final Assessment";
 
     [Range(0, 100)]
     public decimal PassPercent { get; set; } = 80m;
@@ -702,15 +691,15 @@ public class CourseExam
     public bool IsRequired { get; set; } = true;
 
     public Course? Course { get; set; }
-    public Unit? Unit { get; set; }
-    public ICollection<ExamQuestion> Questions { get; set; } = new List<ExamQuestion>();
-    public ICollection<ExamAttempt> Attempts { get; set; } = new List<ExamAttempt>();
+    public Module? Module { get; set; }
+    public ICollection<AssessmentQuestion> Questions { get; set; } = new List<AssessmentQuestion>();
+    public ICollection<AssessmentAttempt> Attempts { get; set; } = new List<AssessmentAttempt>();
 }
 
-public class ExamQuestion
+public class AssessmentQuestion
 {
     public Guid Id { get; set; } = Guid.NewGuid();
-    public Guid CourseExamId { get; set; }
+    public Guid CourseAssessmentId { get; set; }
 
     [Required]
     [StringLength(500)]
@@ -741,14 +730,14 @@ public class ExamQuestion
 
     public int OrderIndex { get; set; }
 
-    public CourseExam? CourseExam { get; set; }
-    public ICollection<ExamAnswer> Answers { get; set; } = new List<ExamAnswer>();
+    public CourseAssessment? CourseAssessment { get; set; }
+    public ICollection<AssessmentAnswer> Answers { get; set; } = new List<AssessmentAnswer>();
 }
 
-public class ExamAttempt
+public class AssessmentAttempt
 {
     public Guid Id { get; set; } = Guid.NewGuid();
-    public Guid CourseExamId { get; set; }
+    public Guid CourseAssessmentId { get; set; }
     public Guid UserAccountId { get; set; }
     public DateTime StartedAt { get; set; } = DateTime.UtcNow;
     public DateTime SubmittedAt { get; set; } = DateTime.UtcNow;
@@ -762,20 +751,20 @@ public class ExamAttempt
     public string? CourseTitleSnapshot { get; set; }
 
     [StringLength(160)]
-    public string? ExamTitleSnapshot { get; set; }
+    public string? AssessmentTitleSnapshot { get; set; }
 
     [StringLength(20)]
-    public string? ExamKindSnapshot { get; set; }
+    public string? AssessmentKindSnapshot { get; set; }
 
     [StringLength(160)]
-    public string? UnitTitleSnapshot { get; set; }
+    public string? ModuleTitleSnapshot { get; set; }
 
     [StringLength(500)]
     public string? FeedbackSummary { get; set; }
 
-    public CourseExam? CourseExam { get; set; }
+    public CourseAssessment? CourseAssessment { get; set; }
     public UserAccount? UserAccount { get; set; }
-    public ICollection<ExamAnswer> Answers { get; set; } = new List<ExamAnswer>();
+    public ICollection<AssessmentAnswer> Answers { get; set; } = new List<AssessmentAnswer>();
     public ExamProctoringSession? ExamProctoringSession { get; set; }
 }
 
@@ -806,7 +795,7 @@ public class ExamProctoringSession
 
     public Course? Course { get; set; }
     public UserAccount? UserAccount { get; set; }
-    public ExamAttempt? ExamAttempt { get; set; }
+    public AssessmentAttempt? AssessmentAttempt { get; set; }
 }
 
 public class CourseActivitySession
@@ -823,11 +812,11 @@ public class CourseActivitySession
     public UserAccount? UserAccount { get; set; }
 }
 
-public class ExamAnswer
+public class AssessmentAnswer
 {
     public Guid Id { get; set; } = Guid.NewGuid();
-    public Guid ExamAttemptId { get; set; }
-    public Guid? ExamQuestionId { get; set; }
+    public Guid AssessmentAttemptId { get; set; }
+    public Guid? AssessmentQuestionId { get; set; }
     public int QuestionOrderSnapshot { get; set; }
 
     [Required]
@@ -857,20 +846,20 @@ public class ExamAnswer
     [StringLength(500)]
     public string? FeedbackTextSnapshot { get; set; }
 
-    public ExamAttempt? ExamAttempt { get; set; }
-    public ExamQuestion? ExamQuestion { get; set; }
+    public AssessmentAttempt? AssessmentAttempt { get; set; }
+    public AssessmentQuestion? AssessmentQuestion { get; set; }
 }
 
 public class RetakeGrant
 {
     public Guid Id { get; set; } = Guid.NewGuid();
-    public Guid CourseExamId { get; set; }
+    public Guid CourseAssessmentId { get; set; }
     public Guid UserAccountId { get; set; }
     public int GrantedAttempts { get; set; } = 1;
     public DateTime GrantedAt { get; set; } = DateTime.UtcNow;
     public Guid GrantedByAdminId { get; set; }
 
-    public CourseExam? CourseExam { get; set; }
+    public CourseAssessment? CourseAssessment { get; set; }
     public UserAccount? UserAccount { get; set; }
     public UserAccount? GrantedByAdmin { get; set; }
 }
@@ -888,4 +877,13 @@ public class CourseReminder
     public string? Message { get; set; }
 
     public Enrollment? Enrollment { get; set; }
+}
+
+public static class CourseAssessmentKinds
+{
+    public const string Standard = "Standard";
+    public const string Intermediate = "Intermediate";
+    public const string Practice = "Practice";
+
+    public static readonly string[] All = [Standard, Intermediate, Practice];
 }

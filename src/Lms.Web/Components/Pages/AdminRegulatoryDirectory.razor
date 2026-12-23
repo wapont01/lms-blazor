@@ -13,6 +13,7 @@
 @inject AuthenticationStateProvider AuthenticationStateProvider
 @inject ILogger<AdminRegulatoryDirectory> Logger
 @inject IServiceScopeFactory ScopeFactory
+@inject IEnumerable<Lms.Web.Services.BulkCollectionService> BulkCollections
 
 <PageTitle>Regulatory Directory</PageTitle>
 
@@ -28,7 +29,7 @@
         <option value="">Select state</option>
         @foreach (var state in _rosterStates)
         {
-            <option value="@state">@state</option>
+            <option value="@state">@(_savedCaptureStates.Contains(state) ? $"{state} (saved capture)" : state)</option>
         }
     </select>
     <a href="@StatisticsUrl">State collection statistics</a>
@@ -40,7 +41,7 @@
 
 @if (RegulatoryRoster.HasBulkProvider(_rosterState))
 {
-    <Lms.Web.Components.Shared.Admin.AdminFloridaBulkCollection @key="_rosterState" State="@_rosterState" SnapshotCompleted="OnBulkSnapshotCompletedAsync" />
+    <Lms.Web.Components.Shared.Admin.AdminFloridaBulkCollection @key="@("bulk-" + _rosterState)" State="@_rosterState" SnapshotCompleted="OnBulkSnapshotCompletedAsync" />
     <Lms.Web.Components.Shared.Admin.AdminFloridaRosterHistory @key="(_rosterState, _historyVersion)" State="@_rosterState" RosterRestored="RefreshRosterAsync" />
 }
 else if (!string.IsNullOrEmpty(_rosterState))
@@ -57,7 +58,7 @@ else if (!string.IsNullOrEmpty(_rosterState))
     }
     else
     {
-        <Lms.Web.Components.Shared.Admin.AdminCampaignDetailGaps @key="_rosterState" State="@_rosterState" />
+        <Lms.Web.Components.Shared.Admin.AdminCampaignDetailGaps @key="@("gaps-" + _rosterState)" State="@_rosterState" />
     }
 }
 
@@ -341,6 +342,7 @@ else if (!string.IsNullOrEmpty(_rosterState))
         await RefreshSnapshotsAsync();
         _campaignStates = await RegulatoryDirectoryService.GetCampaignStateOptionsAsync();
         _rosterStates = await Statistics.GetStatesAsync();
+        await RefreshSavedCaptureStatesAsync();
         _rosterState = _rosterStates.FirstOrDefault(state =>
             string.Equals(state, RequestedState?.Trim(), StringComparison.OrdinalIgnoreCase)) ?? string.Empty;
         var requestedState = _campaignStates.FirstOrDefault(state =>
@@ -363,7 +365,34 @@ else if (!string.IsNullOrEmpty(_rosterState))
 
     private static string Reported(string? value) => string.IsNullOrWhiteSpace(value) ? "Not reported" : value;
 
-    private Task OnBulkSnapshotCompletedAsync(Guid snapshotId) => RefreshRosterAsync();
+    private async Task OnBulkSnapshotCompletedAsync(Guid snapshotId)
+    {
+        await RefreshSavedCaptureStatesAsync();
+        await RefreshRosterAsync();
+    }
+
+    private HashSet<string> _savedCaptureStates = new(StringComparer.OrdinalIgnoreCase);
+
+    // Flags states whose completed capture failed to import so admins can find the Import saved capture action.
+    private async Task RefreshSavedCaptureStatesAsync()
+    {
+        var states = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var collection in BulkCollections)
+        {
+            try
+            {
+                var status = await collection.GetStatusAsync();
+                if (status.State is "Failed" or "Cancelled" or "Interrupted" && collection.GetRetainedCaptures(1).Count > 0)
+                    states.Add(collection.State);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException
+                or System.Text.Json.JsonException or InvalidOperationException or InvalidDataException)
+            {
+                Logger.LogWarning(exception, "Could not check saved captures for {State}", collection.State);
+            }
+        }
+        _savedCaptureStates = states;
+    }
 
     private async Task RefreshRosterAsync()
     {

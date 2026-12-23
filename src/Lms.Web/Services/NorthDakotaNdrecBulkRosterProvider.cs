@@ -8,8 +8,12 @@ using System.Text.RegularExpressions;
 
 namespace Lms.Web.Services;
 
-public sealed class NorthDakotaNdrecBulkRosterProvider(string checkpointPath, string? detailGapDirectory = null) : IBulkRosterProvider, IBulkRosterFileDownloader
+public sealed class NorthDakotaNdrecBulkRosterProvider(string checkpointPath, string? detailGapDirectory = null)
+    : IBulkRosterProvider, IBulkRosterFileDownloader, IBulkRosterCheckpointProvider
 {
+    public BulkRosterResumePolicy ResumePolicy => new(
+        TimeSpan.FromHours(24), true,
+        "Saved directory/detail evidence is reused for 24 hours only after the current listing is revalidated.");
     public TimeSpan DownloadTimeout => TimeSpan.FromHours(1);
     public string State => NorthDakotaNdrecBulkImportService.State;
     public string ArchiveFolder => "north-dakota-ndrec-bulk";
@@ -62,28 +66,41 @@ public sealed class NorthDakotaNdrecBulkRosterProvider(string checkpointPath, st
             ["inputState"] = "", ["inputZip"] = "", ["inputMiles"] = "", ["search"] = "Search"
         }, search: true);
         var (rows, pages) = await ResultsAsync("Reading directory results");
+        var indexRoot = Path.GetDirectoryName(Path.GetFullPath(checkpointPath))!;
+        var campaignStartedAtUtc = await ScrapingCollectorKit.BeginCombinedCampaignAsync(
+            indexRoot, State, ct);
         var gaps = new CampaignDetailGaps(detailGapDirectory ?? checkpointPath + ".unresolved");
         var details = new List<NorthDakotaNdrecRecord>();
+        var fingerprints = new Dictionary<int, string>();
         var acquired = DateTimeOffset.UtcNow;
         if (File.Exists(checkpointPath))
         {
             if (new FileInfo(checkpointPath).Length > 16 * 1024 * 1024)
                 throw new InvalidDataException("North Dakota checkpoint exceeds its safety limit.");
-            await using var saved = File.OpenRead(checkpointPath);
-            var checkpoint = await JsonSerializer.DeserializeAsync<Checkpoint>(saved, cancellationToken: ct)
+            var checkpoint = JsonSerializer.Deserialize<Checkpoint>(
+                await File.ReadAllBytesAsync(checkpointPath, ct))
                 ?? throw new InvalidDataException("Empty North Dakota checkpoint.");
             if (checkpoint.Rows is null || checkpoint.Details is null
-                || checkpoint.Details.Count > checkpoint.Rows.Count || checkpoint.AcquiredAtUtc == default)
+                || checkpoint.Details.Count > checkpoint.Rows.Count)
                 throw new InvalidDataException("Invalid North Dakota checkpoint.");
-            if (checkpoint.AcquiredAtUtc <= acquired && acquired - checkpoint.AcquiredAtUtc < TimeSpan.FromHours(24)
+            if (checkpoint.AcquiredAtUtc >= DateTimeOffset.UtcNow.AddHours(-24)
+                && checkpoint.AcquiredAtUtc <= DateTimeOffset.UtcNow.AddMinutes(5)
                 && checkpoint.Rows.SequenceEqual(rows)
                 && checkpoint.Details.All(r => r is not null && r.Index >= 0 && r.Index < rows.Count && rows[r.Index].Matches(r))
                 && checkpoint.Details.Select(r => r.Index).Distinct().Count() == checkpoint.Details.Count)
             {
                 acquired = checkpoint.AcquiredAtUtc;
-                foreach (var detail in checkpoint.Details)
-                    NorthDakotaNdrecBulkImportService.ValidateDetail(detail);
-                details = checkpoint.Details;
+                var validDetails = new List<NorthDakotaNdrecRecord>();
+                foreach (var detail in checkpoint.Details.ToArray())
+                {
+                    try { NorthDakotaNdrecBulkImportService.ValidateDetail(detail); }
+                    catch (InvalidDataException) { continue; }
+                    fingerprints[detail.Index] = ScrapingCollectorKit.CombinedFingerprint(
+                        ScrapingCollectorKit.ListingFingerprint(rows[detail.Index]), detail);
+                    validDetails.Add(detail);
+                }
+                details = validDetails;
+                await SaveCheckpointAsync();
                 Report($"Resuming {details.Count:N0} verified license details", details.Count, rows.Count);
             }
             else
@@ -92,6 +109,8 @@ public sealed class NorthDakotaNdrecBulkRosterProvider(string checkpointPath, st
         try
         {
             await SaveCheckpointAsync();
+            async Task RetrievePendingAsync()
+            {
             var savedIndices = details.Select(detail => detail.Index).ToHashSet();
             var pending = rows.Where(row => !savedIndices.Contains(row.Index)).ToArray();
             for (var index = 0; index < pending.Length; index += 2)
@@ -111,9 +130,22 @@ public sealed class NorthDakotaNdrecBulkRosterProvider(string checkpointPath, st
                     }
                     catch (InvalidDataException ex) { throw new RejectedCampaignDetail(ex.Message); }
                 }, message => recordProgress(message, details.Count, rows.Count), ct, row.Name));
-                details.AddRange((await Task.WhenAll(batch)).OfType<NorthDakotaNdrecRecord>());
+                var captured = (await Task.WhenAll(batch)).OfType<NorthDakotaNdrecRecord>().ToArray();
+                details.AddRange(captured);
+                foreach (var detail in captured)
+                    fingerprints[detail.Index] = ScrapingCollectorKit.CombinedFingerprint(
+                        ScrapingCollectorKit.ListingFingerprint(rows[detail.Index]), detail);
                 Report("Retrieving license details", details.Count, rows.Count);
                 if (index % 20 == 18) await SaveCheckpointAsync();
+            }
+            }
+            await RetrievePendingAsync();
+            if (details.Count != rows.Count)
+            {
+                Report($"North Dakota end-of-run retry for {rows.Count - details.Count:N0} deferred details",
+                    details.Count, rows.Count);
+                await Task.Delay(TimeSpan.FromSeconds(30), ct);
+                await RetrievePendingAsync();
             }
             // Session-indexed detail links are only safe while the complete result sequence stays stable.
             var (verified, verifiedPages) = await ResultsAsync("Rechecking directory results");
@@ -136,7 +168,10 @@ public sealed class NorthDakotaNdrecBulkRosterProvider(string checkpointPath, st
             if (NorthDakotaNdrecBulkImportService.CheckFile(path) != rows.Count)
                 throw new InvalidDataException("North Dakota capture is incomplete.");
             File.Delete(checkpointPath);
+            ScrapingCollectorKit.CompleteCombinedCampaign(indexRoot, State);
             var bytes = new FileInfo(path).Length;
+            Report("North Dakota update complete; every listing has a detail from this campaign",
+                rows.Count, rows.Count);
             Report("Complete directory and license details validated", rows.Count, rows.Count);
             progress(bytes, bytes);
             return new(bytes, null, null);
@@ -144,18 +179,18 @@ public sealed class NorthDakotaNdrecBulkRosterProvider(string checkpointPath, st
         catch
         {
             // Persist even on cancellation so a later run can resume after revalidating result identities.
-            await SaveCheckpointAsync();
+            await SaveCheckpointAsync(CancellationToken.None);
             if (File.Exists(path)) File.Delete(path);
             throw;
         }
 
-        async Task SaveCheckpointAsync()
+        async Task SaveCheckpointAsync(CancellationToken? saveCancellation = null)
         {
+            var saveCt = saveCancellation ?? ct;
             Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(checkpointPath))!);
-            var temporary = checkpointPath + ".next";
-            await using (var output = new FileStream(temporary, FileMode.Create, FileAccess.Write, FileShare.None))
-                await JsonSerializer.SerializeAsync(output, new Checkpoint(acquired, rows, details));
-            File.Move(temporary, checkpointPath, true);
+            await ScrapingCollectorKit.SaveJsonAsync(checkpointPath,
+                new Checkpoint(acquired, rows, details,
+                    campaignStartedAtUtc, fingerprints), saveCt);
         }
 
         async Task<(List<DirectoryRow> Rows, int Pages)> ResultsAsync(string message)
@@ -218,6 +253,19 @@ public sealed class NorthDakotaNdrecBulkRosterProvider(string checkpointPath, st
                         if (location is null || new Uri(url, location) != new Uri(url, "/directory/results/"))
                             throw new InvalidDataException("North Dakota search redirected to an unexpected endpoint.");
                         return await ReadAsync("/directory/results/", null);
+                    }
+                    if (response.StatusCode == HttpStatusCode.MovedPermanently)
+                    {
+                        var location = response.Headers.Location is { } redirect
+                            ? new Uri(url, redirect)
+                            : null;
+                        var destination = location is null
+                            ? "no Location header"
+                            : $"Location: {location.Scheme}://{location.Authority}{location.AbsolutePath}";
+                        throw new HttpRequestException(
+                            $"North Dakota request for {url.AbsolutePath} returned HTTP 301 (Moved Permanently); "
+                            + $"{destination}. Redirect was not followed.",
+                            null, response.StatusCode);
                     }
                     CollectionRequestRecovery.EnsureSuccess(response, "North Dakota");
                     if (response.Content.Headers.ContentType?.MediaType != "text/html")
@@ -293,5 +341,7 @@ public sealed class NorthDakotaNdrecBulkRosterProvider(string checkpointPath, st
             && Company == record.Company && FirmNumber == record.FirmNumber
             && City == record.City && AddressState == record.AddressState;
     }
-    public sealed record Checkpoint(DateTimeOffset AcquiredAtUtc, List<DirectoryRow> Rows, List<NorthDakotaNdrecRecord> Details);
+    public sealed record Checkpoint(DateTimeOffset AcquiredAtUtc, List<DirectoryRow> Rows,
+        List<NorthDakotaNdrecRecord> Details, DateTimeOffset CampaignStartedAtUtc = default,
+        Dictionary<int, string>? CombinedFingerprints = null);
 }

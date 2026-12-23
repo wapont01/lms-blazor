@@ -119,7 +119,7 @@ public sealed class SchoolProfileService : ISchoolProfileService
                 }
                 else
                 {
-                    hasChanges |= SetIfChanged(milena.Role, SchoolStaffRoles.Instructor, value => milena.Role = value ?? SchoolStaffRoles.Instructor);
+                    hasChanges |= SetIfChanged(milena.Role, SchoolStaffRoles.Instructor, value => milena.Role = value);
                     hasChanges |= SetIfChanged(milena.Title, "Instructor", value => milena.Title = value);
                     hasChanges |= SetIfChanged(milena.LicenseNumber, "FL-INSTRUCTOR-PLACEHOLDER", value => milena.LicenseNumber = value);
                 }
@@ -260,11 +260,10 @@ public sealed class SchoolProfileService : ISchoolProfileService
 
         foreach (var account in instructorAccounts)
         {
-            var member = profile.StaffMembers.FirstOrDefault(existing => existing.UserAccountId == account.Id)
+            var member = profile.StaffMembers.FirstOrDefault(existing =>
+                    string.Equals(existing.Email, account.Email, StringComparison.OrdinalIgnoreCase))
                 ?? profile.StaffMembers.FirstOrDefault(existing =>
-                    existing.UserAccountId is null && string.Equals(existing.Email, account.Email, StringComparison.OrdinalIgnoreCase))
-                ?? profile.StaffMembers.FirstOrDefault(existing =>
-                    existing.UserAccountId is null && string.Equals(existing.Name, account.DisplayName, StringComparison.OrdinalIgnoreCase));
+                    string.Equals(existing.Name, account.DisplayName, StringComparison.OrdinalIgnoreCase));
             if (member is null)
             {
                 member = new SchoolStaffMember

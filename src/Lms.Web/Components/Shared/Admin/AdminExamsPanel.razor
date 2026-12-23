@@ -33,16 +33,16 @@
     {
         <h3>Unit Exams</h3>
         <p class="muted-text">Add or edit the required exam attached to each unit. Unit Exams unlock after that unit's lessons are complete.</p>
-        @if (!ActiveCourseUnits.Any())
+        @if (!ActiveCourseModules.Any())
         {
             <p class="muted-text">Add course units before configuring Unit Exams.</p>
         }
         else
         {
             <ul class="course-list">
-                @foreach (var unit in ActiveCourseUnits)
+                @foreach (var unit in ActiveCourseModules)
                 {
-                    var unitExam = UnitExams.FirstOrDefault(exam => exam.Kind == CourseExamKinds.Standard && exam.UnitId == unit.Id);
+                    var unitExam = UnitExams.FirstOrDefault(exam => exam.Kind == CourseAssessmentKinds.Standard && exam.ModuleId == unit.Id);
                     <li>
                         <span>@unit.Title — @(unitExam is null ? "No Unit Exam configured" : $"{unitExam.QuestionCount} questions")</span>
                         @if (unitExam is null)
@@ -64,17 +64,17 @@
             <div class="form-field">
                 <label>Exam Type</label>
                 <InputSelect @bind-Value="_newSupplementalKind">
-                    <option value="@CourseExamKinds.Intermediate">Intermediate Exam</option>
-                    <option value="@CourseExamKinds.Practice">Practice Exam</option>
+                    <option value="@CourseAssessmentKinds.Intermediate">Intermediate Exam</option>
+                    <option value="@CourseAssessmentKinds.Practice">Practice Exam</option>
                 </InputSelect>
             </div>
-            @if (_newSupplementalKind == CourseExamKinds.Intermediate)
+            @if (_newSupplementalKind == CourseAssessmentKinds.Intermediate)
             {
                 <div class="form-field">
                     <label>After Unit</label>
                     <InputSelect @bind-Value="_newSupplementalUnitIdText">
                         <option value="">Select a unit</option>
-                        @foreach (var unit in ActiveCourseUnits)
+                        @foreach (var unit in ActiveCourseModules)
                         {
                             <option value="@unit.Id">@unit.Title</option>
                         }
@@ -83,7 +83,7 @@
             }
         </div>
         <div class="course-actions">
-            <button type="button" @onclick="CreateSupplementalExamAsync" disabled="@(OnCreateSupplementalExam.HasDelegate == false || (_newSupplementalKind == CourseExamKinds.Intermediate && string.IsNullOrWhiteSpace(_newSupplementalUnitIdText)))">Add Exam</button>
+            <button type="button" @onclick="CreateSupplementalExamAsync" disabled="@(OnCreateSupplementalExam.HasDelegate == false || (_newSupplementalKind == CourseAssessmentKinds.Intermediate && string.IsNullOrWhiteSpace(_newSupplementalUnitIdText)))">Add Exam</button>
         </div>
         @if (SupplementalExams.Count == 0)
         {
@@ -94,11 +94,11 @@
             <ul class="course-list">
                 @foreach (var exam in SupplementalExams.OrderBy(exam => exam.OrderIndex))
                 {
-                    var unitTitle = exam.UnitId.HasValue
-                        ? ActiveCourse?.Units.FirstOrDefault(unit => unit.Id == exam.UnitId.Value)?.Title
+                    var unitTitle = exam.ModuleId.HasValue
+                        ? ActiveCourse?.Modules.FirstOrDefault(unit => unit.Id == exam.ModuleId.Value)?.Title
                         : null;
                     <li>
-                        <span>@exam.Title (@(exam.Kind == CourseExamKinds.Practice ? "Practice Exam" : $"after {unitTitle ?? "unit"}"), @exam.QuestionCount questions)</span>
+                        <span>@exam.Title (@(exam.Kind == CourseAssessmentKinds.Practice ? "Practice Exam" : $"after {unitTitle ?? "unit"}"), @exam.QuestionCount questions)</span>
                         <span class="action-stack">
                             <button type="button" @onclick="() => OnLoadSupplementalExamEditor.InvokeAsync(exam.Id)">Edit</button>
                             <button type="button" @onclick="() => OnDeleteSupplementalExam.InvokeAsync(exam.Id)">Delete</button>
@@ -257,17 +257,17 @@
 </section>
 
 @code {
-    private string _newSupplementalKind = CourseExamKinds.Intermediate;
+    private string _newSupplementalKind = CourseAssessmentKinds.Intermediate;
     private string _newSupplementalUnitIdText = string.Empty;
     private Course? ActiveCourse => Guid.TryParse(ExamCourseIdText, out var courseId)
         ? Courses.FirstOrDefault(course => course.Id == courseId)
         : null;
-    private IEnumerable<Unit> ActiveCourseUnits => ActiveCourse?.Units.OrderBy(unit => unit.OrderIndex) ?? Enumerable.Empty<Unit>();
+    private IEnumerable<Module> ActiveCourseModules => ActiveCourse?.Modules.OrderBy(module => module.OrderIndex) ?? Enumerable.Empty<Module>();
 
     private Task CreateSupplementalExamAsync()
     {
         var unitId = Guid.TryParse(_newSupplementalUnitIdText, out var parsedUnitId) ? parsedUnitId : (Guid?)null;
-        return OnCreateSupplementalExam.InvokeAsync(new SupplementalExamCreateRequest(_newSupplementalKind, unitId));
+        return OnCreateSupplementalExam.InvokeAsync(new SupplementalAssessmentCreateRequest(_newSupplementalKind, unitId));
     }
 
     [Parameter]
@@ -295,19 +295,19 @@
     public EventCallback OnLoadExamEditor { get; set; }
 
     [Parameter]
-    public ExamEditorModel? ExamEditor { get; set; }
+    public AssessmentEditorModel? ExamEditor { get; set; }
 
     [Parameter]
-    public IReadOnlyList<SupplementalExamInfo> SupplementalExams { get; set; } = [];
+    public IReadOnlyList<SupplementalAssessmentInfo> SupplementalExams { get; set; } = [];
 
     [Parameter]
-    public IReadOnlyList<CourseExamMenuInfo> UnitExams { get; set; } = [];
+    public IReadOnlyList<CourseAssessmentMenuInfo> UnitExams { get; set; } = [];
 
     [Parameter]
     public bool IsEditingSupplementalExam { get; set; }
 
     [Parameter]
-    public EventCallback<SupplementalExamCreateRequest> OnCreateSupplementalExam { get; set; }
+    public EventCallback<SupplementalAssessmentCreateRequest> OnCreateSupplementalExam { get; set; }
 
     [Parameter]
     public EventCallback<Guid> OnCreateUnitExam { get; set; }
@@ -355,7 +355,7 @@
     public EventCallback OnGrantRetake { get; set; }
 
     [Parameter]
-    public IReadOnlyList<RetakeGrantView> RetakeGrants { get; set; } = [];
+    public IReadOnlyList<AssessmentRetakeGrantView> RetakeGrants { get; set; } = [];
 
     [Parameter]
     public Func<Guid, int, int> GetRetakeGrantDraft { get; set; } = (_, fallback) => fallback;
@@ -364,8 +364,8 @@
     public Action<Guid, string?> SetRetakeGrantDraft { get; set; } = (_, _) => { };
 
     [Parameter]
-    public EventCallback<RetakeGrantView> OnUpdateRetakeGrant { get; set; }
+    public EventCallback<AssessmentRetakeGrantView> OnUpdateRetakeGrant { get; set; }
 
     [Parameter]
-    public EventCallback<RetakeGrantView> OnRevokeRetakeGrant { get; set; }
+    public EventCallback<AssessmentRetakeGrantView> OnRevokeRetakeGrant { get; set; }
 }

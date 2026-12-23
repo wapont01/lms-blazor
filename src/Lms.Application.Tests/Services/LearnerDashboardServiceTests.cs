@@ -108,7 +108,7 @@ public class LearnerDashboardServiceTests
         public ApplicationDbContext DbContext { get; }
         public IUserAccountService UserAccountService { get; }
         public IEnrollmentService EnrollmentService { get; }
-        public IExamService ExamService { get; }
+        public IAssessmentService AssessmentService { get; }
         public ILearnerDashboardService LearnerDashboardService { get; }
 
         private TestFixture(
@@ -116,14 +116,14 @@ public class LearnerDashboardServiceTests
             ApplicationDbContext dbContext,
             IUserAccountService userAccountService,
             IEnrollmentService enrollmentService,
-            IExamService examService,
+            IAssessmentService examService,
             ILearnerDashboardService learnerDashboardService)
         {
             _connection = connection;
             DbContext = dbContext;
             UserAccountService = userAccountService;
             EnrollmentService = enrollmentService;
-            ExamService = examService;
+            AssessmentService = examService;
             LearnerDashboardService = learnerDashboardService;
         }
 
@@ -143,7 +143,7 @@ public class LearnerDashboardServiceTests
             var userAccountService = new UserAccountService(dbContext, auditLogService);
             await userAccountService.EnsureSeedUsersAsync();
 
-            var examService = new ExamService(dbContext, auditLogService);
+            var examService = new AssessmentService(dbContext, auditLogService);
             var enrollmentService = new EnrollmentService(dbContext, auditLogService, examService, new SchoolProfileService(dbContext, auditLogService));
             var learnerDashboardService = new LearnerDashboardService(enrollmentService, examService, userAccountService);
 
@@ -166,18 +166,18 @@ public class LearnerDashboardServiceTests
 
             DbContext.Courses.Add(course);
 
-            var unit = new Unit
+            var unit = new Module
             {
                 Course = course,
                 Title = "Unit 1",
                 OrderIndex = 1
             };
 
-            DbContext.Units.Add(unit);
+            DbContext.Modules.Add(unit);
 
             var lessonA = new Lesson
             {
-                Unit = unit,
+                Module = unit,
                 Title = "Lesson A",
                 ContentType = "Text",
                 TextContent = "A",
@@ -188,7 +188,7 @@ public class LearnerDashboardServiceTests
 
             var lessonB = new Lesson
             {
-                Unit = unit,
+                Module = unit,
                 Title = "Lesson B",
                 ContentType = "Text",
                 TextContent = "B",
@@ -210,7 +210,7 @@ public class LearnerDashboardServiceTests
             });
 
             await DbContext.SaveChangesAsync();
-            await ExamService.EnsureDefaultExamForCourseAsync(course.Id);
+            await AssessmentService.EnsureDefaultExamForCourseAsync(course.Id);
 
             return (course.Id, [lessonA.Id, lessonB.Id]);
         }
@@ -225,14 +225,14 @@ public class LearnerDashboardServiceTests
 
         public async Task PassExamAsync(Guid courseId, Guid learnerId)
         {
-            await ExamService.EnsureDefaultExamForCourseAsync(courseId);
+            await AssessmentService.EnsureDefaultExamForCourseAsync(courseId);
 
-            var exam = await DbContext.CourseExams
+            var exam = await DbContext.CourseAssessments
                 .Include(existing => existing.Questions)
                 .FirstAsync(existing => existing.CourseId == courseId && existing.IsRequired);
 
             var answers = exam.Questions.ToDictionary(question => question.Id, question => question.CorrectOption);
-            await ExamService.SubmitAttemptAsync(courseId, learnerId, answers);
+            await AssessmentService.SubmitAttemptAsync(courseId, learnerId, answers);
         }
 
         public async ValueTask DisposeAsync()

@@ -26,6 +26,17 @@
     {
         <p role="status"><strong>@_rows.Count unresolved</strong> — verify at the official source. These details are not eligible for import.</p>
         <div class="table-wrap">
+            <table aria-label="@($"{State} unresolved reasons summary")">
+                <thead><tr><th>Failure reason</th><th>Records</th></tr></thead>
+                <tbody>
+                    @foreach (var (reason, count) in CampaignDetailGaps.SummarizeReasons(_rows))
+                    {
+                        <tr><td>@reason</td><td>@count.ToString("N0")</td></tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+        <div class="table-wrap">
             <table aria-label="@($"{State} unresolved licenses")">
                 <thead><tr><th>Name</th><th>License</th><th>Reason</th><th>Attempts</th><th>Last checked (UTC)</th></tr></thead>
                 <tbody>
@@ -60,8 +71,8 @@
     {
         try
         {
-            _rows = await new CampaignDetailGaps(CampaignDetailGaps.DirectoryFor(Environment.ContentRootPath, State))
-                .ReadAsync(_stop.Token);
+            _rows = await CampaignDetailGaps.ReadVisibleAsync(
+                Environment.ContentRootPath, State, _stop.Token);
             _unavailable = false;
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or JsonException)

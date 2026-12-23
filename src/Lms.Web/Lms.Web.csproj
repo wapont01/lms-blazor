@@ -4,6 +4,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <UserSecretsId>824a1506-02a5-4525-96f7-d5c19d19a19f</UserSecretsId>
+    <DefaultItemExcludes>$(DefaultItemExcludes);App_Data\**</DefaultItemExcludes>
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Lms.Web.UITests" />
@@ -16,6 +17,7 @@
     <PackageReference Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" Version="8.0.11" />
     <PackageReference Include="Microsoft.EntityFrameworkCore" Version="8.0.11" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="8.0.11" />
+    <PackageReference Include="Microsoft.Playwright" Version="1.55.0" />
     <ProjectReference Include="..\Lms.Application\Lms.Application.csproj" />
     <ProjectReference Include="..\Lms.Domain\Lms.Domain.csproj" />
   </ItemGroup>

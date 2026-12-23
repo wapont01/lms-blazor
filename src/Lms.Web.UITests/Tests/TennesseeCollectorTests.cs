@@ -179,6 +179,32 @@ public sealed class TennesseeCollectorTests
     }
 
     [Fact]
+    public async Task InvalidCredentialIsDeferredWhileRemainingSegmentsContinue()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "tennessee-invalid-card-" + Guid.NewGuid().ToString("N"));
+        var gaps = Path.Combine(root, "gaps");
+        Directory.CreateDirectory(root);
+        try
+        {
+            using var handler = new LookupHandler("invalid-card");
+            using var client = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
+            var provider = new TennesseeVerifyBulkRosterProvider(Path.Combine(root, "checkpoints"), gaps);
+            var path = Path.Combine(root, TennesseeVerifyImportService.CaptureFileName);
+
+            await provider.DownloadFileAsync(client, path, provider.Files[0], default, (_, _) => { });
+
+            Assert.Contains(handler.Pages, page => page.Segment == "firms");
+            Assert.True(File.Exists(path));
+            var archive = await TennesseeVerifyImportService.ValidateAsync(path);
+            Assert.Equal(51, archive.Rows.Count);
+            var unresolved = Assert.Single(await new CampaignDetailGaps(gaps).ReadAsync(default));
+            Assert.StartsWith("C", unresolved.License);
+            Assert.Contains("Invalid Tennessee credential card", unresolved.Reason);
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [Fact]
     public async Task TransientRequestBurstSchedulesCancellableRecoveryWithoutPublishing()
     {
         using var handler = new LookupHandler("transient");
@@ -197,6 +223,25 @@ public sealed class TennesseeCollectorTests
             Assert.True(scheduled);
             Assert.Equal(3, handler.Pages.Count);
             Assert.False(File.Exists(path));
+        });
+    }
+
+    [Fact]
+    public async Task WrongLicenseTypeRowIsRetriedAndNeverSavedAsThePage()
+    {
+        using var handler = new LookupHandler("type-mismatch");
+        await WithCollectorAsync(handler, async (provider, client, path) =>
+        {
+            var phases = new List<string>();
+            await provider.DownloadFileAsync(client, path, provider.Files[0], default, (_, _) => { },
+                (phase, _, _) => phases.Add(phase));
+
+            Assert.Contains(phases, phase => phase.Contains("Real Estate Firms credential C50")
+                && phase.Contains("the page was not saved"));
+            Assert.Equal(new[] { ("individuals", 0), ("individuals", 50), ("individuals", 0),
+                ("individuals", 50), ("acquisition-agents", 0), ("vls-agents", 0), ("firms", 0) }, handler.Pages);
+            var archive = await TennesseeVerifyImportService.ValidateAsync(path);
+            Assert.Equal(52, archive.Rows.Count);
         });
     }
 
@@ -331,13 +376,18 @@ public sealed class TennesseeCollectorTests
             if (failure == "challenge")
                 return new(HttpStatusCode.OK) { RequestMessage = request, Content = new StringContent("<html>Human verification required</html>") };
             var population = segment == "individuals" ? 51 : segment == "firms" ? 1 : 0;
+            var wrongType = failure == "type-mismatch" && start == 50 && !failedPage;
+            if (wrongType) failedPage = true;
             var rows = Enumerable.Range(start, Math.Min(50, Math.Max(0, population - start)))
                 .Select(index => new TennesseeSearchRow("C" + (failure == "duplicate" ? 0 :
                     (DriftFirstPage || failure == "recover-drift" && failedPage) && segment == "individuals" && start == 0 && index == 0
                         ? 99999 : segment == "firms" ? 90000 : index),
                     segment == "firms" ? "SOURCE FIRM" : "SOURCE, PERSON", segment == "firms" ? "Organization" : "Individual",
-                    [new("License Details", [query, segment == "firms" ? "Real Estate Firm" : "Affiliate Broker",
-                        (segment == "firms" ? 90000 : index).ToString("D6"), "Active", "01/31/2028"])]))
+                    [new("License Details", [wrongType ? TennesseeVerifyImportService.SegmentTypes["firms"] : query,
+                        segment == "firms" ? "Real Estate Firm" : "Affiliate Broker",
+                        (segment == "firms" ? 90000 : index).ToString("D6"),
+                        failure == "invalid-card" && segment == "individuals" && start == 0 && index == 0
+                            ? "Pending" : "Active", "01/31/2028"])]))
                 .ToArray();
             return Reply(request, JsonSerializer.Serialize(new TennesseeSearchResponse(
                 failure == "population" && start == 50 ? population + 1 : population,

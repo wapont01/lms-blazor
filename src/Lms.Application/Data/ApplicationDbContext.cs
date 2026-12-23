@@ -6,28 +6,28 @@ namespace Lms.Application.Data;
 public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options) : DbContext(options)
 {
     public DbSet<Course> Courses => Set<Course>();
-    public DbSet<StateLicensingEntry> StateLicensingEntries => Set<StateLicensingEntry>();
     public DbSet<SchoolProfile> SchoolProfiles => Set<SchoolProfile>();
     public DbSet<SchoolStaffMember> SchoolStaffMembers => Set<SchoolStaffMember>();
-    public DbSet<Unit> Units => Set<Unit>();
+    public DbSet<StateLicensingEntry> StateLicensingEntries => Set<StateLicensingEntry>();
+    public DbSet<Module> Modules => Set<Module>();
     public DbSet<Lesson> Lessons => Set<Lesson>();
     public DbSet<UserAccount> UserAccounts => Set<UserAccount>();
     public DbSet<EmailChallenge> EmailChallenges => Set<EmailChallenge>();
-    public DbSet<MailboxState> MailboxStates => Set<MailboxState>();
     public DbSet<ExternalIdentity> ExternalIdentities => Set<ExternalIdentity>();
+    public DbSet<MailboxState> MailboxStates => Set<MailboxState>();
     public DbSet<RosterAccountRequest> RosterAccountRequests => Set<RosterAccountRequest>();
     public DbSet<Enrollment> Enrollments => Set<Enrollment>();
     public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
     public DbSet<LessonProgress> LessonProgresses => Set<LessonProgress>();
     public DbSet<CompletionCertificate> CompletionCertificates => Set<CompletionCertificate>();
-    public DbSet<CourseExam> CourseExams => Set<CourseExam>();
-    public DbSet<ExamQuestion> ExamQuestions => Set<ExamQuestion>();
-    public DbSet<ExamAttempt> ExamAttempts => Set<ExamAttempt>();
-    public DbSet<ExamAnswer> ExamAnswers => Set<ExamAnswer>();
+    public DbSet<CourseAssessment> CourseAssessments => Set<CourseAssessment>();
+    public DbSet<AssessmentQuestion> AssessmentQuestions => Set<AssessmentQuestion>();
+    public DbSet<AssessmentAttempt> AssessmentAttempts => Set<AssessmentAttempt>();
+    public DbSet<AssessmentAnswer> AssessmentAnswers => Set<AssessmentAnswer>();
     public DbSet<RetakeGrant> RetakeGrants => Set<RetakeGrant>();
-    public DbSet<CourseUnitExamDefinition> CourseUnitExamDefinitions => Set<CourseUnitExamDefinition>();
-    public DbSet<CourseUnitExamOption> CourseUnitExamOptions => Set<CourseUnitExamOption>();
-    public DbSet<UnitExamProgress> UnitExamProgresses => Set<UnitExamProgress>();
+    public DbSet<CourseCheckpointDefinition> CourseCheckpointDefinitions => Set<CourseCheckpointDefinition>();
+    public DbSet<CourseCheckpointOption> CourseCheckpointOptions => Set<CourseCheckpointOption>();
+    public DbSet<ModuleCheckpointProgress> ModuleCheckpointProgresses => Set<ModuleCheckpointProgress>();
     public DbSet<ExamProctoringSession> ExamProctoringSessions => Set<ExamProctoringSession>();
     public DbSet<CourseActivitySession> CourseActivitySessions => Set<CourseActivitySession>();
     public DbSet<BrokerLearnerAssignment> BrokerLearnerAssignments => Set<BrokerLearnerAssignment>();
@@ -61,9 +61,81 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     {
         base.OnModelCreating(modelBuilder);
 
+        modelBuilder.Entity<Course>(entity =>
+        {
+            entity.HasKey(course => course.Id);
+            entity.HasIndex(course => course.Slug).IsUnique();
+            entity.HasIndex(course => course.OwnerInstructorId);
+            entity.Property(course => course.Title).HasMaxLength(120).IsRequired();
+            entity.Property(course => course.Level).HasMaxLength(40).IsRequired();
+            entity.Property(course => course.State).HasMaxLength(100);
+            entity.Property(course => course.Tier).HasMaxLength(40);
+            entity.Property(course => course.Price).HasPrecision(18, 2);
+            entity.Property(course => course.ReviewStatus).HasMaxLength(30).IsRequired().HasDefaultValue(CourseReviewStatuses.Draft);
+            entity.Property(course => course.ReviewNote).HasMaxLength(1000);
+        });
+
+        modelBuilder.Entity<Module>(entity =>
+        {
+            entity.ToTable("Units");
+            entity.HasKey(module => module.Id);
+            entity.Property(module => module.Title).HasMaxLength(160).IsRequired();
+            entity.HasIndex(module => module.CourseId).HasDatabaseName("IX_Units_CourseId");
+            entity.HasOne(module => module.Course)
+                .WithMany(course => course.Modules)
+                .HasForeignKey(module => module.CourseId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<Lesson>(entity =>
+        {
+            entity.ToTable("Lessons");
+            entity.HasKey(lesson => lesson.Id);
+            entity.Property(lesson => lesson.Title).HasMaxLength(160).IsRequired();
+            entity.Property(lesson => lesson.ContentType).HasMaxLength(40).IsRequired();
+            entity.Property(lesson => lesson.ModuleId).HasColumnName("UnitId");
+            entity.HasIndex(lesson => lesson.ModuleId).HasDatabaseName("IX_Lessons_UnitId");
+            entity.HasOne(lesson => lesson.Module)
+                .WithMany(module => module.Lessons)
+                .HasForeignKey(lesson => lesson.ModuleId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<UserAccount>(entity =>
+        {
+            entity.HasKey(user => user.Id);
+            entity.Property(user => user.Email).HasMaxLength(160).IsRequired();
+            entity.Property(user => user.DisplayName).HasMaxLength(120).IsRequired();
+            entity.Property(user => user.LegalName).HasMaxLength(160);
+            entity.Property(user => user.LicenseNumber).HasMaxLength(40);
+            entity.Property(user => user.PhoneNumber).HasMaxLength(40);
+            entity.Property(user => user.PermanentAddress).HasMaxLength(500);
+            entity.Property(user => user.LicenseType).HasMaxLength(10);
+            entity.Property(user => user.LicenseRenewalDueDateSource).HasMaxLength(20).IsRequired().HasDefaultValue(LicenseDateProvenance.Unknown);
+            entity.Property(user => user.Role).HasMaxLength(40).IsRequired();
+            entity.HasIndex(user => user.Email).IsUnique();
+            entity.HasIndex(user => user.PasswordExpiresAt);
+            entity.HasIndex(user => user.LockoutEndUtc);
+            entity.HasIndex(user => user.InitialLicensureDate);
+            entity.HasIndex(user => user.BicEligibleAt);
+            entity.HasIndex(user => user.ContinuingEducationDueDate);
+            entity.HasIndex(user => user.LicenseRenewalDueDate);
+        });
+
         modelBuilder.Entity<SchoolStaffMember>()
             .HasOne<UserAccount>().WithMany().HasForeignKey(member => member.UserAccountId)
             .OnDelete(DeleteBehavior.SetNull);
+
+        modelBuilder.Entity<StateLicensingEntry>(entity =>
+        {
+            entity.HasKey(entry => entry.Id);
+            entity.HasIndex(entry => entry.SeedKey).IsUnique();
+            entity.HasIndex(entry => entry.State);
+            entity.Property(entry => entry.State).HasMaxLength(100).IsRequired();
+            entity.Property(entry => entry.Question).HasMaxLength(500).IsRequired();
+            entity.Property(entry => entry.Answer).IsRequired();
+            entity.Property(entry => entry.SourceNotes).IsRequired();
+        });
 
         modelBuilder.Entity<MailboxState>(entity =>
         {
@@ -100,73 +172,6 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
             entity.Property(item => item.SecretHash).HasMaxLength(64).IsRequired();
             entity.HasOne(item => item.UserAccount).WithMany().HasForeignKey(item => item.UserAccountId)
                 .OnDelete(DeleteBehavior.Cascade);
-        });
-
-        modelBuilder.Entity<StateLicensingEntry>(entity =>
-        {
-            entity.HasKey(entry => entry.Id);
-            entity.HasIndex(entry => entry.SeedKey).IsUnique();
-            entity.HasIndex(entry => entry.State);
-            entity.Property(entry => entry.State).HasMaxLength(100).IsRequired();
-            entity.Property(entry => entry.Question).HasMaxLength(500).IsRequired();
-            entity.Property(entry => entry.Answer).IsRequired();
-            entity.Property(entry => entry.SourceNotes).IsRequired();
-        });
-
-        modelBuilder.Entity<Course>(entity =>
-        {
-            entity.HasKey(course => course.Id);
-            entity.HasIndex(course => course.Slug).IsUnique();
-            entity.HasIndex(course => course.OwnerInstructorId);
-            entity.Property(course => course.Title).HasMaxLength(120).IsRequired();
-            entity.Property(course => course.Level).HasMaxLength(40).IsRequired();
-            entity.Property(course => course.State).HasMaxLength(100);
-            entity.Property(course => course.Tier).HasMaxLength(40);
-            entity.Property(course => course.Price).HasPrecision(18, 2);
-            entity.Property(course => course.ReviewStatus).HasMaxLength(30).IsRequired().HasDefaultValue(CourseReviewStatuses.Draft);
-            entity.Property(course => course.ReviewNote).HasMaxLength(1000);
-        });
-
-        modelBuilder.Entity<Unit>(entity =>
-        {
-            entity.HasKey(unit => unit.Id);
-            entity.Property(unit => unit.Title).HasMaxLength(160).IsRequired();
-            entity.HasOne(unit => unit.Course)
-                .WithMany(course => course.Units)
-                .HasForeignKey(unit => unit.CourseId)
-                .OnDelete(DeleteBehavior.Cascade);
-        });
-
-        modelBuilder.Entity<Lesson>(entity =>
-        {
-            entity.HasKey(lesson => lesson.Id);
-            entity.Property(lesson => lesson.Title).HasMaxLength(160).IsRequired();
-            entity.Property(lesson => lesson.ContentType).HasMaxLength(40).IsRequired();
-            entity.HasOne(lesson => lesson.Unit)
-                .WithMany(unit => unit.Lessons)
-                .HasForeignKey(lesson => lesson.UnitId)
-                .OnDelete(DeleteBehavior.Cascade);
-        });
-
-        modelBuilder.Entity<UserAccount>(entity =>
-        {
-            entity.HasKey(user => user.Id);
-            entity.Property(user => user.Email).HasMaxLength(160).IsRequired();
-            entity.Property(user => user.DisplayName).HasMaxLength(120).IsRequired();
-            entity.Property(user => user.LegalName).HasMaxLength(160);
-            entity.Property(user => user.LicenseNumber).HasMaxLength(40);
-            entity.Property(user => user.PhoneNumber).HasMaxLength(40);
-            entity.Property(user => user.PermanentAddress).HasMaxLength(500);
-            entity.Property(user => user.LicenseType).HasMaxLength(10);
-            entity.Property(user => user.LicenseRenewalDueDateSource).HasMaxLength(20).IsRequired().HasDefaultValue(LicenseDateProvenance.Unknown);
-            entity.Property(user => user.Role).HasMaxLength(40).IsRequired();
-            entity.HasIndex(user => user.Email).IsUnique();
-            entity.HasIndex(user => user.PasswordExpiresAt);
-            entity.HasIndex(user => user.LockoutEndUtc);
-            entity.HasIndex(user => user.InitialLicensureDate);
-            entity.HasIndex(user => user.BicEligibleAt);
-            entity.HasIndex(user => user.ContinuingEducationDueDate);
-            entity.HasIndex(user => user.LicenseRenewalDueDate);
         });
 
         modelBuilder.Entity<LicenseComplianceReminder>(entity =>
@@ -214,12 +219,10 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
             entity.Property(firm => firm.State).HasMaxLength(40).IsRequired();
             entity.Property(firm => firm.LicenseNumber).HasMaxLength(40).IsRequired();
             entity.Property(firm => firm.LegalName).HasMaxLength(200).IsRequired();
-            entity.Property(firm => firm.TradeName).HasMaxLength(200);
+            entity.Property(firm => firm.TradeName).HasMaxLength(1000);
             entity.Property(firm => firm.LicenseStatus).HasMaxLength(40);
             entity.Property(firm => firm.Address).HasMaxLength(500);
             entity.Property(firm => firm.QualifyingBrokerName).HasMaxLength(160);
-            entity.Property(firm => firm.Industry).HasMaxLength(40).IsRequired()
-                .HasDefaultValue(RegulatoryIndustries.RealEstate);
             entity.HasIndex(firm => new { firm.SnapshotId, firm.State, firm.LicenseNumber }).IsUnique();
             entity.HasOne(firm => firm.Snapshot)
                 .WithMany(snapshot => snapshot.Firms)
@@ -255,7 +258,6 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
             entity.Property(licensee => licensee.LicenseNumber).HasMaxLength(40).IsRequired();
             entity.Property(licensee => licensee.Name).HasMaxLength(160).IsRequired();
             entity.Property(licensee => licensee.LicenseType).HasMaxLength(40);
-            entity.Property(licensee => licensee.SourceLicenseType).HasMaxLength(120);
             entity.Property(licensee => licensee.LicenseLevel).HasMaxLength(20);
             entity.Property(licensee => licensee.LicenseStatus).HasMaxLength(40);
             entity.HasIndex(licensee => new
@@ -408,7 +410,7 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
             entity.Property(audit => audit.ActorEmail).HasMaxLength(160).IsRequired();
             entity.Property(audit => audit.Action).HasMaxLength(80).IsRequired();
             entity.Property(audit => audit.TargetType).HasMaxLength(80).IsRequired();
-            entity.Property(audit => audit.Details);
+            entity.Property(audit => audit.Details).HasMaxLength(800);
             entity.HasIndex(audit => audit.CreatedAt);
             entity.HasIndex(audit => audit.Action);
         });
@@ -455,26 +457,37 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
                 .OnDelete(DeleteBehavior.Cascade);
         });
 
-        modelBuilder.Entity<CourseExam>(entity =>
+        modelBuilder.Entity<CourseAssessment>(entity =>
         {
-            entity.HasKey(exam => exam.Id);
-            entity.Property(exam => exam.Title).HasMaxLength(160).IsRequired();
-            entity.Property(exam => exam.PassPercent).HasPrecision(5, 2);
-            entity.Property(exam => exam.Kind).HasMaxLength(20).IsRequired().HasDefaultValue(CourseExamKinds.Standard);
-            entity.Property(exam => exam.ContentVersion).HasDefaultValue(1);
-            entity.HasIndex(exam => new { exam.CourseId, exam.IsRequired });
+            entity.ToTable("CourseExams");
+            entity.HasKey(assessment => assessment.Id);
+            entity.Property(assessment => assessment.ModuleId).HasColumnName("UnitId");
+            entity.Property(assessment => assessment.Kind)
+                .HasMaxLength(20)
+                .IsRequired()
+                .HasDefaultValue(CourseAssessmentKinds.Standard);
+            entity.Property(assessment => assessment.ContentVersion).HasDefaultValue(1);
+            entity.Property(assessment => assessment.OrderIndex).HasDefaultValue(0);
+            entity.Property(assessment => assessment.Title).HasMaxLength(160).IsRequired();
+            entity.Property(assessment => assessment.PassPercent).HasPrecision(5, 2);
+            entity.HasIndex(assessment => new { assessment.CourseId, assessment.IsRequired })
+                .HasDatabaseName("IX_CourseExams_CourseId_IsRequired");
+            entity.HasIndex(assessment => assessment.ModuleId)
+                .HasDatabaseName("IX_CourseExams_UnitId");
 
-            entity.HasOne(exam => exam.Course)
-                .WithMany(course => course.Exams)
-                .HasForeignKey(exam => exam.CourseId)
+            entity.HasOne(assessment => assessment.Course)
+                .WithMany(course => course.Assessments)
+                .HasForeignKey(assessment => assessment.CourseId)
                 .OnDelete(DeleteBehavior.Cascade);
 
-            entity.Ignore(exam => exam.Unit);
+            entity.Ignore(assessment => assessment.Module);
         });
 
-        modelBuilder.Entity<ExamQuestion>(entity =>
+        modelBuilder.Entity<AssessmentQuestion>(entity =>
         {
+            entity.ToTable("ExamQuestions");
             entity.HasKey(question => question.Id);
+            entity.Property(question => question.CourseAssessmentId).HasColumnName("CourseExamId");
             entity.Property(question => question.Prompt).HasMaxLength(500).IsRequired();
             entity.Property(question => question.OptionA).HasMaxLength(220).IsRequired();
             entity.Property(question => question.OptionB).HasMaxLength(220).IsRequired();
@@ -482,69 +495,82 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
             entity.Property(question => question.OptionD).HasMaxLength(220).IsRequired();
             entity.Property(question => question.CorrectOption).HasMaxLength(1).IsRequired();
             entity.Property(question => question.FeedbackText).HasMaxLength(500);
-            entity.HasIndex(question => new { question.CourseExamId, question.OrderIndex });
+            entity.HasIndex(question => new { question.CourseAssessmentId, question.OrderIndex })
+                .HasDatabaseName("IX_ExamQuestions_CourseExamId_OrderIndex");
 
-            entity.HasOne(question => question.CourseExam)
-                .WithMany(exam => exam.Questions)
-                .HasForeignKey(question => question.CourseExamId)
+            entity.HasOne(question => question.CourseAssessment)
+                .WithMany(assessment => assessment.Questions)
+                .HasForeignKey(question => question.CourseAssessmentId)
                 .OnDelete(DeleteBehavior.Cascade);
         });
 
-        modelBuilder.Entity<ExamAttempt>(entity =>
+        modelBuilder.Entity<AssessmentAttempt>(entity =>
         {
+            entity.ToTable("ExamAttempts");
             entity.HasKey(attempt => attempt.Id);
+            entity.Property(attempt => attempt.CourseAssessmentId).HasColumnName("CourseExamId");
             entity.Property(attempt => attempt.ScorePercent).HasPrecision(5, 2);
             entity.Property(attempt => attempt.FeedbackSummary).HasMaxLength(500);
+            entity.Property(attempt => attempt.AssessmentTitleSnapshot).HasColumnName("ExamTitleSnapshot").HasMaxLength(160);
+            entity.Property(attempt => attempt.AssessmentKindSnapshot).HasColumnName("ExamKindSnapshot").HasMaxLength(20);
+            entity.Property(attempt => attempt.ModuleTitleSnapshot).HasColumnName("UnitTitleSnapshot").HasMaxLength(160);
             entity.Property(attempt => attempt.ExamVersion).HasDefaultValue(1);
-            entity.Property(attempt => attempt.CourseTitleSnapshot).HasMaxLength(160);
-            entity.Property(attempt => attempt.ExamTitleSnapshot).HasMaxLength(160);
-            entity.Property(attempt => attempt.ExamKindSnapshot).HasMaxLength(20);
-            entity.Property(attempt => attempt.UnitTitleSnapshot).HasMaxLength(160);
-            entity.HasIndex(attempt => new { attempt.CourseExamId, attempt.UserAccountId, attempt.SubmittedAt });
+            entity.HasIndex(attempt => new { attempt.CourseAssessmentId, attempt.UserAccountId, attempt.SubmittedAt })
+                .HasDatabaseName("IX_ExamAttempts_CourseExamId_UserAccountId_SubmittedAt");
+            entity.HasIndex(attempt => attempt.ExamProctoringSessionId)
+                .IsUnique()
+                .HasDatabaseName("IX_ExamAttempts_ExamProctoringSessionId");
+            entity.HasIndex(attempt => attempt.UserAccountId)
+                .HasDatabaseName("IX_ExamAttempts_UserAccountId");
 
-            entity.HasOne(attempt => attempt.CourseExam)
-                .WithMany(exam => exam.Attempts)
-                .HasForeignKey(attempt => attempt.CourseExamId)
+            entity.HasOne(attempt => attempt.CourseAssessment)
+                .WithMany(assessment => assessment.Attempts)
+                .HasForeignKey(attempt => attempt.CourseAssessmentId)
                 .OnDelete(DeleteBehavior.Cascade);
 
             entity.HasOne(attempt => attempt.UserAccount)
-                .WithMany(user => user.ExamAttempts)
+                .WithMany(user => user.AssessmentAttempts)
                 .HasForeignKey(attempt => attempt.UserAccountId)
                 .OnDelete(DeleteBehavior.Cascade);
         });
 
-        modelBuilder.Entity<ExamAnswer>(entity =>
+        modelBuilder.Entity<AssessmentAnswer>(entity =>
         {
+            entity.ToTable("ExamAnswers");
             entity.HasKey(answer => answer.Id);
+            entity.Property(answer => answer.AssessmentAttemptId).HasColumnName("ExamAttemptId");
+            entity.Property(answer => answer.AssessmentQuestionId).HasColumnName("ExamQuestionId");
+            entity.Property(answer => answer.QuestionOrderSnapshot).HasDefaultValue(0);
             entity.Property(answer => answer.SelectedOption).HasMaxLength(1).IsRequired();
-            entity.Property(answer => answer.PromptSnapshot).HasMaxLength(500);
-            entity.Property(answer => answer.OptionASnapshot).HasMaxLength(220);
-            entity.Property(answer => answer.OptionBSnapshot).HasMaxLength(220);
-            entity.Property(answer => answer.OptionCSnapshot).HasMaxLength(220);
-            entity.Property(answer => answer.OptionDSnapshot).HasMaxLength(220);
-            entity.Property(answer => answer.CorrectOptionSnapshot).HasMaxLength(1);
-            entity.Property(answer => answer.FeedbackTextSnapshot).HasMaxLength(500);
-            entity.HasIndex(answer => new { answer.ExamAttemptId, answer.ExamQuestionId }).IsUnique();
+            entity.HasIndex(answer => new { answer.AssessmentAttemptId, answer.AssessmentQuestionId })
+                .IsUnique()
+                .HasDatabaseName("IX_ExamAnswers_ExamAttemptId_ExamQuestionId");
+            entity.HasIndex(answer => answer.AssessmentQuestionId)
+                .HasDatabaseName("IX_ExamAnswers_ExamQuestionId");
 
-            entity.HasOne(answer => answer.ExamAttempt)
+            entity.HasOne(answer => answer.AssessmentAttempt)
                 .WithMany(attempt => attempt.Answers)
-                .HasForeignKey(answer => answer.ExamAttemptId)
+                .HasForeignKey(answer => answer.AssessmentAttemptId)
                 .OnDelete(DeleteBehavior.Cascade);
 
-            entity.HasOne(answer => answer.ExamQuestion)
+            entity.HasOne(answer => answer.AssessmentQuestion)
                 .WithMany(question => question.Answers)
-                .HasForeignKey(answer => answer.ExamQuestionId)
+                .HasForeignKey(answer => answer.AssessmentQuestionId)
                 .OnDelete(DeleteBehavior.SetNull);
         });
 
         modelBuilder.Entity<RetakeGrant>(entity =>
         {
+            entity.ToTable("RetakeGrants");
             entity.HasKey(grant => grant.Id);
-            entity.HasIndex(grant => new { grant.CourseExamId, grant.UserAccountId }).IsUnique();
+            entity.Property(grant => grant.CourseAssessmentId).HasColumnName("CourseExamId");
+            entity.HasIndex(grant => new { grant.CourseAssessmentId, grant.UserAccountId })
+                .IsUnique()
+                .HasDatabaseName("IX_RetakeGrants_CourseExamId_UserAccountId");
 
-            entity.HasOne(grant => grant.CourseExam)
+            entity.HasOne(grant => grant.CourseAssessment)
                 .WithMany()
-                .HasForeignKey(grant => grant.CourseExamId)
+                .HasForeignKey(grant => grant.CourseAssessmentId)
                 .OnDelete(DeleteBehavior.Cascade);
 
             entity.HasOne(grant => grant.UserAccount)
@@ -558,52 +584,67 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
                 .OnDelete(DeleteBehavior.Restrict);
         });
 
-        modelBuilder.Entity<CourseUnitExamDefinition>(entity =>
+        modelBuilder.Entity<CourseCheckpointDefinition>(entity =>
         {
+            entity.ToTable("CourseUnitExamDefinitions");
             entity.HasKey(definition => definition.Id);
+            entity.Property(definition => definition.ModuleId).HasColumnName("UnitId");
             entity.Property(definition => definition.Key).HasMaxLength(80).IsRequired();
             entity.Property(definition => definition.Title).HasMaxLength(160).IsRequired();
             entity.Property(definition => definition.Prompt).HasMaxLength(500).IsRequired();
             entity.Property(definition => definition.Description).HasMaxLength(500);
-            entity.HasIndex(definition => new { definition.CourseId, definition.Key }).IsUnique();
+            entity.HasIndex(definition => new { definition.CourseId, definition.Key })
+                .IsUnique()
+                .HasDatabaseName("IX_CourseUnitExamDefinitions_CourseId_Key");
+            entity.HasIndex(definition => definition.ModuleId)
+                .HasDatabaseName("IX_CourseUnitExamDefinitions_UnitId");
 
             entity.HasOne(definition => definition.Course)
                 .WithMany()
                 .HasForeignKey(definition => definition.CourseId)
                 .OnDelete(DeleteBehavior.Cascade);
 
-            entity.HasOne(definition => definition.Unit)
+            entity.HasOne(definition => definition.Module)
                 .WithMany()
-                .HasForeignKey(definition => definition.UnitId)
+                .HasForeignKey(definition => definition.ModuleId)
                 .OnDelete(DeleteBehavior.SetNull);
         });
 
-        modelBuilder.Entity<CourseUnitExamOption>(entity =>
+        modelBuilder.Entity<CourseCheckpointOption>(entity =>
         {
+            entity.ToTable("CourseUnitExamOptions");
             entity.HasKey(option => option.Id);
+            entity.Property(option => option.CourseCheckpointDefinitionId).HasColumnName("CourseUnitExamDefinitionId");
             entity.Property(option => option.Key).HasMaxLength(80).IsRequired();
             entity.Property(option => option.Label).HasMaxLength(220).IsRequired();
-            entity.HasIndex(option => new { option.CourseUnitExamDefinitionId, option.OrderIndex });
+            entity.HasIndex(option => new { option.CourseCheckpointDefinitionId, option.OrderIndex })
+                .HasDatabaseName("IX_CourseUnitExamOptions_CourseUnitExamDefinitionId_OrderIndex");
 
-            entity.HasOne(option => option.CourseUnitExamDefinition)
+            entity.HasOne(option => option.CourseCheckpointDefinition)
                 .WithMany(definition => definition.Options)
-                .HasForeignKey(option => option.CourseUnitExamDefinitionId)
+                .HasForeignKey(option => option.CourseCheckpointDefinitionId)
                 .OnDelete(DeleteBehavior.Cascade);
         });
 
-        modelBuilder.Entity<UnitExamProgress>(entity =>
+        modelBuilder.Entity<ModuleCheckpointProgress>(entity =>
         {
+            entity.ToTable("UnitExamProgresses");
             entity.HasKey(progress => progress.Id);
-            entity.Property(progress => progress.UnitExamKey).HasMaxLength(80).IsRequired();
-            entity.HasIndex(progress => new { progress.UserAccountId, progress.CourseId, progress.UnitExamKey }).IsUnique();
+            entity.Property(progress => progress.CheckpointKey).HasColumnName("UnitExamKey");
+            entity.Property(progress => progress.CheckpointKey).HasMaxLength(80).IsRequired();
+            entity.HasIndex(progress => new { progress.UserAccountId, progress.CourseId, progress.CheckpointKey })
+                .IsUnique()
+                .HasDatabaseName("IX_UnitExamProgresses_UserAccountId_CourseId_UnitExamKey");
+            entity.HasIndex(progress => progress.CourseId)
+                .HasDatabaseName("IX_UnitExamProgresses_CourseId");
 
             entity.HasOne(progress => progress.UserAccount)
-                .WithMany(user => user.UnitExamProgresses)
+                .WithMany(user => user.ModuleCheckpointProgresses)
                 .HasForeignKey(progress => progress.UserAccountId)
                 .OnDelete(DeleteBehavior.Cascade);
 
             entity.HasOne(progress => progress.Course)
-                .WithMany(course => course.UnitExamProgresses)
+                .WithMany(course => course.ModuleCheckpointProgresses)
                 .HasForeignKey(progress => progress.CourseId)
                 .OnDelete(DeleteBehavior.Cascade);
         });

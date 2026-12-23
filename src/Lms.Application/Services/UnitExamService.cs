@@ -4,25 +4,25 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Lms.Application.Services;
 
-public interface IUnitExamService
+public interface IModuleCheckpointService
 {
-    Task<List<UnitExamDefinition>> GetUnitExamDefinitionsAsync(Guid courseId);
-    Task<HashSet<string>> GetPassedUnitExamKeysAsync(Guid userId, Guid courseId);
-    Task<UnitExamSubmitResult> SubmitUnitExamAsync(Guid userId, Guid courseId, string unitExamKey, IReadOnlyCollection<string> selectedOptionKeys);
+    Task<List<ModuleCheckpointDefinition>> GetCheckpointDefinitionsAsync(Guid courseId);
+    Task<HashSet<string>> GetPassedCheckpointKeysAsync(Guid userId, Guid courseId);
+    Task<ModuleCheckpointSubmitResult> SubmitCheckpointAsync(Guid userId, Guid courseId, string checkpointKey, IReadOnlyCollection<string> selectedOptionKeys);
 }
 
-public sealed record UnitExamOption(string Key, string Label, bool IsCorrect);
-public sealed record UnitExamDefinition(
+public sealed record ModuleCheckpointOption(string Key, string Label, bool IsCorrect);
+public sealed record ModuleCheckpointDefinition(
     string Key,
     string Title,
     string Prompt,
     string Description,
-    Guid? UnitId,
+    Guid? ModuleId,
     bool IsFinal,
-    List<UnitExamOption> Options);
-public sealed record UnitExamSubmitResult(bool IsPassed, string Message, HashSet<string> CorrectOptionKeys);
+    List<ModuleCheckpointOption> Options);
+public sealed record ModuleCheckpointSubmitResult(bool IsPassed, string Message, HashSet<string> CorrectOptionKeys);
 
-public sealed class UnitExamService : IUnitExamService
+public sealed class ModuleCheckpointService : IModuleCheckpointService
 {
     private static readonly string[] GenericDistractors =
     [
@@ -34,71 +34,71 @@ public sealed class UnitExamService : IUnitExamService
 
     private readonly ApplicationDbContext _dbContext;
 
-    public UnitExamService(ApplicationDbContext dbContext)
+    public ModuleCheckpointService(ApplicationDbContext dbContext)
     {
         _dbContext = dbContext;
     }
 
-    public async Task<List<UnitExamDefinition>> GetUnitExamDefinitionsAsync(Guid courseId)
+    public async Task<List<ModuleCheckpointDefinition>> GetCheckpointDefinitionsAsync(Guid courseId)
     {
-        var importedDefinitions = await _dbContext.CourseUnitExamDefinitions
+        var importedDefinitions = await _dbContext.CourseCheckpointDefinitions
             .AsNoTracking()
             .Include(definition => definition.Options)
             .Where(definition => definition.CourseId == courseId)
-            .OrderBy(definition => definition.UnitId == null ? 1 : 0)
+            .OrderBy(definition => definition.ModuleId == null ? 1 : 0)
             .ThenBy(definition => definition.Title)
             .ToListAsync();
 
         if (importedDefinitions.Count > 0)
         {
             return importedDefinitions
-                .Select(definition => new UnitExamDefinition(
+                .Select(definition => new ModuleCheckpointDefinition(
                     definition.Key,
                     definition.Title,
                     definition.Prompt,
                     definition.Description,
-                    definition.UnitId,
+                    definition.ModuleId,
                     definition.IsFinal,
                     definition.Options
                         .OrderBy(option => option.OrderIndex)
-                        .Select(option => new UnitExamOption(option.Key, option.Label, option.IsCorrect))
+                        .Select(option => new ModuleCheckpointOption(option.Key, option.Label, option.IsCorrect))
                         .ToList()))
                 .ToList();
         }
 
-        var units = await _dbContext.Units
+        var modules = await _dbContext.Modules
             .AsNoTracking()
-            .Include(unit => unit.Lessons)
-            .Where(unit => unit.CourseId == courseId)
-            .OrderBy(unit => unit.OrderIndex)
+            .Include(module => module.Lessons)
+            .Where(module => module.CourseId == courseId)
+            .OrderBy(module => module.OrderIndex)
             .ToListAsync();
 
-        var trackedUnits = units
-            .Where(unit => !IsIntroUnit(unit, units))
+        var trackedModules = modules
+            .Where(module => !IsIntroModule(module, modules))
             .ToList();
 
-        var definitions = new List<UnitExamDefinition>();
+        var definitions = new List<ModuleCheckpointDefinition>();
 
-        foreach (var unit in trackedUnits)
+        foreach (var module in trackedModules)
         {
-            var options = BuildUnitExamOptions(unit, trackedUnits);
-            definitions.Add(new UnitExamDefinition(
-                BuildUnitExamKey(unit.Id),
-                "Unit Exam",
-                $"Select all lessons that belong to '{unit.Title}'.",
+            var options = BuildModuleCheckpointOptions(module, trackedModules);
+            definitions.Add(new ModuleCheckpointDefinition(
+                BuildModuleCheckpointKey(module.Id),
+                "Module checkpoint",
+                $"Select all lessons that belong to '{module.Title}'.",
                 "Choose every correct answer. You must match the full set to continue.",
-                unit.Id,
+                module.Id,
                 false,
                 options));
         }
 
-        if (trackedUnits.Count > 0)
+        if (trackedModules.Count > 0)
         {
-            var finalOptions = BuildFinalUnitExamOptions(trackedUnits);
-            definitions.Add(new UnitExamDefinition(
-                FinalUnitExamKey,
-                "Unit Exam",
-                "Select all units that are part of this course.",
+            var finalOptions = BuildFinalModuleCheckpointOptions(trackedModules);
+            definitions.Add(new ModuleCheckpointDefinition(
+                FinalModuleCheckpointKey,
+                "Module checkpoint",
+                "Select all modules that are part of this course.",
                 "Choose every correct answer.",
                 null,
                 true,
@@ -108,30 +108,30 @@ public sealed class UnitExamService : IUnitExamService
         return definitions;
     }
 
-    public async Task<HashSet<string>> GetPassedUnitExamKeysAsync(Guid userId, Guid courseId)
+    public async Task<HashSet<string>> GetPassedCheckpointKeysAsync(Guid userId, Guid courseId)
     {
-        var keys = await _dbContext.UnitExamProgresses
+        var keys = await _dbContext.ModuleCheckpointProgresses
             .AsNoTracking()
             .Where(progress => progress.UserAccountId == userId && progress.CourseId == courseId && progress.Passed)
-            .Select(progress => progress.UnitExamKey)
+            .Select(progress => progress.CheckpointKey)
             .ToListAsync();
 
         return keys.ToHashSet(StringComparer.OrdinalIgnoreCase);
     }
 
-    public async Task<UnitExamSubmitResult> SubmitUnitExamAsync(Guid userId, Guid courseId, string unitExamKey, IReadOnlyCollection<string> selectedOptionKeys)
+    public async Task<ModuleCheckpointSubmitResult> SubmitCheckpointAsync(Guid userId, Guid courseId, string checkpointKey, IReadOnlyCollection<string> selectedOptionKeys)
     {
         await using var transaction = await _dbContext.Database.BeginTransactionAsync();
-        if (string.IsNullOrWhiteSpace(unitExamKey))
+        if (string.IsNullOrWhiteSpace(checkpointKey))
         {
-            return new UnitExamSubmitResult(false, "Unit Exam is invalid.", new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+            return new ModuleCheckpointSubmitResult(false, "Module checkpoint is invalid.", new HashSet<string>(StringComparer.OrdinalIgnoreCase));
         }
 
-        var definitions = await GetUnitExamDefinitionsAsync(courseId);
-        var definition = definitions.FirstOrDefault(item => string.Equals(item.Key, unitExamKey, StringComparison.OrdinalIgnoreCase));
+        var definitions = await GetCheckpointDefinitionsAsync(courseId);
+        var definition = definitions.FirstOrDefault(item => string.Equals(item.Key, checkpointKey, StringComparison.OrdinalIgnoreCase));
         if (definition is null)
         {
-            return new UnitExamSubmitResult(false, "Unit Exam was not found.", new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+            return new ModuleCheckpointSubmitResult(false, "Module checkpoint was not found.", new HashSet<string>(StringComparer.OrdinalIgnoreCase));
         }
 
         var normalizedSelected = selectedOptionKeys
@@ -147,23 +147,23 @@ public sealed class UnitExamService : IUnitExamService
         var isPassed = normalizedSelected.SetEquals(correct);
         if (!isPassed)
         {
-            return new UnitExamSubmitResult(false, "Not passed yet. Review the retake hint and try again.", correct);
+            return new ModuleCheckpointSubmitResult(false, "Not passed yet. Review the retake hint and try again.", correct);
         }
 
-        var progress = await _dbContext.UnitExamProgresses
-            .FirstOrDefaultAsync(item => item.UserAccountId == userId && item.CourseId == courseId && item.UnitExamKey == unitExamKey);
+        var progress = await _dbContext.ModuleCheckpointProgresses
+            .FirstOrDefaultAsync(item => item.UserAccountId == userId && item.CourseId == courseId && item.CheckpointKey == checkpointKey);
 
         if (progress is null)
         {
-            progress = new UnitExamProgress
+            progress = new ModuleCheckpointProgress
             {
                 UserAccountId = userId,
                 CourseId = courseId,
-                UnitExamKey = unitExamKey,
+                CheckpointKey = checkpointKey,
                 Passed = true,
                 PassedAt = DateTime.UtcNow
             };
-            _dbContext.UnitExamProgresses.Add(progress);
+            _dbContext.ModuleCheckpointProgresses.Add(progress);
         }
         else
         {
@@ -174,21 +174,21 @@ public sealed class UnitExamService : IUnitExamService
 
         await _dbContext.SaveChangesAsync();
         await transaction.CommitAsync();
-        return new UnitExamSubmitResult(true, "Pass. Unit Exam requirements are satisfied.", correct);
+        return new ModuleCheckpointSubmitResult(true, "Pass. Module checkpoint requirements are satisfied.", correct);
     }
 
-    public static string BuildUnitExamKey(Guid unitId)
+    public static string BuildModuleCheckpointKey(Guid moduleId)
     {
-        return $"unit:{unitId:D}";
+        return $"unit:{moduleId:D}";
     }
 
-    public const string FinalUnitExamKey = "course:final";
+    public const string FinalModuleCheckpointKey = "course:final";
 
-    private static List<UnitExamOption> BuildUnitExamOptions(Unit unit, List<Unit> trackedUnits)
+    private static List<ModuleCheckpointOption> BuildModuleCheckpointOptions(Module module, List<Module> trackedModules)
     {
-        var options = new List<UnitExamOption>();
+        var options = new List<ModuleCheckpointOption>();
 
-        var unitLessonTitles = unit.Lessons
+        var moduleLessonTitles = module.Lessons
             .OrderBy(lesson => lesson.OrderIndex)
             .Select(lesson => lesson.Title)
             .Where(title => !string.IsNullOrWhiteSpace(title))
@@ -196,24 +196,24 @@ public sealed class UnitExamService : IUnitExamService
             .Take(2)
             .ToList();
 
-        if (unitLessonTitles.Count == 1)
+        if (moduleLessonTitles.Count == 1)
         {
-            unitLessonTitles.Add($"{unit.Title} quick recap");
+            moduleLessonTitles.Add($"{module.Title} quick recap");
         }
 
-        if (unitLessonTitles.Count == 0)
+        if (moduleLessonTitles.Count == 0)
         {
-            unitLessonTitles.Add(unit.Title);
-            unitLessonTitles.Add($"{unit.Title} key controls");
+            moduleLessonTitles.Add(module.Title);
+            moduleLessonTitles.Add($"{module.Title} key controls");
         }
 
-        foreach (var lessonTitle in unitLessonTitles.Take(2))
+        foreach (var lessonTitle in moduleLessonTitles.Take(2))
         {
-            options.Add(new UnitExamOption(ToOptionKey(lessonTitle, true, options.Count), lessonTitle, true));
+            options.Add(new ModuleCheckpointOption(ToOptionKey(lessonTitle, true, options.Count), lessonTitle, true));
         }
 
-        var distractors = trackedUnits
-            .Where(other => other.Id != unit.Id)
+        var distractors = trackedModules
+            .Where(other => other.Id != module.Id)
             .SelectMany(other => other.Lessons.OrderBy(lesson => lesson.OrderIndex).Select(lesson => lesson.Title))
             .Where(title => !string.IsNullOrWhiteSpace(title))
             .Distinct(StringComparer.OrdinalIgnoreCase)
@@ -222,7 +222,7 @@ public sealed class UnitExamService : IUnitExamService
 
         foreach (var distractor in distractors)
         {
-            options.Add(new UnitExamOption(ToOptionKey(distractor, false, options.Count), distractor, false));
+            options.Add(new ModuleCheckpointOption(ToOptionKey(distractor, false, options.Count), distractor, false));
         }
 
         foreach (var fallback in GenericDistractors)
@@ -232,37 +232,37 @@ public sealed class UnitExamService : IUnitExamService
                 break;
             }
 
-            options.Add(new UnitExamOption(ToOptionKey(fallback, false, options.Count), fallback, false));
+            options.Add(new ModuleCheckpointOption(ToOptionKey(fallback, false, options.Count), fallback, false));
         }
 
         return options.Take(4).ToList();
     }
 
-    private static List<UnitExamOption> BuildFinalUnitExamOptions(List<Unit> trackedUnits)
+    private static List<ModuleCheckpointOption> BuildFinalModuleCheckpointOptions(List<Module> trackedModules)
     {
-        var options = new List<UnitExamOption>();
+        var options = new List<ModuleCheckpointOption>();
 
-        var correctUnits = trackedUnits
-            .Select(unit => unit.Title)
+        var correctModules = trackedModules
+            .Select(module => module.Title)
             .Where(title => !string.IsNullOrWhiteSpace(title))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .Take(2)
             .ToList();
 
-        if (correctUnits.Count == 1)
+        if (correctModules.Count == 1)
         {
-            correctUnits.Add($"{correctUnits[0]} (Advanced)");
+            correctModules.Add($"{correctModules[0]} (Advanced)");
         }
 
-        foreach (var unitTitle in correctUnits)
+        foreach (var moduleTitle in correctModules)
         {
-            options.Add(new UnitExamOption(ToOptionKey(unitTitle, true, options.Count), unitTitle, true));
+            options.Add(new ModuleCheckpointOption(ToOptionKey(moduleTitle, true, options.Count), moduleTitle, true));
         }
 
         var distractors = GenericDistractors.Take(2).ToList();
         foreach (var distractor in distractors)
         {
-            options.Add(new UnitExamOption(ToOptionKey(distractor, false, options.Count), distractor, false));
+            options.Add(new ModuleCheckpointOption(ToOptionKey(distractor, false, options.Count), distractor, false));
         }
 
         return options.Take(4).ToList();
@@ -280,23 +280,23 @@ public sealed class UnitExamService : IUnitExamService
         return $"{prefix}-{cleaned.ToLowerInvariant()}-{index}";
     }
 
-    private static bool IsIntroUnit(Unit unit, IReadOnlyList<Unit> orderedUnits)
+    private static bool IsIntroModule(Module module, IReadOnlyList<Module> orderedModules)
     {
-        if (string.Equals(unit.Title, "Getting Started", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(module.Title, "Getting Started", StringComparison.OrdinalIgnoreCase))
         {
             return true;
         }
 
-        var firstUnit = orderedUnits
+        var firstModule = orderedModules
             .OrderBy(existing => existing.OrderIndex)
             .FirstOrDefault();
 
-        if (firstUnit is null || firstUnit.Id != unit.Id)
+        if (firstModule is null || firstModule.Id != module.Id)
         {
             return false;
         }
 
-        var firstLesson = firstUnit.Lessons
+        var firstLesson = firstModule.Lessons
             .OrderBy(lesson => lesson.OrderIndex)
             .FirstOrDefault();
 

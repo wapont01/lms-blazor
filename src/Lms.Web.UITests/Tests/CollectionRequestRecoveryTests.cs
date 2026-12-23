@@ -128,6 +128,24 @@ public sealed class CollectionRequestRecoveryTests
     }
 
     [Fact]
+    public async Task ScheduledRecoveryHonorsAStateSpecificMaximumWait()
+    {
+        var waits = new List<TimeSpan>();
+        var recovery = new CollectionRequestRecovery(_ => { }, TimeProvider.System, (wait, _) =>
+        {
+            waits.Add(wait);
+            return Task.CompletedTask;
+        }, TimeSpan.FromMinutes(3));
+        var error = new HttpRequestException("Connection reset");
+        for (var attempt = 0; attempt < 15; attempt++)
+            Assert.True(await recovery.WaitToRetryAsync(error, default));
+
+        Assert.All(waits.Where(wait => wait >= TimeSpan.FromMinutes(2)),
+            wait => Assert.InRange(wait, TimeSpan.FromMinutes(2), TimeSpan.FromMinutes(3)));
+        Assert.Equal(TimeSpan.FromMinutes(3), waits.Last());
+    }
+
+    [Fact]
     public async Task SourceRetryAfterOverridesBackoffButLongPausesStopImmediateRetries()
     {
         var waits = new List<TimeSpan>();
@@ -206,6 +224,32 @@ public sealed class CollectionRequestRecoveryTests
         Assert.False(await noRetry.WaitToRetryAsync(
             new HttpRequestException("Forbidden", null, HttpStatusCode.Forbidden), default));
         Assert.False(await noRetry.WaitToRetryAsync(new IOException("Disk full"), default));
+    }
+
+    [Fact]
+    public async Task ScheduledRecoveryHonorsProviderSpecificMaximumWait()
+    {
+        var waits = new List<TimeSpan>();
+        var recovery = new CollectionRequestRecovery(_ => { }, TimeProvider.System,
+            (wait, _) =>
+            {
+                waits.Add(wait);
+                return Task.CompletedTask;
+            },
+            TimeSpan.FromMinutes(2));
+        var timeout = new TimeoutException("Read timed out");
+
+        await recovery.WaitToRetryAsync(timeout, default);
+        await recovery.WaitToRetryAsync(timeout, default);
+        await recovery.WaitToRetryAsync(timeout, default);
+        await recovery.WaitToRetryAsync(timeout, default);
+        await recovery.WaitToRetryAsync(timeout, default);
+        await recovery.WaitToRetryAsync(timeout, default);
+        await recovery.WaitToRetryAsync(timeout, default);
+        await recovery.WaitToRetryAsync(timeout, default);
+
+        Assert.Contains(TimeSpan.FromMinutes(2), waits);
+        Assert.DoesNotContain(waits, wait => wait > TimeSpan.FromMinutes(2));
     }
 
     [Fact]

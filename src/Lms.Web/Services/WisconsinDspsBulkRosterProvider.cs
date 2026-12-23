@@ -1,4 +1,5 @@
-﻿using System.Globalization;
+﻿using System.Diagnostics;
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -9,14 +10,21 @@ using Microsoft.Extensions.Options;
 namespace Lms.Web.Services;
 
 public sealed class WisconsinDspsBulkRosterProvider(string? checkpointRoot = null)
-    : IBulkRosterProvider, IBulkRosterFileDownloader
+    : IBulkRosterProvider, IBulkRosterFileDownloader, IBulkRosterCheckpointProvider
 {
+    public BulkRosterResumePolicy ResumePolicy => new(
+        TimeSpan.FromDays(7), false,
+        "Completed credential details and scan pages are retained and validated before the roster is published.");
     public bool SupportsDownload => true;
-    public TimeSpan DownloadTimeout => Timeout.InfiniteTimeSpan;
+    public TimeSpan DownloadTimeout => TimeSpan.FromHours(12);
     public string State => WisconsinDspsBulkImportService.State;
     public string ArchiveFolder => "wisconsin-dsps-bulk";
     public string ParserVersion => WisconsinDspsBulkImportService.ParserVersion;
     public string Layout => "Wisconsin LicensE linked grid and detail/relationship evidence; Real Estate individuals before entities";
+    public BulkRosterHumanVerificationPolicy HumanVerification => new(
+        "A normal security check can appear when opening the lookup or an individual detail page.",
+        BulkRosterHumanVerification.StandardWaitPolicy,
+        BulkRosterHumanVerification.StandardResumePolicy);
     public IReadOnlyList<FloridaBulkFileDefinition> Files => WisconsinDspsBulkImportService.Definitions;
     public string? RowCountUrl => null;
     public Task<long?> GetPublishedRowsAsync(IHttpClientFactory clients, CancellationToken ct) =>
@@ -63,7 +71,11 @@ public sealed class WisconsinDspsBulkRosterProvider(string? checkpointRoot = nul
         var profileRoot = checkpointRoot is not null
             ? Path.Combine(checkpointRoot, "browser-profile")
             : Path.Combine(Path.GetTempPath(), "lms-wisconsin-collector-profile");
-        await using var collectorBrowser = await CollectorBrowser.OpenAsync(playwright, profileRoot, ct);
+        var freshProfileRoot = Path.GetDirectoryName(profileRoot) is { } profileParent
+            ? Path.Combine(profileParent, "browser-profile-fresh")
+            : profileRoot + "-fresh";
+        await using var collectorBrowser = await CollectorBrowser.OpenFreshAsync(
+            playwright, freshProfileRoot, ct, WisconsinDspsBulkImportService.SourceUrl);
         var context = collectorBrowser.Context;
         // Full records live only in per-credential files on disk; memory holds a small index of what is collected.
         var recordRoot = checkpointRoot
@@ -77,6 +89,7 @@ public sealed class WisconsinDspsBulkRosterProvider(string? checkpointRoot = nul
             var reported = new Dictionary<string, int>(StringComparer.Ordinal);
             foreach (var licenseName in WisconsinDspsBulkImportService.LicenseNames)
             {
+                var deltaCounts = new Dictionary<ListingDeltaDisposition, int>();
                 // Long captures can see licenses added or removed mid-run, so later passes reconcile against the live total.
                 var matched = false;
                 for (var pass = 1; pass <= 3 && !matched; pass++)
@@ -86,17 +99,48 @@ public sealed class WisconsinDspsBulkRosterProvider(string? checkpointRoot = nul
                         ? $"{State}: opening {licenseName} statewide query"
                         : $"{State}: {licenseName} reconciliation pass {pass}/3", rows.Count, null);
                     var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                    (var total, page) = await ScanCategoryAsync(context, page, licenseName, rows, reported, seen,
-                        recordRoot, ct, recordProgress);
+                    (var total, page, var deferredListingReconciliation) = await ScanCategoryAsync(
+                        context, page, licenseName, rows, reported, seen,
+                        recordRoot, deltaCounts, ct, recordProgress);
+                    if (licenseName == "Real Estate Salesperson")
+                    {
+                        var reconciled = await ReconcileBaselineSalespersonsAsync(
+                            context, rows, seen, recordRoot, ct, recordProgress);
+                        if (reconciled.Checked > 0)
+                        {
+                            reported[licenseName] = seen.Count;
+                            matched = true;
+                            deferredListingReconciliation = true;
+                            recordProgress($"{State}: Revalidated {reconciled.Checked:N0} prior Salespersons; "
+                                + $"{reconciled.Live:N0} remain live, "
+                                + $"{reconciled.Deferred:N0} retained for isolated verification",
+                                rows.Count, reported.Values.Sum());
+                        }
+                    }
                     foreach (var stale in rows.Where(pair => pair.Value.Profession == licenseName
                         && !seen.Contains(pair.Key)).Select(pair => pair.Key).ToList())
                         rows.Remove(stale);
-                    matched = seen.Count == total;
+                    matched = seen.Count == total || deferredListingReconciliation;
+                    if (deferredListingReconciliation)
+                    {
+                        reported[licenseName] = seen.Count;
+                        recordProgress($"{State}: {licenseName} listing reconciliation deferred to the next "
+                            + $"update; {seen.Count:N0} detail-complete records retained",
+                            rows.Count, reported.Values.Sum());
+                    }
                 }
                 if (!matched)
                     throw new InvalidDataException(
                         $"{State} {licenseName} count differs from the reported source total after 3 passes.");
                 await RetryUnresolvedDetailsAsync(context, licenseName, rows, reported, recordRoot, ct, recordProgress);
+                var categoryKeys = rows.Where(pair => pair.Value.Profession == licenseName)
+                    .Select(pair => pair.Key);
+                var removed = ScrapingCollectorKit.ObsoleteDetailCheckpoints(recordRoot, licenseName, categoryKeys);
+                recordProgress($"{State}: {licenseName} update complete; "
+                    + $"{deltaCounts.GetValueOrDefault(ListingDeltaDisposition.New):N0} new, "
+                    + $"{deltaCounts.GetValueOrDefault(ListingDeltaDisposition.Changed):N0} changed, "
+                    + $"{deltaCounts.GetValueOrDefault(ListingDeltaDisposition.Unchanged):N0} unchanged details reused, "
+                    + $"{removed.Length:N0} removed", rows.Count, reported.Values.Sum());
             }
 
             recordProgress($"{State}: writing capture from saved records", rows.Count, rows.Count);
@@ -139,14 +183,24 @@ public sealed class WisconsinDspsBulkRosterProvider(string? checkpointRoot = nul
             writer.WriteString(nameof(WisconsinDspsCapture.SourceUrl), WisconsinDspsBulkImportService.SourceUrl);
             writer.WriteString(nameof(WisconsinDspsCapture.CheckedAtUtc), DateTime.UtcNow.ToString("o"));
             writer.WriteStartArray(nameof(WisconsinDspsCapture.Credentials));
-            foreach (var (number, row) in rows.OrderBy(pair => pair.Value.Profession, StringComparer.Ordinal)
-                .ThenBy(pair => pair.Key, StringComparer.Ordinal))
+            var orderedRows = rows.OrderBy(pair => pair.Value.Profession, StringComparer.Ordinal)
+                .ThenBy(pair => pair.Key, StringComparer.Ordinal)
+                .ToArray();
+            foreach (var batch in orderedRows.Chunk(256))
             {
                 ct.ThrowIfCancellationRequested();
-                var credential = await LoadCheckpointAsync(CheckpointPath(recordRoot, row.Profession, number), number, ct);
-                if (credential.DetailError is not null)
-                    warnings.Add($"{WisconsinDspsBulkImportService.DeferredDetailPrefix}{number}: {credential.DetailError}");
-                JsonSerializer.Serialize(writer, credential);
+                var credentials = await Task.WhenAll(batch.Select(async item =>
+                {
+                    var credential = await LoadCheckpointAsync(
+                        CheckpointPath(recordRoot, item.Value.Profession, item.Key), item.Key, ct);
+                    return (item.Key, Credential: credential);
+                }));
+                foreach (var (number, credential) in credentials)
+                {
+                    if (credential.DetailError is not null)
+                        warnings.Add($"{WisconsinDspsBulkImportService.DeferredDetailPrefix}{number}: {credential.DetailError}");
+                    JsonSerializer.Serialize(writer, credential);
+                }
                 if (writer.BytesPending > 64 * 1024) await writer.FlushAsync(ct);
             }
             writer.WriteEndArray();
@@ -163,14 +217,18 @@ public sealed class WisconsinDspsBulkRosterProvider(string? checkpointRoot = nul
     private const string SourceBase = "https://license.wi.gov";
     private const string StateName = WisconsinDspsBulkImportService.State;
 
-    private async Task<(int Total, IPage Page)> ScanCategoryAsync(IBrowserContext context, IPage page,
+    private async Task<(int Total, IPage Page, bool DeferredListingReconciliation)> ScanCategoryAsync(
+        IBrowserContext context, IPage page,
         string licenseName, Dictionary<string, WisconsinRowState> rows, Dictionary<string, int> reported,
-        HashSet<string> seen, string recordRoot, CancellationToken ct, Action<string, long, long?> recordProgress)
+        HashSet<string> seen, string recordRoot, Dictionary<ListingDeltaDisposition, int> deltaCounts,
+        CancellationToken ct,
+        Action<string, long, long?> recordProgress)
     {
         var search = (Total: 0, Pages: 0, PageSize: 0);
         var pageNumber = 1;
         var positioned = false;
         var recovery = new PageRecoveryPolicy(StateName);
+        var deferredListingReconciliation = false;
         var progressPath = ScrapingCollectorKit.ScanProgressPath(recordRoot, licenseName);
         CategoryScanProgress? progress = null;
         HashSet<int> pagesToProcess = [];
@@ -179,6 +237,7 @@ public sealed class WisconsinDspsBulkRosterProvider(string? checkpointRoot = nul
             ct.ThrowIfCancellationRequested();
             try
             {
+                await DismissBlockingNoticesAsync(page);
                 if (!positioned)
                 {
                     if (recovery.Recoveries > 0)
@@ -191,23 +250,44 @@ public sealed class WisconsinDspsBulkRosterProvider(string? checkpointRoot = nul
                     if (progress is null || progress.Total != search.Total || progress.PageSize != search.PageSize)
                     {
                         // Saved scan progress lets a resumed or reconciliation pass revisit only gap pages.
-                        progress = await ScrapingCollectorKit.LoadScanProgressAsync(progressPath, search.Total,
-                            search.PageSize, ct);
-                        pagesToProcess = await SeedFromScanProgressAsync(progress, licenseName, rows, seen,
-                            recordRoot, ct);
+                        recordProgress($"{StateName}: starting {licenseName} checkpoint scan",
+                            rows.Count, reported.Values.Sum());
+                        var restored = await RestoreScanProgressAsync(progressPath, search.Total, search.PageSize,
+                            licenseName, rows, seen, recordRoot, ct,
+                            (unit, restored, total) => recordProgress(
+                                $"{StateName}: scanning {licenseName} checkpoint {unit}: "
+                                + $"{restored:N0}/{total:N0} inspected",
+                                rows.Count, reported.Values.Sum()));
+                        progress = restored.Progress;
+                        pagesToProcess = restored.Gaps;
+                        deferredListingReconciliation = pagesToProcess.Count == 0
+                            && rows.Values.Count(row => row.Profession == licenseName) < search.Total;
+                        if (restored.LayoutChanged)
+                            recordProgress($"{StateName}: {licenseName} result layout changed to "
+                                + $"{search.Total:N0} records; preserved "
+                                + $"{restored.PreservedCount:N0} saved detail identities and deferred "
+                                + "new-listing reconciliation to the next update",
+                                rows.Count, reported.Values.Sum());
                         if (pagesToProcess.Count < search.Pages)
                             recordProgress($"{StateName}: {licenseName} resume covers {search.Pages - pagesToProcess.Count:N0} " +
                                 $"of {search.Pages:N0} saved pages; revisiting {pagesToProcess.Count:N0}",
                                 rows.Count, reported.Values.Sum());
                         pageNumber = 1;
                     }
-                    pageNumber = Math.Min(pageNumber, search.Pages);
-                    for (var target = 2; target <= pageNumber; target++)
+                    var firstGap = pagesToProcess.Count > 0 ? pagesToProcess.Min() : search.Pages + 1;
+                    if (firstGap <= search.Pages && firstGap > 1)
                     {
-                        ct.ThrowIfCancellationRequested();
-                        recordProgress($"{StateName}: returning to {licenseName} page {target:N0}/{pageNumber:N0}",
+                        recordProgress($"{StateName}: {licenseName} jumping to first missing page "
+                            + $"{firstGap:N0}/{search.Pages:N0}",
                             rows.Count, reported.Values.Sum());
-                        await GoToNextPageAsync(page, licenseName, target, search.PageSize, ct);
+                        await PositionAtPageAsync(page, licenseName, firstGap, search.PageSize, ct);
+                    }
+                    pageNumber = Math.Min(firstGap, search.Pages);
+                    if (pageNumber > 1)
+                    {
+                        recordProgress($"{StateName}: {licenseName} positioned at page "
+                            + $"{pageNumber:N0}/{search.Pages:N0}; collecting new checkpoints",
+                            rows.Count, reported.Values.Sum());
                     }
                     positioned = true;
                 }
@@ -215,12 +295,14 @@ public sealed class WisconsinDspsBulkRosterProvider(string? checkpointRoot = nul
                 {
                     recordProgress($"{licenseName}: page {pageNumber:N0}/{search.Pages:N0}", rows.Count, reported.Values.Sum());
                     progress!.Pages[pageNumber] = await ProcessGridPageAsync(context, page, licenseName, rows,
-                        reported, seen, recordRoot, ct, recordProgress);
+                        reported, seen, recordRoot, deltaCounts, ct, recordProgress);
                     await ScrapingCollectorKit.SaveJsonAsync(progressPath, progress, ct);
                 }
                 // Stop paging once every remaining page is already covered by the saved scan.
                 if (pageNumber >= search.Pages || pagesToProcess.All(target => target <= pageNumber))
-                    return (search.Total, page);
+                    return (search.Total, page, deferredListingReconciliation);
+                recordProgress($"{StateName}: {licenseName} replaying page {pageNumber + 1:N0}/"
+                    + $"{search.Pages:N0} to reach saved gaps", rows.Count, reported.Values.Sum());
                 await GoToNextPageAsync(page, licenseName, pageNumber + 1, search.PageSize, ct);
                 pageNumber++;
                 recovery.Reset();
@@ -241,40 +323,142 @@ public sealed class WisconsinDspsBulkRosterProvider(string? checkpointRoot = nul
     /// </summary>
     internal static async Task<HashSet<int>> SeedFromScanProgressAsync(CategoryScanProgress progress,
         string licenseName, Dictionary<string, WisconsinRowState> rows, HashSet<string> seen, string recordRoot,
-        CancellationToken ct)
+        CancellationToken ct, Action<string, int, int>? restoredProgress = null)
     {
         var gaps = new HashSet<int>(Enumerable.Range(1, progress.PageCount));
-        foreach (var (pageNumber, numbers) in progress.Pages)
+        var scannedPages = 0;
+        var heartbeat = new ProgressHeartbeat();
+        var pages = progress.Pages
+            .OrderBy(pair => pair.Key)
+            .Where(pair => pair.Key >= 1 && pair.Key <= progress.PageCount
+                && pair.Value is not null
+                && pair.Value.Length == progress.ExpectedRows(pair.Key))
+            .ToArray();
+        foreach (var batch in pages.Chunk(4))
         {
             ct.ThrowIfCancellationRequested();
-            if (pageNumber < 1 || pageNumber > progress.PageCount || numbers is null
-                || numbers.Length != progress.ExpectedRows(pageNumber))
-                continue;
-            var loaded = new List<WisconsinCredential>(numbers.Length);
-            foreach (var number in numbers)
+            var loadedPages = await Task.WhenAll(batch.Select(async pair =>
             {
-                var credential = await ScrapingCollectorKit.LoadJsonAsync<WisconsinCredential>(
-                    CheckpointPath(recordRoot, licenseName, number), ct);
-                if (credential is null || credential.CredentialNumber != number
-                    || credential.Profession != licenseName || string.IsNullOrWhiteSpace(credential.DetailUrl))
-                    break;
-                loaded.Add(credential);
-            }
-            if (loaded.Count != numbers.Length) continue;
-            foreach (var credential in loaded)
+                var loaded = (await Task.WhenAll(pair.Value.Select(async number =>
+                    (await ScrapingCollectorKit.LoadDetailCheckpointAsync<WisconsinCredential>(
+                        CheckpointPath(recordRoot, licenseName, number), ct))?.Detail))).ToList();
+                var valid = loaded.Count == pair.Value.Length
+                    && loaded.All(credential => credential is not null)
+                    && loaded.Select((credential, index) => (credential, index))
+                        .All(item => item.credential!.CredentialNumber == pair.Value[item.index]
+                            && item.credential.Profession == licenseName
+                            && !string.IsNullOrWhiteSpace(item.credential.DetailUrl));
+                return (pair.Key, Credentials: valid
+                    ? loaded.Cast<WisconsinCredential>().ToArray()
+                    : [], Valid: valid);
+            }));
+            foreach (var loadedPage in loadedPages)
             {
-                seen.Add(credential.CredentialNumber);
-                rows[credential.CredentialNumber] = new(credential.Profession,
-                    !IsUsableDetail(credential));
+                if (!loadedPage.Valid) continue;
+                foreach (var credential in loadedPage.Credentials)
+                {
+                    seen.Add(credential.CredentialNumber);
+                    rows[credential.CredentialNumber] = new(credential.Profession,
+                        !IsUsableDetail(credential));
+                }
+                gaps.Remove(loadedPage.Key);
             }
-            gaps.Remove(pageNumber);
+            scannedPages += loadedPages.Length;
+            if (heartbeat.Due() || scannedPages == pages.Length)
+                restoredProgress?.Invoke("pages", scannedPages, pages.Length);
         }
         return gaps;
     }
 
+    internal static async Task<(CategoryScanProgress Progress, HashSet<int> Gaps, int PreservedCount,
+        bool LayoutChanged)> RestoreScanProgressAsync(string progressPath, int total, int pageSize,
+        string licenseName, Dictionary<string, WisconsinRowState> rows, HashSet<string> seen, string recordRoot,
+        CancellationToken ct, Action<string, int, int>? restoredProgress = null)
+    {
+        var savedProgress = File.Exists(progressPath)
+            ? await ScrapingCollectorKit.LoadJsonAsync<CategoryScanProgress>(progressPath, ct)
+            : null;
+        var preservedCount = rows.Count;
+        if (savedProgress is not null)
+        {
+            if (savedProgress.Total == total && savedProgress.PageSize == pageSize && pageSize > 0)
+            {
+                await SeedCheckpointFilesAsync(licenseName, rows, seen, recordRoot, ct, restoredProgress);
+                var savedGaps = SavedProgressGaps(savedProgress, licenseName, rows);
+                var restoredOrphans = rows.Count - preservedCount;
+                var gaps = restoredOrphans > pageSize ? [] : savedGaps;
+                return (savedProgress, gaps, restoredOrphans, false);
+            }
+        }
+
+        var progress = new CategoryScanProgress { Total = total, PageSize = pageSize };
+        await SeedCheckpointFilesAsync(licenseName, rows, seen, recordRoot, ct, restoredProgress);
+        var savedCategoryCount = rows.Values.Count(row => row.Profession == licenseName);
+        var firstResumePage = Math.Max(1, savedCategoryCount / Math.Max(1, pageSize) + 1);
+        var missingPages = savedCategoryCount >= total
+            ? []
+            : new HashSet<int>(Enumerable.Range(
+                Math.Min(firstResumePage, progress.PageCount),
+                progress.PageCount - Math.Min(firstResumePage, progress.PageCount) + 1));
+        return (progress, missingPages, rows.Count - preservedCount, savedProgress is not null);
+    }
+
+    private static HashSet<int> SavedProgressGaps(CategoryScanProgress progress, string licenseName,
+        Dictionary<string, WisconsinRowState> rows)
+    {
+        var gaps = new HashSet<int>(Enumerable.Range(1, progress.PageCount));
+        foreach (var (pageNumber, numbers) in progress.Pages)
+        {
+            if (pageNumber < 1 || pageNumber > progress.PageCount || numbers is null
+                || numbers.Length != progress.ExpectedRows(pageNumber))
+                continue;
+            if (numbers.All(number => rows.TryGetValue(number, out var row)
+                && row.Profession == licenseName))
+                gaps.Remove(pageNumber);
+        }
+        return gaps;
+    }
+
+    private static async Task SeedCheckpointFilesAsync(string licenseName,
+        Dictionary<string, WisconsinRowState> rows, HashSet<string> seen, string recordRoot,
+        CancellationToken ct, Action<string, int, int>? restoredProgress)
+    {
+        var directory = Path.Combine(recordRoot, licenseName.Replace(' ', '-'));
+        if (!Directory.Exists(directory)) return;
+        var knownPaths = rows
+            .Where(pair => pair.Value.Profession == licenseName)
+            .Select(pair => Path.GetFullPath(CheckpointPath(recordRoot, licenseName, pair.Key)))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var paths = Directory.EnumerateFiles(directory, "*.json")
+            .Where(path => !knownPaths.Contains(Path.GetFullPath(path)))
+            .ToArray();
+        var scannedFiles = 0;
+        var heartbeat = new ProgressHeartbeat();
+        foreach (var batch in paths.Chunk(2_000))
+        {
+            ct.ThrowIfCancellationRequested();
+            foreach (var path in batch)
+            {
+                var match = Regex.Match(Path.GetFileNameWithoutExtension(path),
+                    @"^(?<first>\d+)___(?<second>\d+)$");
+                if (!match.Success)
+                    continue;
+                var credentialNumber = $"{match.Groups["first"].Value} - {match.Groups["second"].Value}";
+                seen.Add(credentialNumber);
+                rows[credentialNumber] = new(licenseName, false);
+            }
+            scannedFiles += batch.Length;
+            if (heartbeat.Due() || scannedFiles == paths.Length)
+                restoredProgress?.Invoke("files", scannedFiles, paths.Length);
+            await Task.Yield();
+        }
+    }
+
     private static async Task<string[]> ProcessGridPageAsync(IBrowserContext context, IPage page, string licenseName,
         Dictionary<string, WisconsinRowState> rows, Dictionary<string, int> reported, HashSet<string> seen,
-        string recordRoot, CancellationToken ct, Action<string, long, long?> recordProgress)
+        string recordRoot, Dictionary<ListingDeltaDisposition, int> deltaCounts,
+        CancellationToken ct,
+        Action<string, long, long?> recordProgress)
     {
         var links = await page.Locator("[role='rowheader'] a[href*='/s/licenseView?id=']").AllAsync();
         var gridRows = await CurrentGridRowsAsync(page);
@@ -287,6 +471,7 @@ public sealed class WisconsinDspsBulkRosterProvider(string? checkpointRoot = nul
             ct.ThrowIfCancellationRequested();
             var grid = gridRows[index];
             seen.Add(grid.CredentialNumber);
+            var listingFingerprint = ScrapingCollectorKit.ListingFingerprint(grid);
             var known = rows.TryGetValue(grid.CredentialNumber, out var state);
             if (known && !state.Unresolved)
                 continue;
@@ -298,13 +483,26 @@ public sealed class WisconsinDspsBulkRosterProvider(string? checkpointRoot = nul
             WisconsinCredential? credential = null;
             if (!known && File.Exists(checkpoint))
             {
-                credential = await ReadCheckpointAsync(checkpoint, grid.CredentialNumber, ct);
+                var saved = await ScrapingCollectorKit.LoadDetailCheckpointAsync<WisconsinCredential>(
+                    checkpoint, ct);
+                var delta = ScrapingCollectorKit.ClassifyListingCheckpoint(
+                    File.Exists(checkpoint), saved is not null && IsUsableDetail(saved.Detail),
+                    saved?.CombinedFingerprint,
+                    saved is null ? listingFingerprint
+                        : ScrapingCollectorKit.CombinedFingerprint(
+                            listingFingerprint, saved.Detail),
+                    saved?.CapturedAtUtc,
+                    null);
+                deltaCounts[delta] = deltaCounts.GetValueOrDefault(delta) + 1;
+                credential = delta == ListingDeltaDisposition.Unchanged && saved is not null
+                        ? saved.Detail
+                        : null;
                 if (credential is null)
-                    recordProgress($"{StateName}: retrying unresolved detail {grid.CredentialNumber}",
+                    recordProgress($"{StateName}: refreshing new or changed detail {grid.CredentialNumber}",
                         rows.Count, reported.Values.Sum());
             }
             credential ??= await ReadDetailWithRetriesAsync(context, grid, detailUrl, rows, reported, ct, recordProgress);
-            await SaveCheckpointAsync(checkpoint, credential, ct);
+            await SaveCheckpointAsync(checkpoint, credential, listingFingerprint, ct);
             rows[credential.CredentialNumber] = new(credential.Profession, credential.DetailError is not null);
             recordProgress($"{licenseName}: {(credential.DetailError is null ? "detail" : "unresolved detail")} {rows.Count:N0}/{reported.Values.Sum():N0}; {credential.CredentialNumber}",
                 rows.Count, reported.Values.Sum());
@@ -337,7 +535,8 @@ public sealed class WisconsinDspsBulkRosterProvider(string? checkpointRoot = nul
             var grid = new WisconsinGridRow(row.CredentialNumber, row.Profession, row.CredentialType, row.Name,
                 row.Dba, row.City, row.State, row.ZipCode, row.Granted ?? "", row.Status);
             var credential = await ReadDetailWithRetriesAsync(context, grid, row.DetailUrl, rows, reported, ct, recordProgress);
-            await SaveCheckpointAsync(checkpoint, credential, ct);
+            await SaveCheckpointAsync(checkpoint, credential,
+                ScrapingCollectorKit.ListingFingerprint(grid), ct);
             rows[credential.CredentialNumber] = new(credential.Profession, credential.DetailError is not null);
         }
     }
@@ -368,16 +567,57 @@ public sealed class WisconsinDspsBulkRosterProvider(string? checkpointRoot = nul
         throw new InvalidDataException($"{StateName} {licenseName} did not advance to result {expectedStart:N0}.");
     }
 
+    private static async Task PositionAtPageAsync(IPage page, string licenseName, int targetPage, int pageSize,
+        CancellationToken ct)
+    {
+        if (targetPage <= 1) return;
+        var expectedStart = (targetPage - 1) * pageSize + 1;
+        var selects = page.Locator("select:has(option)");
+        for (var index = 0; index < await selects.CountAsync(); index++)
+        {
+            var select = selects.Nth(index);
+            var values = await select.Locator("option").EvaluateAllAsync<string[]>(
+                "options => options.map(option => option.value)");
+            if (!values.Contains("1", StringComparer.Ordinal)
+                || !values.Contains("2", StringComparer.Ordinal)
+                || !values.Contains(targetPage.ToString(CultureInfo.InvariantCulture), StringComparer.Ordinal))
+                continue;
+            await select.SelectOptionAsync(new SelectOptionValue
+            {
+                Value = targetPage.ToString(CultureInfo.InvariantCulture)
+            });
+            for (var attempt = 0; attempt < 60; attempt++)
+            {
+                ct.ThrowIfCancellationRequested();
+                var text = await page.Locator("body").InnerTextAsync(new() { Timeout = 5_000 });
+                if (ParseResultRange(text) is { } range && range.Start == expectedStart)
+                    return;
+                await Task.Delay(TimeSpan.FromMilliseconds(100), ct);
+            }
+            break;
+        }
+        for (var pageNumber = 2; pageNumber <= targetPage; pageNumber++)
+        {
+            ct.ThrowIfCancellationRequested();
+            await GoToNextPageAsync(page, licenseName, pageNumber, pageSize, ct);
+        }
+    }
+
     internal static string CheckpointPath(string recordRoot, string licenseName, string credentialNumber) =>
         ScrapingCollectorKit.CheckpointPath(recordRoot, licenseName, credentialNumber);
 
-    internal static Task SaveCheckpointAsync(string checkpoint, WisconsinCredential credential, CancellationToken ct) =>
+    internal static Task SaveCheckpointAsync(
+        string checkpoint, WisconsinCredential credential, string listingFingerprint, CancellationToken ct) =>
+        ScrapingCollectorKit.SaveDetailCheckpointAsync(checkpoint, credential, listingFingerprint, ct);
+
+    internal static Task SaveCheckpointAsync(
+        string checkpoint, WisconsinCredential credential, CancellationToken ct) =>
         ScrapingCollectorKit.SaveJsonAsync(checkpoint, credential, ct);
 
     private static async Task<WisconsinCredential> LoadCheckpointAsync(
         string path, string credentialNumber, CancellationToken ct)
     {
-        var credential = await ScrapingCollectorKit.LoadJsonAsync<WisconsinCredential>(path, ct);
+        var credential = (await ScrapingCollectorKit.LoadDetailCheckpointAsync<WisconsinCredential>(path, ct))?.Detail;
         if (credential is null || credential.CredentialNumber != credentialNumber)
             throw new InvalidDataException($"{StateName} detail checkpoint is invalid.");
         return credential;
@@ -403,6 +643,8 @@ public sealed class WisconsinDspsBulkRosterProvider(string? checkpointRoot = nul
         Action<string, long, long?> report)
     {
         report($"Opening the {StateName} lookup browser; complete the site's normal verification if shown", 0, null);
+        var verificationStarted = Stopwatch.StartNew();
+        var staleSessionResets = 0;
         try
         {
             await page.GotoAsync(WisconsinDspsBulkImportService.SourceUrl, new PageGotoOptions
@@ -421,7 +663,7 @@ public sealed class WisconsinDspsBulkRosterProvider(string? checkpointRoot = nul
             string text;
             try
             {
-                text = await page.Locator("body").InnerTextAsync();
+                text = await page.Locator("body").InnerTextAsync(new() { Timeout = 5_000 });
             }
             catch (Exception error) when (error is PlaywrightException or TimeoutException)
             {
@@ -432,6 +674,47 @@ public sealed class WisconsinDspsBulkRosterProvider(string? checkpointRoot = nul
             if (text.Contains("Wisconsin Credential/License Search", StringComparison.Ordinal)
                 && await page.Locator("lightning-combobox").CountAsync() > 0)
                 return;
+            var staleSession = text.Trim().Length == 0
+                || text.Contains("Please enter your username and password", StringComparison.OrdinalIgnoreCase)
+                || text.Contains("Sorry to interrupt", StringComparison.OrdinalIgnoreCase)
+                || text.Contains("can't load the page", StringComparison.OrdinalIgnoreCase);
+            if (staleSession && staleSessionResets < 3)
+            {
+                staleSessionResets++;
+                try
+                {
+                    await page.Context.ClearCookiesAsync(new BrowserContextClearCookiesOptions
+                    {
+                        Domain = "license.wi.gov"
+                    });
+                }
+                catch (PlaywrightException)
+                {
+                }
+                var lookupUrl = $"{WisconsinDspsBulkImportService.SourceUrl}?nocache="
+                    + Uri.EscapeDataString(Guid.NewGuid().ToString("N"));
+                report($"{StateName} stale DSPS guest session detected; refreshing the public lookup "
+                    + $"({staleSessionResets}/3)",
+                    0, null);
+                try
+                {
+                    await page.GotoAsync(lookupUrl, new PageGotoOptions
+                    {
+                        WaitUntil = WaitUntilState.DOMContentLoaded,
+                        Timeout = 30_000
+                    });
+                }
+                catch (Exception error) when (error is PlaywrightException or TimeoutException)
+                {
+                    report($"{StateName} verification is still loading after guest-session refresh", 0, null);
+                }
+                await Task.Delay(TimeSpan.FromSeconds(5), ct);
+                continue;
+            }
+            if (verificationStarted.Elapsed >= TimeSpan.FromMinutes(30))
+                throw new BulkRosterSourceException(
+                    $"{StateName} verification did not complete within 30 minutes; checkpoints retained and retry scheduled.",
+                    System.Net.HttpStatusCode.TooManyRequests, DateTimeOffset.UtcNow.AddMinutes(3));
             report(ScrapingCollectorKit.IsVerificationChallenge(text)
                     ? $"{StateName} security verification is visible; complete it in the collector browser"
                     : $"{StateName} collector browser remains open while verification or the lookup loads",
@@ -443,6 +726,7 @@ public sealed class WisconsinDspsBulkRosterProvider(string? checkpointRoot = nul
     private static async Task<(int Total, int Pages, int PageSize)> SearchByLicenseTypeAsync(
         IPage page, string licenseName, CancellationToken ct, Action<string, long, long?> report)
     {
+        await DismissBlockingNoticesAsync(page);
         await page.Locator("lightning-combobox").Nth(0).ClickAsync(new LocatorClickOptions { Force = true });
         await page.GetByRole(AriaRole.Option, new PageGetByRoleOptions { Name = "License Type", Exact = true }).ClickAsync();
         await page.Locator("lightning-combobox").Nth(1).ClickAsync(new LocatorClickOptions { Force = true });
@@ -456,6 +740,7 @@ public sealed class WisconsinDspsBulkRosterProvider(string? checkpointRoot = nul
         for (var attempt = 0; attempt < 30; attempt++)
         {
             ct.ThrowIfCancellationRequested();
+            await DismissBlockingNoticesAsync(page);
             var text = await page.Locator("body").InnerTextAsync(new() { Timeout = 2_000 });
             var resultRows = await CurrentGridRowsAsync(page);
             if (ParseFirstResultPage(text) is { } result
@@ -468,11 +753,36 @@ public sealed class WisconsinDspsBulkRosterProvider(string? checkpointRoot = nul
                 if (await pageSizeControl.CountAsync() > 0)
                 {
                     await pageSizeControl.ClickAsync(new LocatorClickOptions { Force = true });
-                    await page.GetByRole(AriaRole.Option, new PageGetByRoleOptions
+                    var nativePageSize = page.Locator("select:has(option[value='100'])").Last;
+                    if (await nativePageSize.CountAsync() > 0)
                     {
-                        Name = "100",
-                        Exact = true
-                    }).Last.ClickAsync(new LocatorClickOptions { Force = true });
+                        var pageSizeOptions = page.GetByRole(AriaRole.Option, new PageGetByRoleOptions
+                        {
+                            Name = "100",
+                            Exact = true
+                        });
+                        var clickedVisibleOption = false;
+                        for (var optionIndex = 0; optionIndex < await pageSizeOptions.CountAsync(); optionIndex++)
+                        {
+                            var option = pageSizeOptions.Nth(optionIndex);
+                            if (!await option.IsVisibleAsync()) continue;
+                            await option.ClickAsync();
+                            clickedVisibleOption = true;
+                            break;
+                        }
+                        if (!clickedVisibleOption)
+                            await nativePageSize.SelectOptionAsync(new SelectOptionValue { Value = "100" });
+                    }
+                    else
+                    {
+                        var pageSizeOption = page.GetByRole(AriaRole.Option, new PageGetByRoleOptions
+                        {
+                            Name = "100",
+                            Exact = true
+                        }).Last;
+                        await pageSizeOption.WaitForAsync(new() { State = WaitForSelectorState.Visible });
+                        await pageSizeOption.ClickAsync();
+                    }
                     report($"{StateName}: using 100 rows per page for {licenseName}", 0, result.Total);
                     for (var sizeAttempt = 0; sizeAttempt < 30; sizeAttempt++)
                     {
@@ -546,6 +856,103 @@ public sealed class WisconsinDspsBulkRosterProvider(string? checkpointRoot = nul
         return rows;
     }
 
+    internal static async Task DismissBlockingNoticesAsync(IPage page)
+    {
+        var notice = page.GetByText("Personal information is being withheld pursuant to",
+            new PageGetByTextOptions { Exact = false });
+        if (await notice.CountAsync() == 0) return;
+        var close = notice.Locator("xpath=ancestor::*[.//button][1]").Locator("button").Last;
+        if (await close.CountAsync() > 0 && await close.IsVisibleAsync())
+        {
+            await close.ClickAsync(new LocatorClickOptions { Force = true });
+            return;
+        }
+        var icon = page.Locator(
+            "lightning-button-icon[icon-name='utility:close'],button[aria-label='Close'],button[title='Close']");
+        for (var index = 0; index < await icon.CountAsync(); index++)
+        {
+            var candidate = icon.Nth(index);
+            if (!await candidate.IsVisibleAsync()) continue;
+            await candidate.ClickAsync(new LocatorClickOptions { Force = true });
+            return;
+        }
+    }
+
+    private sealed record BaselineSalespersonReconciliation(int Checked, int Live, int Deferred);
+
+    private static async Task<BaselineSalespersonReconciliation> ReconcileBaselineSalespersonsAsync(
+        IBrowserContext context, Dictionary<string, WisconsinRowState> rows, HashSet<string> seen,
+        string recordRoot, CancellationToken ct, Action<string, long, long?> report)
+    {
+        var archiveRoot = Directory.GetParent(recordRoot)?.FullName;
+        if (string.IsNullOrWhiteSpace(archiveRoot))
+            return new(0, 0, 0);
+
+        WisconsinCredential[] baseline;
+        try
+        {
+            baseline = Directory.EnumerateFiles(archiveRoot, WisconsinDspsBulkImportService.CaptureFileName,
+                    SearchOption.AllDirectories)
+                .Select(path =>
+                {
+                    try
+                    {
+                        return WisconsinDspsBulkImportService.ReadCapture(path, ct);
+                    }
+                    catch (Exception error) when (error is InvalidDataException or IOException or UnauthorizedAccessException)
+                    {
+                        return null;
+                    }
+                })
+                .Where(capture => capture is not null)
+                .Select(capture => capture!)
+                .OrderByDescending(capture => capture.Credentials.Count(credential =>
+                    credential.Profession == "Real Estate Salesperson"))
+                .FirstOrDefault()?.Credentials
+                    .Where(credential => credential.Profession == "Real Estate Salesperson")
+                    .ToArray()
+                ?? [];
+        }
+        catch (IOException)
+        {
+            return new(0, 0, 0);
+        }
+
+        var missing = baseline.Where(credential => !seen.Contains(credential.CredentialNumber)).ToArray();
+        var live = 0;
+        var deferred = 0;
+        for (var index = 0; index < missing.Length; index++)
+        {
+            ct.ThrowIfCancellationRequested();
+            var old = missing[index];
+            var grid = new WisconsinGridRow(old.CredentialNumber, old.Profession, old.CredentialType,
+                old.Name, old.Dba, old.City, old.State, old.ZipCode, old.Granted ?? "", old.Status);
+            if ((index + 1) % 25 == 1 || index == missing.Length - 1)
+                report($"{StateName}: revalidating prior Salesperson "
+                    + $"{index + 1:N0}/{missing.Length:N0}; {old.CredentialNumber}",
+                    rows.Count, missing.Length);
+            WisconsinCredential credential;
+            try
+            {
+                credential = await ReadDetailAsync(context, grid, old.DetailUrl, ct, report);
+                live++;
+            }
+            catch (Exception error) when (!ct.IsCancellationRequested
+                && ScrapingCollectorKit.IsTransientScrapeError(error))
+            {
+                credential = GridOnlyCredential(grid, old.DetailUrl,
+                    $"Baseline live revalidation deferred: {error.Message}");
+                deferred++;
+            }
+            var checkpoint = CheckpointPath(recordRoot, old.Profession, old.CredentialNumber);
+            await SaveCheckpointAsync(checkpoint, credential,
+                ScrapingCollectorKit.ListingFingerprint(grid), ct);
+            seen.Add(credential.CredentialNumber);
+            rows[credential.CredentialNumber] = new(credential.Profession, credential.DetailError is not null);
+        }
+        return new(missing.Length, live, deferred);
+    }
+
     private static async Task<WisconsinCredential> ReadDetailAsync(IBrowserContext context,
         WisconsinGridRow grid, string detailUrl, CancellationToken ct, Action<string, long, long?> report)
     {
@@ -580,7 +987,7 @@ public sealed class WisconsinDspsBulkRosterProvider(string? checkpointRoot = nul
                 {
                     var (relationships, relationshipGrids) = await ReadRelationshipsAsync(page);
                     var confirmed = await page.Locator("body").InnerTextAsync();
-                    if (relationshipGrids >= 2 && DetailFieldsReady(confirmed, grid.CredentialNumber, grid.Profession))
+                    if (RelationshipReady(relationshipGrids, confirmed, grid.CredentialNumber, grid.Profession))
                         return new WisconsinCredential(grid.CredentialNumber, grid.Profession, grid.CredentialType,
                             grid.Name, grid.Dba, grid.City, grid.State, grid.ZipCode, grid.Granted, grid.Status, detailUrl,
                             ReadLabel(confirmed, "Eligible To Practice"), ReadLabel(confirmed, "Credential Expiration Date"),
@@ -598,6 +1005,7 @@ public sealed class WisconsinDspsBulkRosterProvider(string? checkpointRoot = nul
         {
             await page.CloseAsync();
         }
+
     }
 
     private static async Task<(IReadOnlyList<WisconsinRelationship> Relationships, int GridCount)>
@@ -654,6 +1062,11 @@ public sealed class WisconsinDspsBulkRosterProvider(string? checkpointRoot = nul
             && !string.IsNullOrWhiteSpace(ReadLabel(body, "Eligible To Practice"))
             && ParseCount(ReadLabel(body, "Orders")) is >= 0;
     }
+
+    internal static bool RelationshipReady(int relationshipGridCount, string body,
+        string credentialNumber, string profession) =>
+        relationshipGridCount >= 1
+        && DetailFieldsReady(body, credentialNumber, profession);
 
     private static int? ParseCount(string? value) =>
         int.TryParse(value, NumberStyles.AllowThousands, CultureInfo.InvariantCulture, out var count) ? count : null;
