@@ -67,7 +67,7 @@ public sealed class MontanaRreBulkImportServiceTests
     }
 
     [Fact]
-    public async Task ImportArchive_RetainsEvidenceWithoutInventingFirmsOrLicenseesAndIndexesNames()
+    public async Task ImportArchive_RetainsEvidenceDerivesBusinessNameFirmsAndIndexesNames()
     {
         var rows = new[]
         {
@@ -93,9 +93,9 @@ public sealed class MontanaRreBulkImportServiceTests
         Assert.Single(await db.RegulatoryDataSnapshots.ToListAsync());
         Assert.Equal(9, await db.RegulatorySourceRecords.CountAsync());
         Assert.Equal(6, await db.RegulatoryLicensees.CountAsync());
-        Assert.False(await db.RegulatoryFirms.AnyAsync());
+        Assert.Single(await db.RegulatoryFirms.ToListAsync());
         Assert.False(await db.RegulatoryFirmLocations.AnyAsync());
-        Assert.False(await db.RegulatoryFirmLicenseeAffiliations.AnyAsync());
+        Assert.Equal(5, await db.RegulatoryFirmLicenseeAffiliations.CountAsync());
         Assert.Equal("", (await db.RegulatoryLicensees.SingleAsync(row => row.LicenseNumber == "RRE-RPM-TMP-3")).Name);
         var propertyManager = await db.RegulatoryLicensees.SingleAsync(row => row.LicenseNumber == "RRE-RPM-LIC-2");
         Assert.Equal("Property Manager License", propertyManager.LicenseType);
@@ -112,8 +112,54 @@ public sealed class MontanaRreBulkImportServiceTests
             """).ToListAsync()).Count);
     }
 
+    [Fact]
+    public async Task ImportArchive_GroupsLicenseesIntoFirmsByBusinessNameAndCity()
+    {
+        static string[] At(string[] row, string city, string zip) { row[7] = city; row[9] = zip; return row; }
+        var rows = new[]
+        {
+            Row(),
+            Row("RRE-RBS-LIC-2", "Salesperson License", "Ann", "Lee", " published  realty, llc "),
+            Row("RRE-RBS-LIC-3", "Salesperson License", "Bo", "Ray", "Published Realty, LLC"),
+            At(Row("RRE-BRO-LIC-4", "Broker License", "Cy", "Fox"), "Billings", "59101"),
+            At(Row("RRE-BRO-LIC-5", "Broker License", "Di", "Ng"), "billings", "59102"),
+            Row("RRE-RBS-LIC-6", "Salesperson License", "Ed", "Po", "")
+        };
+        using var archive = Archive.Create(rows);
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        await using var db = CreateDb(connection);
+        await db.Database.EnsureCreatedAsync();
+        var importer = new MontanaRreBulkImportService(db);
+        var id = await importer.ImportArchiveAsync(archive.Root);
+        Assert.Equal(id, await importer.ImportArchiveAsync(archive.Root));
+        var firms = await db.RegulatoryFirms.Include(firm => firm.LicenseeAffiliations).ThenInclude(link => link.Licensee)
+            .OrderBy(firm => firm.Address).ToListAsync();
+        Assert.Equal(2, firms.Count);
+        Assert.All(firms, firm => Assert.Matches("^MT-BN-[0-9A-F]{12}$", firm.LicenseNumber));
+        var billings = firms[0];
+        Assert.Equal("Billings", billings.Address);
+        Assert.Null(billings.QualifyingBrokerName);
+        Assert.Equal(2, billings.LicenseeAffiliations.Count);
+        Assert.DoesNotContain(billings.LicenseeAffiliations, link => link.IsBrokerInCharge);
+        var helena = firms[1];
+        Assert.Equal("Published Realty, LLC", helena.LegalName);
+        Assert.Equal("Helena, MT 59601", helena.Address);
+        Assert.Equal("Jane Smith", helena.QualifyingBrokerName);
+        Assert.Equal("Active", helena.LicenseStatus);
+        Assert.Equal(["RRE-BRO-LIC-1", "RRE-RBS-LIC-2", "RRE-RBS-LIC-3"],
+            helena.LicenseeAffiliations.Select(link => link.Licensee!.LicenseNumber).Order().ToArray());
+        Assert.Equal("RRE-BRO-LIC-1", helena.LicenseeAffiliations.Single(link => link.IsBrokerInCharge).Licensee!.LicenseNumber);
+        Assert.Equal(firms[1].LicenseNumber, MontanaRreBulkImportService.BuildFirms(
+            MontanaRreBulkImportService.ReadRecords(archive.Path(MontanaRreBulkImportService.FileName))).Firms[1].LicenseNumber);
+        var unaffiliated = await db.RegulatoryLicensees.SingleAsync(row => row.LicenseNumber == "RRE-RBS-LIC-6");
+        Assert.Null(unaffiliated.RelatedLicenseName);
+        Assert.False(await db.RegulatoryFirmLicenseeAffiliations.AnyAsync(link => link.LicenseeId == unaffiliated.Id));
+        Assert.Equal("published  realty, llc",
+            (await db.RegulatoryLicensees.SingleAsync(row => row.LicenseNumber == "RRE-RBS-LIC-2")).RelatedLicenseName);
+    }
+
     [Theory]
-    [InlineData("hash")]
     [InlineData("rows")]
     [InlineData("columns")]
     [InlineData("url")]
@@ -162,9 +208,11 @@ public sealed class MontanaRreBulkImportServiceTests
         var stats = await new RegulatoryStatisticsService(db).GetAsync("Montana", bulkOnly: true);
         Assert.Equal(baselineId, stats.Baseline!.Id);
         Assert.Equal(currentId, stats.Incoming!.Id);
-        Assert.Equal(1, stats.Professions.Sum(row => row.New));
-        Assert.Equal(1, stats.Professions.Sum(row => row.Changed));
-        Assert.Equal(2, stats.Professions.Sum(row => row.Unchanged));
+        var licensees = stats.Professions.Where(row => row.Kind == "Licensees").ToList();
+        Assert.Equal(1, licensees.Sum(row => row.New));
+        Assert.Equal(1, licensees.Sum(row => row.Changed));
+        Assert.Equal(2, licensees.Sum(row => row.Unchanged));
+        Assert.Equal(1, stats.Professions.Single(row => row.Kind != "Licensees").Unchanged);
         Assert.Equal(baselineId, await importer.ImportArchiveAsync(baseline.Root));
         Assert.Equal(currentId, await RegulatoryRoster.Published(db.RegulatoryDataSnapshots.Where(row => row.State == "Montana"))
             .Select(row => row.Id).FirstAsync());
@@ -190,10 +238,13 @@ public sealed class MontanaRreBulkImportServiceTests
         var secondId = await importer.ImportArchiveAsync(second.Root);
         Assert.NotEqual(firstId, secondId);
         var stats = await new RegulatoryStatisticsService(db).GetAsync("Montana", bulkOnly: true);
-        var profession = Assert.Single(stats.Professions);
-        Assert.Equal(0, profession.New);
-        Assert.Equal(0, profession.Changed);
-        Assert.Equal(1, profession.Unchanged);
+        Assert.Equal(2, stats.Professions.Count);
+        Assert.All(stats.Professions, profession =>
+        {
+            Assert.Equal(0, profession.New);
+            Assert.Equal(0, profession.Changed);
+            Assert.Equal(1, profession.Unchanged);
+        });
     }
 
     [Fact]

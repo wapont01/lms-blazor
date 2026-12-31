@@ -1,0 +1,18 @@
+{
+  "manifest_version": 3,
+  "name": "LMS South Carolina Collector Assist",
+  "version": "1.0.7",
+  "description": "After you press Find on the SC LLR real estate lookup, saves every results page, details page and public action history to the local LMS app.",
+  "background": { "service_worker": "background.js" },
+  "host_permissions": [
+    "http://127.0.0.1:5000/*",
+    "https://verify.llronline.com/*"
+  ],
+  "content_scripts": [
+    {
+      "matches": ["https://verify.llronline.com/*"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}

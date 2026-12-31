@@ -318,6 +318,22 @@ public static class ScrapingCollectorKit
 
     private static readonly JsonSerializerOptions CheckpointJsonOptions = new() { PropertyNameCaseInsensitive = true };
 
+    /// <summary>
+    /// Shared admin breakdown file read by the collector details page for every collector that writes it.
+    /// </summary>
+    public static string TypeTotalsPath(string archiveRoot) =>
+        Path.Combine(archiveRoot, "checkpoints", "type-totals.json");
+
+    public static Task SaveTypeTotalsAsync<T>(string archiveRoot, IEnumerable<T> listed, Func<T, string> type,
+        IEnumerable<T>? collected, CancellationToken ct)
+    {
+        static Dictionary<string, int> Count(IEnumerable<T> rows, Func<T, string> type) => rows
+            .GroupBy(type, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(group => group.Key, group => group.Count(), StringComparer.OrdinalIgnoreCase);
+        return SaveJsonAsync(TypeTotalsPath(archiveRoot), new CollectorTypeTotals(DateTime.UtcNow,
+            Count(listed, type), collected is null ? null : Count(collected, type)), ct);
+    }
+
     /// <summary>Reads JSON saved by <see cref="SaveJsonAsync{T}"/>; null when missing or unreadable.</summary>
     public static Task<T?> LoadJsonAsync<T>(string path, CancellationToken ct) where T : class =>
         LoadJsonAsync<T>(path, ct, null);
@@ -463,6 +479,12 @@ public sealed record LoadedDetailCheckpoint<T>(
     string? CombinedFingerprint) where T : class;
 
 public sealed record CombinedCampaign(DateTimeOffset StartedAtUtc);
+
+/// <summary>Records per license type; <see cref="Collected"/> counts rows whose details are saved, when tracked.</summary>
+public sealed record CollectorTypeTotals(
+    DateTime UpdatedAtUtc,
+    Dictionary<string, int> Totals,
+    Dictionary<string, int>? Collected = null);
 
 public enum ListingDeltaDisposition
 {

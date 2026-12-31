@@ -331,6 +331,11 @@ public sealed class FloridaBulkImportService(ApplicationDbContext db)
     internal static async Task InsertBatch(DbConnection connection, DbTransaction transaction, string table,
         string[] columns, List<object?[]> rows, CancellationToken cancellationToken)
     {
+        if (table == "RegulatoryFirms" && !columns.Contains("Industry"))
+        {
+            columns = [.. columns, "Industry"];
+            rows = rows.Select(row => (object?[])[.. row, RegulatoryIndustries.RealEstate]).ToList();
+        }
         await using var command = connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandTimeout = 120;

@@ -10,9 +10,20 @@ using Microsoft.Extensions.Options;
 
 namespace Lms.Web.Services;
 
-public sealed class GeorgiaGrecBulkRosterProvider(string checkpointRoot)
+public sealed class GeorgiaGrecBulkRosterProvider(string checkpointRoot,
+    Func<IReadOnlySet<string>?>? selectedTypes = null)
     : IBulkRosterProvider, IBulkRosterFileDownloader, IBulkRosterCheckpointProvider
 {
+    public static IReadOnlyList<LicenseTypeDefinition> TypeCatalog { get; } =
+    [
+        new("SLSP", LicenseTypeDefinition.RealEstate, false, "Salesperson (SLSP)"),
+        new("BRKR", LicenseTypeDefinition.RealEstate, false, "Broker (BRKR)"),
+        new("CAM", LicenseTypeDefinition.RealEstate, false, "Community Association Manager (CAM)"),
+        new("BKFM", LicenseTypeDefinition.RealEstate, true, "Brokerage firm (BKFM)"),
+    ];
+    public IReadOnlyList<LicenseTypeDefinition> Types => TypeCatalog;
+    public string? TypeNote => "GREC is searched by license-number prefix for individuals and firms together, so every type is "
+        + "collected and unselected types are left out when the roster is built (held for review).";
     public BulkRosterResumePolicy ResumePolicy => new(
         TimeSpan.FromHours(72), true,
         "Recent completed queries are reused only after their scopes are rechecked and capped partitions remain explicit gaps.");
@@ -36,7 +47,8 @@ public sealed class GeorgiaGrecBulkRosterProvider(string checkpointRoot)
         Action<string, long, long>? progress) => GeorgiaGrecRosterImportService.ValidateBulkArchiveAsync(root, ct, progress);
     public Task<Guid> ImportAsync(IServiceProvider services, string root, CancellationToken ct,
         Action<string, long, long>? progress, Action<long>? staged) =>
-        services.GetRequiredService<GeorgiaGrecRosterImportService>().ImportBulkArchiveAsync(root, ct, progress, staged);
+        services.GetRequiredService<GeorgiaGrecRosterImportService>().ImportBulkArchiveAsync(
+            root, ct, progress, staged, selectedTypes?.Invoke());
     public Task<BulkRosterDownloadResult> DownloadFileAsync(HttpClient client, string path,
         FloridaBulkFileDefinition file, CancellationToken ct, Action<long, long?> progress) =>
         DownloadFileAsync(client, path, file, ct, progress, (_, _, _) => { });
@@ -278,8 +290,10 @@ public sealed class GeorgiaBulkCollectionOptions : FloridaBulkCollectionOptions
 
 public sealed class GeorgiaBulkCollectionService(IServiceScopeFactory scopes, IHttpClientFactory clients,
     IHostApplicationLifetime lifetime, IWebHostEnvironment environment, IOptions<GeorgiaBulkCollectionOptions> options,
-    ILogger<GeorgiaBulkCollectionService> logger, BulkCollectionScheduleStore? schedules = null)
+    ILogger<GeorgiaBulkCollectionService> logger, BulkCollectionScheduleStore? schedules = null,
+    LicenseTypeSelection? typeSelection = null)
     : BulkCollectionService(scopes, clients, lifetime, environment, options.Value, logger,
         new GeorgiaGrecBulkRosterProvider(Path.Combine(environment.ContentRootPath,
             string.IsNullOrWhiteSpace(options.Value.ArchiveDirectory)
-                ? Path.Combine("App_Data", "georgia-grec-bulk") : options.Value.ArchiveDirectory, "checkpoints")), schedules);
+                ? Path.Combine("App_Data", "georgia-grec-bulk") : options.Value.ArchiveDirectory, "checkpoints"),
+            () => typeSelection?.Selected("Georgia", GeorgiaGrecBulkRosterProvider.TypeCatalog)), schedules);

@@ -47,6 +47,45 @@ public sealed class ColoradoDoraBulkImportServiceTests
     }
 
     [Fact]
+    public void SelectFirms_TakesOnlyCompanyEntityLicensesAndDedupesByLicenseNumber()
+    {
+        var records = new[]
+        {
+            Record(2, "EC", "100001", "Real Estate Company - Employing", entity: "Peak Realty LLC", expires: "12/31/2025"),
+            Record(3, "EC", "100001", "Real Estate Company - Employing", entity: "Peak Realty LLC", expires: "12/31/2027"),
+            Record(4, "AMC", "200002", "Appraisal Management Company", entity: "Value AMC Inc"),
+            Record(5, "FA", "300003", "Associate Level Real Estate Broker", first: "Alex", last: "Example"),
+            Record(6, "HOA", "400004", "Home Owner's Association", entity: "Pines HOA")
+        };
+
+        var firms = ColoradoDoraBulkImportService.SelectFirms(records);
+
+        Assert.Equal(2, firms.Count);
+        var realty = firms.Single(firm => firm.LicenseNumber == "100001");
+        Assert.Equal("Peak Realty LLC", realty.LegalName);
+        Assert.Equal("Denver, CO 80202", realty.Address);
+        Assert.Equal(new DateOnly(2027, 12, 31), realty.RenewalDate);
+        Assert.Equal(Lms.Domain.Entities.RegulatoryIndustries.RealEstate, realty.Industry);
+        Assert.Equal(Lms.Domain.Entities.RegulatoryIndustries.Appraisal,
+            firms.Single(firm => firm.LicenseNumber == "200002").Industry);
+
+        static ColoradoDoraRecord Record(long row, string prefix, string number, string type,
+            string entity = "", string first = "", string last = "", string expires = "12/31/2026")
+        {
+            var fields = ColoradoDoraBulkImportService.Headers.ToDictionary(header => header, _ => string.Empty);
+            fields["entityName"] = entity;
+            fields["firstName"] = first;
+            fields["lastName"] = last;
+            fields["city"] = "Denver";
+            fields["state"] = "CO";
+            fields["zipCode"] = "80202";
+            var expiration = DateOnly.ParseExact(expires, "MM/dd/yyyy");
+            return new(row, prefix, number, type, "Active", entity.Length > 0 ? entity : $"{first} {last}",
+                new DateOnly(2010, 1, 1), expiration, fields);
+        }
+    }
+
+    [Fact]
     public void LicenseTypeOptionsIncludeAllPublishedCategoriesAndDefaultToRealEstate()
     {
         Assert.Equal(23, ColoradoDoraLicenseTypes.All.Count);

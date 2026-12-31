@@ -82,21 +82,21 @@ public static class FloridaBulkCollectionEndpoints
             .Select(file => file.Name).Append("manifest.json"), StringComparer.Ordinal));
         MapExports(app, "Puerto Rico", new(Lms.Application.Services.PuertoRicoPcsBulkImportService.Definitions
             .Select(file => file.Name).Append("manifest.json"), StringComparer.Ordinal));
-        MapExports(app, "Massachusetts", new(Lms.Application.Services.MassachusettsDolBulkImportService.Definitions
+        MapExports(app, "Massachusetts", new(Lms.Application.Services.MassachusettsDolLiveCapture.Definitions
             .Select(file => file.Name).Append("manifest.json"), StringComparer.Ordinal));
         MapExports(app, "Indiana", new(Lms.Application.Services.IndianaPlaBulkImportService.Definitions
             .Select(file => file.Name).Append("manifest.json"), StringComparer.Ordinal));
         MapExports(app, "North Carolina", new(Lms.Application.Services.NorthCarolinaNcrecBulkImportService.Definitions
             .Select(file => file.Name).Append("manifest.json"), StringComparer.Ordinal));
-        MapExports(app, "Washington", new(Lms.Application.Services.WashingtonDolBulkImportService.Definitions
+        MapExports(app, "Washington", new(Lms.Application.Services.WashingtonDolLiveCapture.Definitions
             .Select(file => file.Name).Append("manifest.json"), StringComparer.Ordinal));
-        MapExports(app, "Louisiana", new(Lms.Application.Services.LouisianaLrecBulkImportService.Definitions
+        MapExports(app, "Louisiana", new(Lms.Application.Services.LouisianaLrecLiveCapture.Definitions
             .Select(file => file.Name).Append("manifest.json"), StringComparer.Ordinal));
-        MapExports(app, "Maryland", new(Lms.Application.Services.MarylandDllrBulkImportService.Definitions
+        MapExports(app, "Maryland", new(Lms.Application.Services.MarylandDllrLiveCapture.Definitions
             .Select(file => file.Name).Append("manifest.json"), StringComparer.Ordinal));
         MapExports(app, "Minnesota", new(Lms.Application.Services.MinnesotaPulseBulkImportService.Definitions
             .Select(file => file.Name).Append("manifest.json"), StringComparer.Ordinal));
-        MapExports(app, "South Carolina", new(Lms.Application.Services.SouthCarolinaLlrBulkImportService.Definitions
+        MapExports(app, "South Carolina", new(Lms.Application.Services.SouthCarolinaLlrLiveCapture.Definitions
             .Select(file => file.Name).Append("manifest.json"), StringComparer.Ordinal));
         app.MapTennesseeBulkCollectionExports();
         app.MapMississippiBulkCollectionExports();

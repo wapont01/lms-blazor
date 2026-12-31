@@ -114,6 +114,7 @@ public static class RegulatoryIndustries
 
 public static class RegulatoryLocationMatchMethods
 {
+    public const string SourceLink = "Source firm link";
     public const string ExactName = "Exact name";
     public const string NormalizedName = "Normalized name";
     public const string ClosestName = "Closest name - review";

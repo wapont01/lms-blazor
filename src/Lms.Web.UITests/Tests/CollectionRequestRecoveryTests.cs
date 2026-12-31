@@ -14,7 +14,6 @@ public sealed class CollectionRequestRecoveryTests
     [InlineData("Georgia")]
     [InlineData("Mississippi")]
     [InlineData("Tennessee")]
-    [InlineData("North Dakota")]
     [InlineData("South Dakota")]
     [InlineData("New Mexico")]
     public async Task NativeScrapersUseSharedSocketRecoveryAndCancelWithoutPublishing(string state)
@@ -49,7 +48,6 @@ public sealed class CollectionRequestRecoveryTests
     [InlineData("Georgia")]
     [InlineData("Mississippi")]
     [InlineData("Tennessee")]
-    [InlineData("North Dakota")]
     [InlineData("South Dakota")]
     [InlineData("New Mexico")]
     public async Task NativeTimeoutsAreReportedAndRemainCancellable(string state)
@@ -272,7 +270,6 @@ public sealed class CollectionRequestRecoveryTests
         "Georgia" => new GeorgiaGrecBulkRosterProvider(Path.Combine(root, "checkpoints")),
         "Mississippi" => new MississippiMrecBulkRosterProvider(),
         "Tennessee" => new TennesseeVerifyBulkRosterProvider(),
-        "North Dakota" => new NorthDakotaNdrecBulkRosterProvider(Path.Combine(root, "checkpoint.json")),
         "South Dakota" => new SouthDakotaSdrecBulkRosterProvider(null),
         "New Mexico" => new NewMexicoRldBulkRosterProvider(Path.Combine(root, "checkpoints")),
         _ => throw new ArgumentOutOfRangeException(nameof(state))

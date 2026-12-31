@@ -16,7 +16,7 @@ public sealed record MontanaRreRecord(string LicenseNumber, string Name, string 
 public sealed class MontanaRreBulkImportService(ApplicationDbContext db)
 {
     public const string State = "Montana";
-    public const string ParserVersion = "montana-rre-csv-v1";
+    public const string ParserVersion = "montana-rre-csv-v2";
     public const string SourcePage = "https://ebizws.mt.gov/PUBLICPORTAL/searchform?mylist=licenses";
     public const string FileName = "realty-regulation-licenses.csv";
     public static IReadOnlyList<FloridaBulkFileDefinition> Definitions { get; } =
@@ -120,6 +120,7 @@ public sealed class MontanaRreBulkImportService(ApplicationDbContext db)
         var entries = await ValidateArchiveAsync(root, ct, progress);
         var source = ReadRecords(FloridaBulkImportService.ArchiveFile(root, FileName), ct);
         var people = source.Where(IsPerson).DistinctBy(row => row.LicenseNumber, StringComparer.Ordinal).ToList();
+        var firms = BuildFirms(people);
         var digest = SHA256.HashData(Encoding.UTF8.GetBytes(ParserVersion + entries[0].Sha256.ToUpperInvariant()));
         var id = new Guid(digest.AsSpan(0, 16));
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
@@ -129,9 +130,9 @@ public sealed class MontanaRreBulkImportService(ApplicationDbContext db)
             if (existing.State != State || existing.ParserVersion != ParserVersion || existing.Status is not (RegulatorySnapshotStatuses.Approved or RegulatorySnapshotStatuses.PendingReview)
                 || await db.RegulatorySourceRecords.CountAsync(row => row.SnapshotId == id, ct) != source.Count
                 || await db.RegulatoryLicensees.CountAsync(row => row.SnapshotId == id, ct) != people.Count
-                || await db.RegulatoryFirms.AnyAsync(row => row.SnapshotId == id, ct)
+                || await db.RegulatoryFirms.CountAsync(row => row.SnapshotId == id, ct) != firms.Firms.Count
                 || await db.RegulatoryFirmLocations.AnyAsync(row => row.SnapshotId == id, ct)
-                || await db.RegulatoryFirmLicenseeAffiliations.AnyAsync(row => row.SnapshotId == id, ct))
+                || await db.RegulatoryFirmLicenseeAffiliations.CountAsync(row => row.SnapshotId == id, ct) != firms.Links.Count)
                 throw new InvalidDataException("Existing Montana snapshot conflicts with the validated archive.");
             var current = await RegulatoryRoster.Published(db.RegulatoryDataSnapshots.Where(row => row.State == State))
                 .Select(row => row.Id).FirstAsync(ct);
@@ -144,7 +145,7 @@ public sealed class MontanaRreBulkImportService(ApplicationDbContext db)
         var now = DateTime.UtcNow;
         await FloridaBulkImportService.InsertBatch(connection, sqlTransaction, "RegulatoryDataSnapshots",
             ["Id", "State", "SourceName", "SourceUrl", "ParserVersion", "RetrievedAtUtc", "ImportedAtUtc", "Status", "ReviewedAtUtc", "ActivatedAtUtc"],
-            [[id, State, "Montana Realty Regulation manually acquired public license export", SourcePage, ParserVersion,
+            [[id, State, "Montana Realty Regulation public license export; firms derived from Business Name + City", SourcePage, ParserVersion,
                 entries[0].VerifiedAtUtc.UtcDateTime, now, RegulatorySnapshotStatuses.Approved, now, now]], ct);
         long total = 0;
         foreach (var group in source.Select((record, index) => (Record: record, Row: index + 1)).Chunk(100))
@@ -159,14 +160,37 @@ public sealed class MontanaRreBulkImportService(ApplicationDbContext db)
                     }) }).ToList(), ct);
             total += group.Length; staged?.Invoke(total);
         }
+        var licenseeIds = people.Select(_ => Guid.NewGuid()).ToArray();
+        var at = 0;
         foreach (var group in people.Chunk(100))
         {
             await FloridaBulkImportService.InsertBatch(connection, sqlTransaction, "RegulatoryLicensees",
                 ["Id", "SnapshotId", "State", "LicenseNumber", "Name", "LicenseType", "SourceLicenseType", "LicenseStatus",
-                    "LicenseRenewalDate", "IsRestricted", "EthicsAndAgencyOnly", "IsBicEligible"],
-                group.Select(row => new object?[] { Guid.NewGuid(), id, State, row.LicenseNumber, row.Name,
-                    row.LicenseType, row.SourceLicenseType, row.Status, row.ExpirationDate, false, false, false }).ToList(), ct);
+                    "LicenseRenewalDate", "RelatedLicenseName", "IsRestricted", "EthicsAndAgencyOnly", "IsBicEligible"],
+                group.Select(row => new object?[] { licenseeIds[at++], id, State, row.LicenseNumber, row.Name,
+                    row.LicenseType, row.SourceLicenseType, row.Status, row.ExpirationDate,
+                    BusinessName(row) is { Length: > 0 and <= 160 } business ? business : null, false, false, false }).ToList(), ct);
             total += group.Length; staged?.Invoke(total);
+        }
+        var firmIds = firms.Firms.Select(_ => Guid.NewGuid()).ToArray();
+        foreach (var group in firms.Firms.Select((firm, index) => (firm, index)).Chunk(100))
+        {
+            ct.ThrowIfCancellationRequested();
+            await FloridaBulkImportService.InsertBatch(connection, sqlTransaction, "RegulatoryFirms",
+                ["Id", "SnapshotId", "State", "LicenseNumber", "LegalName", "TradeName", "LicenseStatus",
+                    "LicenseIssuedDate", "LicenseRenewalDate", "Address", "QualifyingBrokerName", "Industry"],
+                group.Select(item => new object?[] { firmIds[item.index], id, State, item.firm.LicenseNumber,
+                    Truncate(item.firm.LegalName, 200), null, "Active", null, null, Truncate(item.firm.Address, 500),
+                    Truncate(item.firm.QualifyingBrokerName, 160), RegulatoryIndustries.RealEstate }).ToList(), ct);
+        }
+        foreach (var group in firms.Links.Chunk(100))
+        {
+            ct.ThrowIfCancellationRequested();
+            await FloridaBulkImportService.InsertBatch(connection, sqlTransaction, "RegulatoryFirmLicenseeAffiliations",
+                ["Id", "SnapshotId", "FirmId", "LicenseeId", "RelationshipEffectiveDate", "IsBrokerInCharge", "BrokerInChargeName"],
+                group.Select(link => new object?[] { Guid.NewGuid(), id, firmIds[link.Firm], licenseeIds[link.Licensee], null,
+                    link.IsBrokerInCharge,
+                    link.IsBrokerInCharge ? Truncate(firms.Firms[link.Firm].QualifyingBrokerName, 160) : null }).ToList(), ct);
         }
         ct.ThrowIfCancellationRequested();
         await BulkRosterPublicationGuard.CommitAsync(db, transaction, id, ct);
@@ -177,5 +201,49 @@ public sealed class MontanaRreBulkImportService(ApplicationDbContext db)
         value.Length is > 0 && value.Length <= maximum ? value : throw new InvalidDataException("Invalid Montana " + field + ".");
     private static DateOnly? Date(string value) => value.Length == 0 ? null
         : DateOnly.TryParseExact(value, ["MM/dd/yyyy", "M/d/yyyy"], CultureInfo.InvariantCulture, DateTimeStyles.None, out var date)
-            ? date : throw new InvalidDataException("Invalid Montana published expiration date.");
+                    ? date : throw new InvalidDataException("Invalid Montana published expiration date.");
+    private static string? Truncate(string? value, int length) =>
+        value is null ? null : value.Length <= length ? value : value[..length];
+    private static string BusinessName(MontanaRreRecord row) => row.Fields[4].Trim();
+    private static string Normalize(string value) =>
+        string.Join(' ', value.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)).ToUpperInvariant();
+
+    /// <summary>
+    /// Montana publishes no firm roster, so a firm is derived from each distinct Business Name + City printed on
+    /// licensee rows (one brand in several cities is several offices). Rows with a blank Business Name stay unlinked;
+    /// sole proprietors whose Business Name is their own name are kept as firms. The firm number is a stable synthetic
+    /// key ("MT-BN-" + SHA-256 prefix of the normalized name|city) and the broker in charge is set only when the group
+    /// has exactly one Broker License.
+    /// </summary>
+    public static MontanaRreFirms BuildFirms(IReadOnlyList<MontanaRreRecord> people)
+    {
+        var firms = new List<MontanaRreFirm>();
+        var links = new List<MontanaRreFirmLink>();
+        var groups = people.Select((row, index) => (Row: row, Index: index))
+            .Where(item => Normalize(BusinessName(item.Row)).Length > 0)
+            .GroupBy(item => Normalize(BusinessName(item.Row)) + "|" + Normalize(item.Row.Fields[7]), StringComparer.Ordinal)
+            .OrderBy(group => group.Key, StringComparer.Ordinal);
+        foreach (var group in groups)
+        {
+            var members = group.ToList();
+            static string Common(IEnumerable<string> values) => values.GroupBy(value => value, StringComparer.Ordinal)
+                .OrderByDescending(item => item.Count()).ThenBy(item => item.Key, StringComparer.Ordinal).First().Key;
+            var name = Common(members.Select(item => string.Join(' ',
+                BusinessName(item.Row).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))));
+            var city = Common(members.Select(item => item.Row.Fields[7].Trim()));
+            var places = members.Select(item => (State: item.Row.Fields[8].Trim(), Zip: item.Row.Fields[9].Trim())).Distinct().ToList();
+            var tail = places.Count == 1 ? $"{places[0].State} {places[0].Zip}".Trim() : "";
+            var address = string.Join(", ", new[] { city, tail }.Where(part => part.Length > 0));
+            var brokers = members.Where(item => item.Row.LicenseType == "Broker License").ToList();
+            var bic = brokers.Count == 1 && brokers[0].Row.Name.Length > 0 ? brokers[0].Index : -1;
+            var number = "MT-BN-" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(group.Key)))[..12];
+            firms.Add(new(number, name, address.Length == 0 ? null : address, bic >= 0 ? people[bic].Name : null));
+            links.AddRange(members.Select(item => new MontanaRreFirmLink(firms.Count - 1, item.Index, item.Index == bic)));
+        }
+        return new(firms, links);
+    }
 }
+
+public sealed record MontanaRreFirm(string LicenseNumber, string LegalName, string? Address, string? QualifyingBrokerName);
+public sealed record MontanaRreFirmLink(int Firm, int Licensee, bool IsBrokerInCharge);
+public sealed record MontanaRreFirms(IReadOnlyList<MontanaRreFirm> Firms, IReadOnlyList<MontanaRreFirmLink> Links);

@@ -9,9 +9,30 @@ using Microsoft.Playwright;
 namespace Lms.Web.Services;
 
 public sealed class PennsylvaniaPalsBulkRosterProvider(string? checkpointRoot = null,
-    EgressIpRotator? egressIpRotator = null)
+    EgressIpRotator? egressIpRotator = null, Func<IReadOnlySet<string>?>? selectedTypes = null)
     : IBulkRosterProvider, IBulkRosterFileDownloader, IBulkRosterCheckpointProvider
 {
+    public static IReadOnlyList<LicenseTypeDefinition> TypeCatalog { get; } = new[]
+    {
+        "Real Estate Salesperson-Standard", "Real Estate Salesperson-Reciprocal",
+        "Associate Broker (AB)-Standard", "Associate Broker (AB)-Reciprocal",
+        "Broker (Sole Proprietor)-Standard", "Broker (Sole Proprietor)-Reciprocal",
+        "Broker (Corp LLC Partner)-Standard", "Broker (Corp LLC Partner)-Reciprocal",
+        "Broker Multi-Licensee-Standard", "Broker Multi-Licensee-Reciprocal", "Broker Exam (BE)",
+        "Builder Owner Salesperson-Standard", "Builder Owner Salesperson-Reciprocal", "Builder-Owner Registration",
+        "Campground Membership Salesperson-STD", "Time Share Salesperson-Standard",
+        "Cemetery Salesperson-Standard", "Cemetery Associate Broker-Standard",
+        "Cemetery Broker (Sole Prop)-Standard", "Cemetery Broker (Corp Partner LLC)-STD",
+        "Cemetery Broker of Record-Standard", "Cemetery Registration-Standard",
+        "Rental Listing Referral Agent (RR)-STD", "Rental Listing Referral Agent (SR)-STD",
+        "Manager of Record-Standard", "Promotional Property", "Promotional Property Developer",
+        "Branch Office", "Real Estate Education Provider (RE)", "Real Estate Education Provider (RU)",
+        "Real Estate Education Provider (RUC)", "RE Satellite Education Provider",
+        "Real Estate Instructor", "Real Estate Course", "Real Estate CE Course"
+    }.Select(name => new LicenseTypeDefinition(name, LicenseTypeDefinition.RealEstate, name == "Branch Office")).ToArray();
+    public IReadOnlyList<LicenseTypeDefinition> Types => TypeCatalog;
+    public string? TypeNote => "PALS is searched one license type at a time, so only the selected types are walked; "
+        + "saved results of skipped types are left out, and the partial roster is held for review.";
     public BulkRosterResumePolicy ResumePolicy => new(
         TimeSpan.FromDays(7), false,
         "Completed partitions and partial pages resume for seven days; every new campaign refreshes each listing and its detail before combined fingerprint comparison.");
@@ -142,6 +163,12 @@ public sealed class PennsylvaniaPalsBulkRosterProvider(string? checkpointRoot = 
                         .Select(Path.GetFileName).ToHashSet(StringComparer.OrdinalIgnoreCase);
                 }
                 var restored = allRows.Count - beforeRestore;
+                if (selectedTypes?.Invoke() is { } keep)
+                {
+                    foreach (var key in allRows.Where(pair => !keep.Contains(pair.Value.LicenceType ?? "")).Select(pair => pair.Key).ToArray())
+                        allRows.Remove(key);
+                    restored = Math.Max(0, allRows.Count - beforeRestore);
+                }
                 if (restored > 0)
                 {
                     await ReportTypeProgressAsync("Completed checkpoint totals remain available to collection.");
@@ -157,9 +184,13 @@ public sealed class PennsylvaniaPalsBulkRosterProvider(string? checkpointRoot = 
                     + "checkpoints will not be scanned again during the walk", allRows.Count, 0);
             }
             var scope = await session.DiscoverScopeAsync(mode, ct);
+            var chosenTypes = selectedTypes?.Invoke();
             var queue = new Queue<PennsylvaniaPalsPartition>(
-                scope.LicenseTypes.Select(type =>
+                scope.LicenseTypes.Where(type => chosenTypes is null || chosenTypes.Contains(type.Name)).Select(type =>
                     new PennsylvaniaPalsPartition(mode, type.Name, type.Value, "", "")));
+            if (chosenTypes is not null)
+                recordProgress($"Partial collection: {queue.Count:N0} {mode} license types selected; "
+                    + "the result will be held for review.", allRows.Count, null);
             var deferred = new List<(PennsylvaniaPalsPartition Partition, string Error)>();
             var deferralPass = 0;
             while (queue.Count > 0 || (deferred.Count > 0 && deferralPass < MaximumDeferralPasses))
@@ -342,8 +373,13 @@ public sealed class PennsylvaniaPalsBulkRosterProvider(string? checkpointRoot = 
         await using (var output = new FileStream(partial, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             await JsonSerializer.SerializeAsync(output, capture, JsonOptions, ct);
         File.Move(partial, path, overwrite: false);
+        // A partial run keeps the saved index entries of the types it did not visit.
+        var savedIndex = selectedTypes?.Invoke() is null
+            ? currentIndex
+            : previousIndex.Concat(currentIndex).GroupBy(pair => pair.Key, StringComparer.Ordinal)
+                .ToDictionary(group => group.Key, group => group.Last().Value, StringComparer.Ordinal);
         await ScrapingCollectorKit.SaveListingIndexAsync(
-            root, "pennsylvania-roster", currentIndex, ct);
+            root, "pennsylvania-roster", savedIndex, ct);
         File.Delete(activeMarker);
         var bytes = new FileInfo(path).Length;
         progress(bytes, bytes);
@@ -453,9 +489,9 @@ public sealed class PennsylvaniaPalsBulkRosterProvider(string? checkpointRoot = 
                     }
                     catch (PennsylvaniaDetailServerErrorException error)
                     {
-                        recordProgress($"Pennsylvania PALS detail {listing.LicenseNumber} deferred after HTTP 500; "
+                        recordProgress($"Pennsylvania PALS license #{listing.LicenseNumber}: detail deferred after HTTP 500; "
                             + "continuing with the next license", counts.Verified, 0);
-                        warnings.Add($"Pennsylvania detail {listing.LicenseNumber} deferred: {error.Message}");
+                        warnings.Add($"Pennsylvania license #{listing.LicenseNumber}: detail deferred - {error.Message}");
                         return new PennsylvaniaPalsDetailEvidence(listing.LicenseNumber, priorContent, error.Message);
                     }
                     if (DetailRejectionReason(content, listing) is { } reason)
@@ -464,7 +500,7 @@ public sealed class PennsylvaniaPalsBulkRosterProvider(string? checkpointRoot = 
                 },
                 error =>
                 {
-                    warnings.Add($"Pennsylvania detail {listing.LicenseNumber} deferred: {error}");
+                    warnings.Add($"Pennsylvania license #{listing.LicenseNumber}: detail deferred - {error}");
                     return new PennsylvaniaPalsDetailEvidence(
                         listing.LicenseNumber, priorContent, error);
                 },
@@ -1666,10 +1702,13 @@ public sealed class PennsylvaniaBulkCollectionOptions : FloridaBulkCollectionOpt
 public sealed class PennsylvaniaBulkCollectionService(
     IServiceScopeFactory scopes, IHttpClientFactory clients, IHostApplicationLifetime lifetime,
     IWebHostEnvironment environment, IOptions<PennsylvaniaBulkCollectionOptions> options,
-    ILogger<PennsylvaniaBulkCollectionService> logger, EgressIpRotator egressIpRotator,
+    ILogger<PennsylvaniaBulkCollectionService> logger,
+    EgressIpRotator egressIpRotator,
+    LicenseTypeSelection? typeSelection = null,
     BulkCollectionScheduleStore? schedules = null)
     : BulkCollectionService(scopes, clients, lifetime, environment, options.Value, logger,
         new PennsylvaniaPalsBulkRosterProvider(Path.Combine(environment.ContentRootPath,
             string.IsNullOrWhiteSpace(options.Value.ArchiveDirectory)
                 ? Path.Combine("App_Data", "pennsylvania-pals-bulk")
-                : options.Value.ArchiveDirectory, "checkpoints"), egressIpRotator), schedules);
+                : options.Value.ArchiveDirectory, "checkpoints"), egressIpRotator,
+            () => typeSelection?.Selected("Pennsylvania", PennsylvaniaPalsBulkRosterProvider.TypeCatalog)), schedules);

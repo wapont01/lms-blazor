@@ -26,6 +26,21 @@ public sealed class CollectionPowerSettingsTests
     }
 
     [Fact]
+    public void SoundMuteSurvivesRestartAndCorruptFileFallsBackToSoundOn()
+    {
+        var file = Path.Combine(Path.GetTempPath(), $"collection-alarm-{Guid.NewGuid():N}.json");
+        try
+        {
+            Assert.False(new CollectionAlarmSettings(file).Muted);
+            new CollectionAlarmSettings(file).SetMuted(true);
+            Assert.True(new CollectionAlarmSettings(file).Muted);
+            File.WriteAllText(file, "not-json");
+            Assert.False(new CollectionAlarmSettings(file).Muted);
+        }
+        finally { File.Delete(file); }
+    }
+
+    [Fact]
     public async Task RunningCollectionRespondsToAdminChangesAndPowerSourceSwitches()
     {
         var file = Path.Combine(Path.GetTempPath(), $"collection-power-{Guid.NewGuid():N}.json");

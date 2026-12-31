@@ -184,7 +184,9 @@ public sealed class NebraskaNrecBulkImportService(ApplicationDbContext db)
         }
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         var existing = await db.RegulatoryDataSnapshots.SingleOrDefaultAsync(s => s.Id == id, ct);
-        if (existing is not null)
+        // A saved snapshot that no longer matches what this parser derives is never edited or emptied: the
+        // roster is stored as a new revision that goes to admin review, and the saved snapshot stays as it is.
+        for (var revision = 1; existing is not null; revision++)
         {
             var expectedCompanyEvidence = CompanyEvidence(capture);
             var expectedCompanies = expectedCompanyEvidence.Values
@@ -200,10 +202,9 @@ public sealed class NebraskaNrecBulkImportService(ApplicationDbContext db)
                     && firm.LicenseStatus == (string.IsNullOrWhiteSpace(pair.Value.LicenseStatus)
                         ? null : pair.Value.LicenseStatus)
                     && firm.Address == BuildAddress(pair.Value));
-            if (existing.State != State || existing.ParserVersion != ParserVersion
-                || await db.RegulatorySourceRecords.CountAsync(row => row.SnapshotId == id, ct) != observations.Count)
-                throw new InvalidDataException("Existing Nebraska snapshot differs from validated capture.");
-            if (await db.RegulatoryLicensees.CountAsync(row => row.SnapshotId == id, ct) == grouped.Length
+            if (existing.State == State && existing.ParserVersion == ParserVersion
+                && await db.RegulatorySourceRecords.CountAsync(row => row.SnapshotId == id, ct) == observations.Count
+                && await db.RegulatoryLicensees.CountAsync(row => row.SnapshotId == id, ct) == grouped.Length
                 && companiesMatch
                 && await db.RegulatoryFirmLicenseeAffiliations.CountAsync(row => row.SnapshotId == id, ct) > 0)
             {
@@ -211,11 +212,9 @@ public sealed class NebraskaNrecBulkImportService(ApplicationDbContext db)
                 staged?.Invoke(observations.Count);
                 return id;
             }
-            db.RegulatoryFirmLicenseeAffiliations.RemoveRange(
-                db.RegulatoryFirmLicenseeAffiliations.Where(row => row.SnapshotId == id));
-            db.RegulatoryLicensees.RemoveRange(db.RegulatoryLicensees.Where(row => row.SnapshotId == id));
-            db.RegulatoryFirms.RemoveRange(db.RegulatoryFirms.Where(row => row.SnapshotId == id));
-            await db.SaveChangesAsync(ct);
+            id = new Guid(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes($"{fingerprint}|revision-{revision}"))
+                .AsSpan(0, 16));
+            existing = await db.RegulatoryDataSnapshots.SingleOrDefaultAsync(s => s.Id == id, ct);
         }
         if (existing is null)
         {

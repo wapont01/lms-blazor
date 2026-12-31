@@ -320,6 +320,12 @@ record counts with an indeterminate transaction progress bar. Updates poll every
 five seconds. Unknown file lengths and overall remaining time are not guessed.
 Completed/cancelled/failed runs retain a fixed duration and the last successful
 completion timestamp stays distinct from the end of an unsuccessful run.
+**Collected license types** shows a record count per type, with the total at the
+bottom of the Records column. For file-based collectors, it shows the saved
+import, including snapshots awaiting review, and groups firm and office records
+together. It does not count files still being staged. Scrapers that report live
+counts keep updating the table. **Search strategy** describes how each source
+provides license details.
 
 Both Regulatory Directory and State Statistics show the state bulk panel with
 one action button beside the heading: **Collect now** while idle, switching to

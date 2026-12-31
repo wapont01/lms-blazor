@@ -419,39 +419,55 @@ else if (!string.IsNullOrEmpty(_rosterState))
         {
             while (await timer.WaitForNextTickAsync(_disposed.Token))
             {
-                await InvokeAsync(async () =>
+                // Read the page state on the renderer, but run the queries off it so collector status updates
+                // on this page keep rendering while the directory reloads.
+                var (skip, current, licenseeState, campaignState) = (true, _snapshots, (string?)null, (string?)null);
+                await InvokeAsync(() =>
                 {
-                    if (_isWorking || _isLoadingLicensees || _isLoadingCampaignTargets) return;
-                    try
+                    skip = _isWorking || _isLoadingLicensees || _isLoadingCampaignTargets;
+                    current = _snapshots;
+                    licenseeState = _licenseesLoaded ? _licenseeState ?? string.Empty : null;
+                    campaignState = _campaignTargetsLoaded ? _campaignState ?? string.Empty : null;
+                });
+                if (skip) continue;
+                try
+                {
+                    await using var scope = ScopeFactory.CreateAsyncScope();
+                    var directory = scope.ServiceProvider.GetRequiredService<IRegulatoryDirectoryService>();
+                    var snapshots = await directory.GetRecentSnapshotsAsync();
+                    if (snapshots.SequenceEqual(current)) continue;
+                    var licensees = licenseeState is not null
+                        ? await directory.GetApprovedLicenseesAsync(string.IsNullOrWhiteSpace(licenseeState) ? null : licenseeState)
+                        : null;
+                    var targets = campaignState is not null
+                        ? await directory.GetCampaignFirmTargetsAsync(string.IsNullOrWhiteSpace(campaignState) ? null : campaignState)
+                        : null;
+                    await InvokeAsync(() =>
                     {
-                        await using var scope = ScopeFactory.CreateAsyncScope();
-                        var directory = scope.ServiceProvider.GetRequiredService<IRegulatoryDirectoryService>();
-                        var snapshots = await directory.GetRecentSnapshotsAsync();
-                        if (snapshots.SequenceEqual(_snapshots)) return;
-                        var licensees = _licenseesLoaded
-                            ? await directory.GetApprovedLicenseesAsync(string.IsNullOrWhiteSpace(_licenseeState) ? null : _licenseeState)
-                            : null;
-                        var targets = _campaignTargetsLoaded
-                            ? await directory.GetCampaignFirmTargetsAsync(string.IsNullOrWhiteSpace(_campaignState) ? null : _campaignState)
-                            : null;
+                        if (_isWorking || _isLoadingLicensees || _isLoadingCampaignTargets) return;
                         _snapshots = snapshots;
-                        if (licensees is not null) _licensees = licensees;
-                        if (targets is not null) _campaignTargets = targets;
+                        if (licensees is not null && _licenseesLoaded && (_licenseeState ?? string.Empty) == licenseeState)
+                            _licensees = licensees;
+                        if (targets is not null && _campaignTargetsLoaded && (_campaignState ?? string.Empty) == campaignState)
+                            _campaignTargets = targets;
                         if (_message == AutoReloadError)
                         {
                             _message = null;
                             _hasError = false;
                         }
                         StateHasChanged();
-                    }
-                    catch (Exception exception) when (exception is InvalidOperationException or DbException)
+                    });
+                }
+                catch (Exception exception) when (exception is InvalidOperationException or DbException)
+                {
+                    Logger.LogWarning(exception, "Automatic regulatory directory reload failed");
+                    await InvokeAsync(() =>
                     {
-                        Logger.LogWarning(exception, "Automatic regulatory directory reload failed");
                         _hasError = true;
                         _message = AutoReloadError;
                         StateHasChanged();
-                    }
-                });
+                    });
+                }
             }
         }
         catch (OperationCanceledException) when (_disposed.IsCancellationRequested) { }

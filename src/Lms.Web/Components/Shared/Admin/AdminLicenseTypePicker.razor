@@ -1,0 +1,91 @@
+@using Lms.Web.Services
+@inject LicenseTypeSelection Selection
+
+@if (Types.Count == 0 && _imported.Count > 0)
+{
+    <details class="type-group" open>
+    <summary>Industries and License Types</summary>
+    <div class="type-picker" role="group" aria-label="@($"{Collection.State} imported license types")">
+        <label class="type-head">
+            <input type="checkbox" checked disabled />
+            <b>Real estate</b> <span class="muted-text">(all @_imported.Count types)</span>
+        </label>
+        @foreach (var type in _imported)
+        {
+            <label class="type-item">
+                <input type="checkbox" checked disabled />
+                @type.Key <span class="muted-text">· @type.Value.ToString("N0")</span>
+            </label>
+        }
+        <span class="muted-text type-note">This source delivers every type at once (file import or an unfiltered scrape), so all types are always collected.</span>
+    </div>
+    </details>
+}
+else if (Types.Count > 0)
+{
+    <details class="type-group" open>
+    <summary>Industries and License Types</summary>
+    <div class="type-picker" role="group" aria-label="@($"{Collection.State} license types to collect")">
+        <label class="type-head" title="Select or clear every real estate license type">
+            <input type="checkbox" checked="@AllSelected" disabled="@Disabled" @onchange="ToggleAll" />
+            <b>Real estate</b> <span class="muted-text">(@SelectedCount of @Types.Count)</span>
+        </label>
+        @foreach (var type in Types)
+        {
+            var key = type.Key;
+            <label class="type-item">
+                <input type="checkbox" checked="@IsSelected(key)" disabled="@Disabled" @onchange="e => Toggle(key, (bool)e.Value!)" />
+                @type.Display@(type.IsFirm && !type.Display.Contains("firm", StringComparison.OrdinalIgnoreCase) ? " (firm)" : "")
+                @if (CountFor(key) is > 0 and var count)
+                {
+                    <span class="muted-text">· @count.ToString("N0")</span>
+                }
+            </label>
+        }
+        @if (Collection.LicenseTypeNote is { } note)
+        {
+            <span class="muted-text type-note">@note</span>
+        }
+        @if (SelectedCount == 0)
+        {
+            <span class="type-warning" role="alert">Select at least one type to collect.</span>
+        }
+        else if (SelectedCount < Types.Count)
+        {
+            <span class="muted-text">Only the selected types are collected; the result is held for review as a partial roster.</span>
+        }
+    </div>
+    </details>
+}
+
+@code {
+    [Parameter, EditorRequired] public BulkCollectionService Collection { get; set; } = default!;
+    [Parameter] public bool Disabled { get; set; }
+
+    private IReadOnlyList<KeyValuePair<string, int>> _imported = [];
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (Collection.LicenseTypes.Count == 0) _imported = await Collection.ImportedTypeCountsAsync();
+    }
+
+    private IReadOnlyList<LicenseTypeDefinition> Types => Collection.LicenseTypes
+        .Where(type => type.Category == LicenseTypeDefinition.RealEstate).ToArray();
+    private IReadOnlyDictionary<string, int> Totals => Collection.GetTypeTotals()?.Totals
+        ?? new Dictionary<string, int>();
+    private int CountFor(string key) => Totals.Where(item => item.Key == key || item.Key == "Inactive " + key).Sum(item => item.Value);
+    private bool IsSelected(string key) => Selection.Selected(Collection.State, Collection.LicenseTypes)?.Contains(key) ?? true;
+    private int SelectedCount => Types.Count(type => IsSelected(type.Key));
+    private bool AllSelected => SelectedCount == Types.Count;
+
+    private void Save(IEnumerable<string> keys) => Selection.Set(Collection.State, keys, Collection.LicenseTypes);
+
+    private void ToggleAll(ChangeEventArgs e) =>
+        Save((bool)e.Value! ? Types.Select(type => type.Key) : []);
+
+    private void Toggle(string key, bool selected)
+    {
+        var keys = Types.Where(type => IsSelected(type.Key)).Select(type => type.Key).Where(item => item != key);
+        Save(selected ? keys.Append(key) : keys);
+    }
+}

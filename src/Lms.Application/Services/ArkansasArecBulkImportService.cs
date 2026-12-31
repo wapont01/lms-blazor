@@ -14,7 +14,7 @@ public sealed class ArkansasArecBulkImportService(ApplicationDbContext db)
     public const string State = "Arkansas";
     public const string SourcePage = "https://labor.arkansas.gov/licensing/real-estate-commission/arec-roster/agent-search/";
     public const string FileName = "arkansas-arec-roster.json";
-    public const string ParserVersion = "arkansas-arec-agent-roster-v1";
+    public const string ParserVersion = "arkansas-arec-agent-roster-v2";
 
     private const string SourceName = "Arkansas AREC statewide agent roster";
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNameCaseInsensitive = true };
@@ -91,6 +91,7 @@ public sealed class ArkansasArecBulkImportService(ApplicationDbContext db)
         var snapshotId = new Guid(snapshotHash.AsSpan(0, 16));
         var records = ReadCapture(path);
         var licensees = BuildLicensees(records, snapshotId);
+        var (firms, affiliations) = BuildFirms(records, licensees, snapshotId);
 
         var existing = await db.RegulatoryDataSnapshots.SingleOrDefaultAsync(
             snapshot => snapshot.Id == snapshotId, cancellationToken);
@@ -101,6 +102,8 @@ public sealed class ArkansasArecBulkImportService(ApplicationDbContext db)
                 || existing.SourceUrl != SourcePage
                 || existing.Status is not (RegulatorySnapshotStatuses.Approved or RegulatorySnapshotStatuses.PendingReview)
                 || await db.RegulatoryLicensees.CountAsync(record => record.SnapshotId == snapshotId, cancellationToken) != licensees.Count
+                || await db.RegulatoryFirms.CountAsync(firm => firm.SnapshotId == snapshotId, cancellationToken) != firms.Count
+                || await db.RegulatoryFirmLicenseeAffiliations.CountAsync(link => link.SnapshotId == snapshotId, cancellationToken) != affiliations.Count
                 || records.Any(record => record.Detail is not null)
                     && await db.RegulatorySourceRecords.CountAsync(record => record.SnapshotId == snapshotId, cancellationToken) != records.Count)
             {
@@ -110,11 +113,17 @@ public sealed class ArkansasArecBulkImportService(ApplicationDbContext db)
             return snapshotId;
         }
 
+        var sourceName = $"{SourceName} ({entries[0].Rows:N0} source rows; {licensees.Count:N0} unique licenses; {firms.Count:N0} firms)";
+        if (sourceName.Length > 120)
+        {
+            sourceName = $"{SourceName} ({entries[0].Rows:N0} source rows; {licensees.Count:N0} unique licenses)";
+        }
+
         var snapshot = new RegulatoryDataSnapshot
         {
             Id = snapshotId,
             State = State,
-            SourceName = $"{SourceName} ({entries[0].Rows:N0} source rows; {licensees.Count:N0} unique licenses)",
+            SourceName = sourceName,
             SourceUrl = SourcePage,
             ParserVersion = ParserVersion,
             RetrievedAtUtc = entries[0].VerifiedAtUtc.UtcDateTime,
@@ -125,6 +134,8 @@ public sealed class ArkansasArecBulkImportService(ApplicationDbContext db)
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         db.RegulatoryDataSnapshots.Add(snapshot);
         db.RegulatoryLicensees.AddRange(licensees);
+        db.RegulatoryFirms.AddRange(firms);
+        db.RegulatoryFirmLicenseeAffiliations.AddRange(affiliations);
         db.RegulatorySourceRecords.AddRange(records.Select((record, index) => new RegulatorySourceRecord
         {
             SnapshotId = snapshotId,
@@ -177,6 +188,114 @@ public sealed class ArkansasArecBulkImportService(ApplicationDbContext db)
 
         return licensees.Values.ToList();
     }
+
+    /// <summary>
+    /// AREC licenses people, not firms: a firm is the company of a principal broker. Each license referenced as a
+    /// principal broker (detail "pbroker"), and each PB license that names no other principal broker, becomes a firm
+    /// keyed by that broker's license number. Licensees are linked by their pbroker; rows without one fall back to an
+    /// exact company-name match only when exactly one firm carries that name.
+    /// </summary>
+    public static (List<RegulatoryFirm> Firms, List<RegulatoryFirmLicenseeAffiliation> Affiliations) BuildFirms(
+        IReadOnlyList<ArkansasArecRecord> records, IReadOnlyList<RegulatoryLicensee> licensees, Guid snapshotId)
+    {
+        static string? Principal(ArkansasArecRecord record) => EmptyToNull(record.Detail?.PrincipalBroker);
+        static string? Company(ArkansasArecRecord record) => record.Company ?? EmptyToNull(record.Detail?.Company);
+
+        var unique = new Dictionary<string, ArkansasArecRecord>(StringComparer.OrdinalIgnoreCase);
+        foreach (var record in records)
+        {
+            unique.TryAdd(record.LicenseNumber!, record);
+        }
+
+        var firmNumbers = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var record in unique.Values)
+        {
+            if (Principal(record) is { } principal && unique.ContainsKey(principal))
+            {
+                firmNumbers.Add(unique[principal].LicenseNumber!);
+            }
+            else if (Principal(record) is null
+                     && record.LicenseNumber!.StartsWith("PB", StringComparison.OrdinalIgnoreCase))
+            {
+                firmNumbers.Add(record.LicenseNumber);
+            }
+        }
+
+        var firms = new List<RegulatoryFirm>();
+        var firmByNumber = new Dictionary<string, RegulatoryFirm>(StringComparer.OrdinalIgnoreCase);
+        var firmsByCompany = new Dictionary<string, List<RegulatoryFirm>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var number in firmNumbers)
+        {
+            var broker = unique[number];
+            var company = Company(broker);
+            var firm = new RegulatoryFirm
+            {
+                Id = Guid.NewGuid(),
+                SnapshotId = snapshotId,
+                State = State,
+                LicenseNumber = broker.LicenseNumber!,
+                LegalName = Truncate(company ?? broker.Name!, 200)!,
+                LicenseStatus = broker.Status,
+                Address = Truncate(Address(broker), 500),
+                QualifyingBrokerName = Truncate(broker.Name, 160),
+                Industry = RegulatoryIndustries.RealEstate
+            };
+            firms.Add(firm);
+            firmByNumber.Add(firm.LicenseNumber, firm);
+            if (company is not null)
+            {
+                (firmsByCompany.TryGetValue(company, out var list) ? list : firmsByCompany[company] = []).Add(firm);
+            }
+        }
+
+        var licenseeByNumber = licensees.ToDictionary(licensee => licensee.LicenseNumber, StringComparer.OrdinalIgnoreCase);
+        var affiliations = new List<RegulatoryFirmLicenseeAffiliation>();
+        foreach (var record in unique.Values)
+        {
+            RegulatoryFirm? firm = null;
+            if (Principal(record) is { } principal)
+            {
+                firmByNumber.TryGetValue(principal, out firm);
+            }
+            else if (!firmByNumber.TryGetValue(record.LicenseNumber!, out firm)
+                     && Company(record) is { } company
+                     && firmsByCompany.TryGetValue(company, out var candidates)
+                     && candidates.Count == 1)
+            {
+                firm = candidates[0];
+            }
+
+            if (firm is null || !licenseeByNumber.TryGetValue(record.LicenseNumber!, out var licensee)) continue;
+            var isBroker = string.Equals(firm.LicenseNumber, record.LicenseNumber, StringComparison.OrdinalIgnoreCase);
+            affiliations.Add(new RegulatoryFirmLicenseeAffiliation
+            {
+                SnapshotId = snapshotId,
+                FirmId = firm.Id,
+                LicenseeId = licensee.Id,
+                IsBrokerInCharge = isBroker,
+                BrokerInChargeName = isBroker ? firm.QualifyingBrokerName : null
+            });
+        }
+
+        return (firms, affiliations);
+    }
+
+    private static string? Address(ArkansasArecRecord record)
+    {
+        var detail = record.Detail;
+        var parts = new[]
+        {
+            EmptyToNull(detail?.Address1) ?? record.Address1,
+            EmptyToNull(detail?.Address2),
+            EmptyToNull(detail?.City) ?? record.City,
+            EmptyToNull($"{EmptyToNull(detail?.AddressState)} {EmptyToNull(detail?.Zip) ?? record.Zip}")
+        };
+        var address = string.Join(", ", parts.Where(part => part is not null));
+        return address.Length == 0 ? null : address;
+    }
+
+    private static string? Truncate(string? value, int length) =>
+        value is null ? null : value.Length <= length ? value : value[..length];
 
     private static IReadOnlyList<ArkansasArecRecord> ReadCapture(string path)
     {

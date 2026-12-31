@@ -118,25 +118,22 @@ public sealed class OklahomaOrecBulkImportService(ApplicationDbContext db)
         var id = new Guid(fingerprint.AsSpan(0, 16));
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         var existing = await db.RegulatoryDataSnapshots.SingleOrDefaultAsync(snapshot => snapshot.Id == id, ct);
-        if (existing is not null)
+        // A saved snapshot that no longer matches what this parser derives is never edited or emptied: the
+        // roster is stored as a new revision that goes to admin review, and the saved snapshot stays as it is.
+        for (var revision = 1; existing is not null; revision++)
         {
-            if (existing.State != State || existing.ParserVersion != ParserVersion
-                || await db.RegulatorySourceRecords.CountAsync(row => row.SnapshotId == id, ct) != totalRows)
-                throw new InvalidDataException("Existing Oklahoma snapshot differs from the verified capture.");
-            var licenseeCount = await db.RegulatoryLicensees.CountAsync(row => row.SnapshotId == id, ct);
-            var firmCount = await db.RegulatoryFirms.CountAsync(row => row.SnapshotId == id, ct);
-            if (licenseeCount == verifiedRegistrants.Length && firmCount == verifiedFacilities.Length)
+            if (existing.State == State && existing.ParserVersion == ParserVersion
+                && await db.RegulatorySourceRecords.CountAsync(row => row.SnapshotId == id, ct) == totalRows
+                && await db.RegulatoryLicensees.CountAsync(row => row.SnapshotId == id, ct) == verifiedRegistrants.Length
+                && await db.RegulatoryFirms.CountAsync(row => row.SnapshotId == id, ct) == verifiedFacilities.Length)
             {
                 staged?.Invoke(totalRows);
                 await transaction.CommitAsync(ct);
                 return id;
             }
-
-            db.RegulatoryFirmLicenseeAffiliations.RemoveRange(
-                db.RegulatoryFirmLicenseeAffiliations.Where(row => row.SnapshotId == id));
-            db.RegulatoryLicensees.RemoveRange(db.RegulatoryLicensees.Where(row => row.SnapshotId == id));
-            db.RegulatoryFirms.RemoveRange(db.RegulatoryFirms.Where(row => row.SnapshotId == id));
-            await db.SaveChangesAsync(ct);
+            id = new Guid(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(
+                Convert.ToHexString(fingerprint) + $"|revision-{revision}")).AsSpan(0, 16));
+            existing = await db.RegulatoryDataSnapshots.SingleOrDefaultAsync(snapshot => snapshot.Id == id, ct);
         }
 
         var now = DateTime.UtcNow;

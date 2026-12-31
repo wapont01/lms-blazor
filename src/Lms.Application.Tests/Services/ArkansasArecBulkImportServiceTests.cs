@@ -101,6 +101,50 @@ public sealed class ArkansasArecBulkImportServiceTests
     }
 
     [Fact]
+    public async Task ImportArchive_BuildsPrincipalBrokerFirmsAndLinksLicenseesIdempotently()
+    {
+        static object Row(string number, string name, string company, string? pbroker) => new
+        {
+            license_num = number, fullname = name, status = "Active", expiration_date = "2027-12-31",
+            company, address1 = "1 MAIN ST", city = "LITTLE ROCK", zip = "72201", accrued_ce = "7", is_ce_filed = "Yes",
+            detail = new
+            {
+                license_num = number, fullname = name, company, address1 = "1 MAIN ST", address2 = "STE 2",
+                city = "LITTLE ROCK", state = "AR", zip = "72201", pbroker,
+                retrievedAtUtc = DateTimeOffset.UtcNow.AddMinutes(-1), responseSha256 = new string('A', 64)
+            }
+        };
+        using var archive = Archive.Create(
+            Row("PB00000001", "PRINCIPAL ONE", "ACME REALTY", "PB00000001"),
+            Row("SA00000002", "SALES TWO", "ACME REALTY", "PB00000001"),
+            Row("AB00000003", "ASSOCIATE THREE", "ACME REALTY", "PB00000001"),
+            Row("SA00000004", "SALES FOUR", "ACME REALTY", ""),
+            Row("SA00000005", "SALES FIVE", "UNKNOWN REALTY", "PB00000099"));
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        await using var db = new ApplicationDbContext(new DbContextOptionsBuilder<ApplicationDbContext>().UseSqlite(connection).Options);
+        await db.Database.EnsureCreatedAsync();
+        var importer = new ArkansasArecBulkImportService(db);
+
+        var id = await importer.ImportArchiveAsync(archive.Root);
+
+        Assert.Equal(id, await importer.ImportArchiveAsync(archive.Root));
+        var firm = await db.RegulatoryFirms.SingleAsync();
+        Assert.Equal("PB00000001", firm.LicenseNumber);
+        Assert.Equal("ACME REALTY", firm.LegalName);
+        Assert.Equal("PRINCIPAL ONE", firm.QualifyingBrokerName);
+        Assert.Equal("1 MAIN ST, STE 2, LITTLE ROCK, AR 72201", firm.Address);
+        var links = await db.RegulatoryFirmLicenseeAffiliations.Include(link => link.Licensee).ToListAsync();
+        Assert.Equal(["AB00000003", "PB00000001", "SA00000002", "SA00000004"],
+            links.Select(link => link.Licensee!.LicenseNumber).Order().ToArray());
+        Assert.All(links, link => Assert.Equal(firm.Id, link.FirmId));
+        var brokerLink = Assert.Single(links, link => link.IsBrokerInCharge);
+        Assert.Equal("PB00000001", brokerLink.Licensee!.LicenseNumber);
+        Assert.Equal("PRINCIPAL ONE", brokerLink.BrokerInChargeName);
+        Assert.Contains("1 firms", (await db.RegulatoryDataSnapshots.SingleAsync()).SourceName);
+    }
+
+    [Fact]
     public void CheckFile_RejectsConflictingDuplicateLicenses()
     {
         using var archive = Archive.Create(

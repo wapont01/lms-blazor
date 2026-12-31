@@ -21,9 +21,27 @@ public sealed record ColoradoDoraRecord(
     DateOnly? RenewalDate,
     IReadOnlyDictionary<string, string> SourceFields);
 
+public sealed record ColoradoDoraFirm(
+    string LicenseNumber,
+    string LegalName,
+    string? Address,
+    string? LicenseStatus,
+    DateOnly? IssueDate,
+    DateOnly? RenewalDate,
+    string Industry);
+
 public sealed class ColoradoDoraBulkImportService(ApplicationDbContext db)
 {
-    public const string ParserVersion = "colorado-dora-4zse-6bnw-v1";
+    public const string ParserVersion = "colorado-dora-4zse-6bnw-v2";
+
+    // Company (entity) license prefixes published by DORA; the source has no person-to-company link.
+    public static IReadOnlyDictionary<string, string> FirmPrefixes { get; } =
+        new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["EC"] = RegulatoryIndustries.RealEstate,
+            ["IC"] = RegulatoryIndustries.RealEstate,
+            ["AMC"] = RegulatoryIndustries.Appraisal
+        };
     public const string SourceUrl = "https://data.colorado.gov/resource/4zse-6bnw.csv";
     public const string RowCountUrl = "https://data.colorado.gov/resource/4zse-6bnw.json?$select=count(*)";
     public const string SourcePage = "https://data.colorado.gov/Regulations/Licensed-Real-Estate-Professionals-in-Colorado/4zse-6bnw/about_data";
@@ -132,12 +150,14 @@ public sealed class ColoradoDoraBulkImportService(ApplicationDbContext db)
         var records = ReadRecords(path, ct, count => progress?.Invoke(Definitions[0].Name, count, entry.Bytes));
         var digest = SHA256.HashData(Encoding.UTF8.GetBytes(ParserVersion + entry.Sha256.ToUpperInvariant()));
         var snapshotId = new Guid(digest.AsSpan(0, 16));
+        var firms = SelectFirms(records);
         var existing = await db.RegulatoryDataSnapshots.SingleOrDefaultAsync(snapshot => snapshot.Id == snapshotId, ct);
         if (existing is not null)
         {
             if (existing.State != "Colorado" || existing.ParserVersion != ParserVersion
                 || existing.Status is not (RegulatorySnapshotStatuses.Approved or RegulatorySnapshotStatuses.PendingReview)
-                || await db.RegulatorySourceRecords.CountAsync(record => record.SnapshotId == snapshotId, ct) != records.Count)
+                || await db.RegulatorySourceRecords.CountAsync(record => record.SnapshotId == snapshotId, ct) != records.Count
+                || await db.RegulatoryFirms.CountAsync(firm => firm.SnapshotId == snapshotId, ct) != firms.Count)
                 throw new InvalidDataException("Existing Colorado DORA snapshot does not match the validated archive.");
             return snapshotId;
         }
@@ -190,11 +210,48 @@ public sealed class ColoradoDoraBulkImportService(ApplicationDbContext db)
                 licenseeRows, ct);
         }
 
+        foreach (var group in firms.Chunk(100))
+        {
+            ct.ThrowIfCancellationRequested();
+            await FloridaBulkImportService.InsertBatch(connection, sqlTransaction, "RegulatoryFirms",
+                ["Id", "SnapshotId", "State", "LicenseNumber", "LegalName", "TradeName", "LicenseStatus",
+                    "LicenseIssuedDate", "LicenseRenewalDate", "Address", "QualifyingBrokerName", "Industry"],
+                group.Select(firm => new object?[]
+                {
+                    Guid.NewGuid(), snapshotId, "Colorado", firm.LicenseNumber, firm.LegalName, null,
+                    firm.LicenseStatus, firm.IssueDate, firm.RenewalDate, firm.Address, null, firm.Industry
+                }).ToList(), ct);
+        }
+
         ct.ThrowIfCancellationRequested();
         await BulkRosterPublicationGuard.CommitAsync(db, transaction, snapshotId, ct);
         staged?.Invoke(records.Count);
         return snapshotId;
     }
+
+    public static List<ColoradoDoraFirm> SelectFirms(IEnumerable<ColoradoDoraRecord> records) =>
+        records
+            .Where(record => record.LicenseNumber is not null && record.LicensePrefix is not null
+                && FirmPrefixes.ContainsKey(record.LicensePrefix)
+                && Optional(record.SourceFields["entityName"]) is not null
+                && JoinName(record.SourceFields["firstName"], record.SourceFields["lastName"]) is null)
+            .GroupBy(record => record.LicenseNumber!, StringComparer.OrdinalIgnoreCase)
+            .Select(group => group.OrderByDescending(record => record.RenewalDate ?? DateOnly.MinValue)
+                .ThenBy(record => record.SourceRowNumber).First())
+            .Select(record =>
+            {
+                var fields = record.SourceFields;
+                var cityState = string.Join(", ", new[] { fields["city"], fields["state"] }.Select(Optional).OfType<string>());
+                var address = string.Join(' ', new[] { cityState, Optional(fields["zipCode"]) ?? string.Empty }
+                    .Where(part => part.Length > 0));
+                return new ColoradoDoraFirm(record.LicenseNumber!, Truncate(Optional(fields["entityName"])!, 200),
+                    address.Length == 0 ? null : Truncate(address, 500), record.LicenseStatus,
+                    record.IssueDate, record.RenewalDate, FirmPrefixes[record.LicensePrefix!]);
+            })
+            .ToList();
+
+    private static string Truncate(string value, int maximumLength) =>
+        value.Length <= maximumLength ? value : value[..maximumLength];
 
     private static string Required(string value, string name, int maximumLength)
     {

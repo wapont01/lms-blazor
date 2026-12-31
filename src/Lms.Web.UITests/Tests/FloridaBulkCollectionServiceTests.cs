@@ -73,6 +73,47 @@ public sealed class FloridaBulkCollectionServiceTests
         Assert.Equal("Completed", (await collection.GetStatusAsync()).State);
     }
 
+    [Fact]
+    public async Task ImportedTypeTotalsCountSavedLicensesAndFirmsNotSourceRows()
+    {
+        await using var fixture = await FloridaBulkTestFixture.CreateAsync(false);
+        var idle = await fixture.Collection.GetStatusAsync();
+        Assert.Null(await fixture.Collection.GetImportedTypeTotalsAsync(idle));
+        await fixture.Collection.ImportArchiveAsync(await FloridaBulkTestFixture.CreateArchiveAsync(fixture.Root));
+
+        await using var restarted = fixture.NewCollection();
+        var totals = Assert.IsType<CollectorTypeTotals>(
+            await restarted.GetImportedTypeTotalsAsync(await restarted.GetStatusAsync()));
+        Assert.Equal(4, totals.Totals.Values.Sum());
+        Assert.Equal(1, totals.Totals["Broker"]);
+        Assert.Equal(1, totals.Totals["Real Estate Instructor"]);
+        Assert.Equal(1, totals.Totals["Certified Residential Appraiser"]);
+        Assert.Equal(1, totals.Totals["Firm / office records"]);
+        Assert.Null(totals.Collected);
+        Assert.Equal(4, (await restarted.GetImportedTypeTotalsAsync(idle))!.Totals.Values.Sum());
+    }
+
+    [Fact]
+    public async Task ImportedTypeTotalsUseTheReviewSnapshotInsteadOfThePublishedRoster()
+    {
+        await using var fixture = await FloridaBulkTestFixture.CreateAsync(false);
+        await fixture.Collection.ImportArchiveAsync(await FloridaBulkTestFixture.CreateArchiveAsync(fixture.Root));
+        var completed = await fixture.Collection.GetStatusAsync();
+        await using var scope = fixture.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        var review = new RegulatoryDataSnapshot { State = "Florida", SourceName = "Held import" };
+        review.Licensees.Add(new() { State = "Florida", Name = "Test licensee", LicenseNumber = "1", LicenseType = "Sales Associate" });
+        review.Licensees.Add(new() { State = "Florida", Name = "Test licensee", LicenseNumber = "2" });
+        db.RegulatoryDataSnapshots.Add(review);
+        await db.SaveChangesAsync();
+
+        var status = completed with { State = "NeedsReview", ReviewSnapshotId = review.Id };
+        var totals = Assert.IsType<CollectorTypeTotals>(await fixture.Collection.GetImportedTypeTotalsAsync(status));
+        Assert.Equal(2, totals.Totals.Count);
+        Assert.Equal(1, totals.Totals["Sales Associate"]);
+        Assert.Equal(1, totals.Totals["Type not reported"]);
+    }
+
     private sealed class RecordingSleepLease : IDisposable
     {
         public int DisposeCount { get; private set; }
@@ -836,10 +877,11 @@ internal sealed class FloridaBulkTestFixture : IAsyncDisposable
         Options.Create(new NevadaBulkCollectionOptions { ArchiveDirectory = "nevada-stored", WeeklyEnabled = weeklyEnabled }),
         Services.GetRequiredService<ILogger<NevadaBulkCollectionService>>());
 
-    public NorthDakotaBulkCollectionService NewNorthDakotaCollection(HttpMessageHandler? handler = null) => new(Services.GetRequiredService<IServiceScopeFactory>(),
-        new TestHttpFactory(handler ?? Handler, "North DakotaBulk"), new TestLifetime(), new TestEnvironment(Root),
+    public NorthDakotaBulkCollectionService NewNorthDakotaCollection(INorthDakotaNdrecSession? session = null) => new(Services.GetRequiredService<IServiceScopeFactory>(),
+        new TestHttpFactory(Handler, "North DakotaBulk"), new TestLifetime(), new TestEnvironment(Root),
         Options.Create(new NorthDakotaBulkCollectionOptions { ArchiveDirectory = "ndrec-stored", WeeklyEnabled = false }),
-        Services.GetRequiredService<ILogger<NorthDakotaBulkCollectionService>>());
+        Services.GetRequiredService<ILogger<NorthDakotaBulkCollectionService>>(),
+        sessions: session is null ? null : _ => Task.FromResult(session));
 
     public ArkansasBulkCollectionService NewArkansasCollection(HttpMessageHandler handler) => new(
         Services.GetRequiredService<IServiceScopeFactory>(), new TestHttpFactory(handler, "ArkansasBulk"),
@@ -867,6 +909,7 @@ internal sealed class FloridaBulkTestFixture : IAsyncDisposable
 
     public static async Task<FloridaBulkTestFixture> CreateAsync(bool weeklyEnabled = true)
     {
+        BulkCollectionService.VerificationAlarmEnabled = false;
         var root = Path.Combine(Directory.GetCurrentDirectory(), ".florida-bulk-tests", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
         var services = new ServiceCollection();

@@ -6,6 +6,24 @@ namespace Lms.Web.UITests.Tests;
 public sealed class CollectionControlCenterTests
 {
     [Fact]
+    public void EveryRosterStateExplainsHowItsFirmsAreCreated()
+    {
+        string[] jurisdictions =
+        [
+            "Alabama", "Alaska", "Arizona", "Arkansas", "California", "Colorado", "Connecticut", "Delaware",
+            "District of Columbia", "Florida", "Georgia", "Hawaii", "Idaho", "Illinois", "Indiana", "Iowa", "Kansas",
+            "Kentucky", "Louisiana", "Maine", "Maryland", "Massachusetts", "Michigan", "Minnesota", "Mississippi",
+            "Missouri", "Montana", "Nebraska", "Nevada", "New Hampshire", "New Jersey", "New Mexico", "New York",
+            "North Carolina", "North Dakota", "Ohio", "Oklahoma", "Oregon", "Pennsylvania", "Puerto Rico",
+            "Rhode Island", "South Carolina", "South Dakota", "Tennessee", "Texas", "Utah", "Vermont", "Virginia",
+            "Washington", "West Virginia", "Wisconsin", "Wyoming"
+        ];
+
+        Assert.All(jurisdictions, state => Assert.True(Lms.Application.Services.RegulatoryRoster.HasBulkProvider(state), state));
+        Assert.Empty(jurisdictions.Where(state => BulkRosterFirmCoverage.For(state) is not { Captured.Length: > 0 }));
+    }
+
+    [Fact]
     public void RunDiagnosticsKeepReportedErrorsSeparateFromRecoveryActions()
     {
         const string fetchError = "Pennsylvania PALS detail recovery: TypeError: Failed to fetch (2/6)";
@@ -28,13 +46,41 @@ public sealed class CollectionControlCenterTests
         Assert.Equal(1, diagnostics.Errors["Network / fetch"]);
         Assert.Equal(1, diagnostics.Errors["HTTP 500"]);
         Assert.Equal(1, diagnostics.Errors["Other reported error"]);
-        Assert.Equal(6, diagnostics.Recoveries.Count);
+        Assert.Equal(7, diagnostics.Recoveries.Count);
+        Assert.Equal(1, diagnostics.Recoveries["Resume from saved progress"]);
         Assert.Equal(2, diagnostics.Recoveries["Request retry"]);
         Assert.Equal(2, diagnostics.Recoveries["Egress rotation"]);
         Assert.Equal(1, diagnostics.Recoveries["Browser / session reset"]);
         Assert.Equal(1, diagnostics.Recoveries["Cooldown / backoff"]);
         Assert.Equal(1, diagnostics.Recoveries["Verification wait"]);
         Assert.Equal(1, diagnostics.Recoveries["Recovery failure"]);
+    }
+
+    [Fact]
+    public void LouisianaRotationsSeparatePlannedFromRefusalAndCountdownsAreNotRepeated()
+    {
+        var diagnostics = CollectionRunDiagnostics.Empty
+            .Observe(null, "Louisiana: request budget of 28 reached; rotating the public IP (rotation 1)")
+            .Observe(null, "Louisiana: LREC refused the request (HTTP 400); rotating the public IP (rotation 2)")
+            .Observe(null, "Louisiana: LREC refused the request (HTTP 400) from 5 addresses in a row; cooling down for 20 min (until about 20:15). Saved progress is kept")
+            .Observe(null, "Louisiana: waiting for LREC to accept requests again; continues in 19 min (about 20:15). Saved progress is kept");
+
+        Assert.Equal(2, diagnostics.Errors["HTTP 400"]);
+        Assert.Equal(1, diagnostics.Recoveries["Planned IP rotation"]);
+        Assert.Equal(1, diagnostics.Recoveries["Egress rotation"]);
+        Assert.Equal(1, diagnostics.Recoveries["Cooldown / backoff"]);
+        Assert.Equal("Cooldown / backoff: 1 · Egress rotation: 1 · Planned IP rotation: 1",
+            CollectionRunDiagnostics.Format(diagnostics.Recoveries));
+    }
+
+    [Fact]
+    public void ResumeMessagesCountedAsRecoveriesAppearInTheBreakdown()
+    {
+        var diagnostics = CollectionRunDiagnostics.Empty
+            .Observe(null, "Resuming Louisiana campaign; saved searches and profiles are reused");
+
+        Assert.Empty(diagnostics.Errors);
+        Assert.Equal(1, diagnostics.Recoveries["Resume from saved progress"]);
     }
 
     [Theory]

@@ -5,15 +5,30 @@ using Microsoft.EntityFrameworkCore.Storage;
 
 namespace Lms.Application.Services;
 
-public sealed record BulkRosterDropReview(Guid BaselineSnapshotId, int BaselineLicensees, int IncomingLicensees)
+public sealed record BulkRosterDropReview(Guid BaselineSnapshotId, int BaselineLicensees, int IncomingLicensees,
+    string? PartialScope = null)
 {
-    public string Message => $"Roster held for review: licensees decreased from {BaselineLicensees:N0} to {IncomingLicensees:N0} "
+    public string Message => PartialScope is not null
+        ? $"Roster held for review: partial collection of selected license types only ({PartialScope}); licensees "
+          + $"went from {BaselineLicensees:N0} to {IncomingLicensees:N0}. Unselected types are absent from this "
+          + "snapshot, so approving it would drop them. The current roster is unchanged."
+        : $"Roster held for review: licensees decreased from {BaselineLicensees:N0} to {IncomingLicensees:N0} "
         + $"({(BaselineLicensees - IncomingLicensees) * 100m / BaselineLicensees:F1}% decrease; threshold 10%). "
         + "The current roster is unchanged. Review and explicitly approve the pending snapshot to publish it.";
 }
 
 public static class BulkRosterPublicationGuard
 {
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> PartialScopes =
+        new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Marks a state's running collection as limited to some license types so it is always held for review.</summary>
+    public static void SetPartialScope(string state, string? description)
+    {
+        if (description is null) PartialScopes.TryRemove(state, out _);
+        else PartialScopes[state] = description;
+    }
+
     public static async Task<BulkRosterDropReview?> AssessAsync(ApplicationDbContext db, Guid snapshotId,
         CancellationToken ct = default)
     {
@@ -30,6 +45,8 @@ public static class BulkRosterPublicationGuard
         if (baselineCount == 0) return null;
         var incomingIncremental = await NewMexicoRosterQueries.IsIncrementalAsync(db, snapshotId, ct);
         var incomingCount = await NewMexicoRosterQueries.Licensees(db, snapshotId, incomingIncremental).CountAsync(ct);
+        if (PartialScopes.TryGetValue(incoming.State, out var partial))
+            return new(baselineId.Value, baselineCount, incomingCount, partial);
         return incomingCount * 100L <= baselineCount * 90L
             ? new(baselineId.Value, baselineCount, incomingCount) : null;
     }

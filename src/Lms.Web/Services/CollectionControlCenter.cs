@@ -47,7 +47,8 @@ public sealed record CollectionControlCenterRow(
     TimeSpan? EstimatedRemaining,
     int? QueuePosition,
     string? VerificationPhase = null,
-    TimeSpan? VerificationWait = null);
+    TimeSpan? VerificationWait = null,
+    string? TypeScope = null);
 
 public sealed record CollectionControlCenterSnapshot(
     DateTime RefreshedAtUtc,
@@ -81,7 +82,7 @@ public sealed class CollectionControlCenterService(
 {
     private static readonly HashSet<string> BrowserStates = new(StringComparer.OrdinalIgnoreCase)
     {
-        "Minnesota", "Nebraska", "New Jersey", "Oklahoma", "Pennsylvania", "Wisconsin"
+        "Maryland", "Minnesota", "Nebraska", "New Jersey", "Oklahoma", "Pennsylvania", "Wisconsin"
     };
     private static readonly HashSet<string> IpRotationSensitiveStates = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -227,7 +228,8 @@ public sealed class CollectionControlCenterService(
             verificationRequired ? BulkRosterHumanVerification.Phase(verificationStarted, now) : null,
             verificationRequired && verificationStarted is not null
                 ? now - verificationStarted.Value
-                : null);
+                : null,
+            collection.TypeScope);
     }
 
     internal static CollectionProgressMetrics CalculateProgress(

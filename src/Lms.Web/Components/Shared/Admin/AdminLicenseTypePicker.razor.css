@@ -1,0 +1,8 @@
+.type-group > summary { cursor: pointer; font-weight: 600; margin: 6px 0 0; }
+.type-picker { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin: 8px 0; padding: 6px 10px; border: 1px solid var(--panel-border); border-radius: 8px; background: var(--bg-accent); }
+.type-head, .type-item { display: inline-block; flex: 0 0 auto; white-space: nowrap; cursor: pointer; }
+.type-head { padding-right: 12px; border-right: 1px solid var(--panel-border); }
+.type-picker input[type=checkbox] { width: auto; margin: 0 6px 0 0; padding: 0; vertical-align: middle; }
+.type-item .muted-text, .type-head .muted-text { margin-left: 4px; }
+.type-warning { color: #b42318; font-weight: 600; }
+.type-note { flex-basis: 100%; }

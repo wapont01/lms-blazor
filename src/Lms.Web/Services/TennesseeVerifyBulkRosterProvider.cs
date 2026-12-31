@@ -120,7 +120,7 @@ public sealed class TennesseeVerifyBulkRosterProvider(string? checkpointRoot = n
                         savedVerification.DeferredCredentials ?? [], StringComparer.Ordinal) { license };
                     await File.WriteAllTextAsync(verificationPath,
                         JsonSerializer.Serialize(savedVerification with { DeferredCredentials = deferred.ToArray() }), ct);
-                    recordProgress($"Tennessee detail {license} deferred for administrator verification; continuing with firms",
+                    recordProgress($"Tennessee license #{license}: detail deferred for administrator verification; continuing with firms",
                         rows, null);
                 }
             }

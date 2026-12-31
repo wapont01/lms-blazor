@@ -4,5 +4,12 @@
 
 .collection-power-settings label {
     display: block;
-    margin-top: 0.5rem;
+    margin-top: 0.35rem;
+}
+
+.collection-power-settings input[type=checkbox] {
+    width: auto;
+    margin: 0 6px 0 0;
+    padding: 0;
+    vertical-align: middle;
 }

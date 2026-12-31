@@ -2,6 +2,7 @@
 @using System.Text.Json
 @using Lms.Application.Services
 @using Lms.Web.Services
+@inject CollectionAlarmSettings AlarmSettings
 @inject FloridaBulkCollectionService FloridaCollection
 @inject FloridaBulkCollectionOptions FloridaOptions
 @inject TexasBulkCollectionService TexasCollection
@@ -104,9 +105,19 @@
 @inject GeorgiaBulkCollectionService GeorgiaCollection
 @inject GeorgiaBulkCollectionOptions GeorgiaOptions
 @inject ILogger<AdminFloridaBulkCollection> Logger
+@inject IJSRuntime JS
 @inject AlaskaBulkCollectionService AlaskaCollection
 @inject MontanaBulkCollectionService MontanaCollection
 
+@* Rendered outside the card: its backdrop-filter would otherwise anchor position:fixed to the card instead of the viewport. *@
+@if (IsRunning && Collection.HumanVerification is { } waiting && _status?.VerificationStartedAtUtc is { } waitingSince)
+{
+    <p class="verification-note pending verification-banner" role="alert">
+        <b>Verification needed now:</b> @waiting.Trigger
+        <b>Resume:</b> @waiting.ResumePolicy
+        <span class="muted-text">Waiting since @Utc(waitingSince).</span>
+    </p>
+}
 <section class="card bulk-collection" aria-label="@($"{State} bulk collection")">
     <div class="bulk-actions">
         <h2>@State bulk collection</h2>
@@ -115,125 +126,67 @@
                 disabled="@(!_interactive || _starting || _stopping || _status?.State == "Stopping" || !Collection.SupportsDownload && !IsRunning)">
             @(_starting ? "Starting..." : _stopping || _status?.State == "Stopping" ? "Cancelling..." : IsRunning ? "Cancel collection" : "Auto Collect")
         </button>
+        @if (Collection is LouisianaBulkCollectionService && !IsRunning)
+        {
+            <button type="button" class="secondary-btn" @onclick="() => CollectAsync(nearMeOnly: true)"
+                    title="Only the free ZIP and &quot;near me&quot; searches (active licenses). No IP rotation, so it can run beside other collectors; Auto Collect continues from the saved results."
+                    disabled="@(!_interactive || _starting || _stopping || _status?.State == "Stopping")">
+                Near Me only
+            </button>
+        }
+        @if (Collection.HumanVerification is not null)
+        {
+            <button type="button" role="switch" class="sound-switch @(AlarmSettings.Muted ? "off" : "on")"
+                    @onclick="ToggleSoundAsync" disabled="@(!_interactive)"
+                    aria-checked="@(AlarmSettings.Muted ? "false" : "true")"
+                    title="Verification alert sound for all collectors (computer and this tab). Click to turn it @(AlarmSettings.Muted ? "on" : "off"). The banner and blinking tab title stay on either way.">
+                <span class="sound-label">Alert sound</span>
+                <span class="sound-track"><span class="sound-knob"></span></span>
+                <span class="sound-state">@(AlarmSettings.Muted ? "OFF" : "ON")</span>
+            </button>
+        }
         @if (Collection.RequiredFiles.Count > 0)
         {
             <AdminRosterFolderImport Collection="@Collection" Disabled="@(!_interactive || IsRunning || _starting || _stopping)"
                                     ErrorChanged="SetImportErrorAsync" StatusChanged="RefreshAsync" />
         }
     </div>
+    @if (Collection.HumanVerification is { } verification)
+    {
+        <p class="verification-note @(_status?.VerificationStartedAtUtc is not null ? "pending" : null)" role="note">
+            <b>@(_status?.VerificationStartedAtUtc is not null ? "Verification needed now:" : "Human verification:")</b>
+            @verification.Trigger
+            <b>Wait:</b> @verification.WaitPolicy
+            <b>Resume:</b> @verification.ResumePolicy
+        </p>
+    }
     <AdminCollectionPowerSettings />
-    @if (State == "Arkansas")
+    <AdminLicenseTypePicker Collection="@Collection" Disabled="@(!_interactive || IsRunning || _starting || _stopping)" />
+    @if (Collection.FirmCoverage is { } firms)
     {
-        <p class="muted-text">Auto Collect captures every all-status listing page and professional license detail, including firm phone, address, CE indicators, reported license dates and broker reference. Verified details can resume for 72 hours after rechecking listings. Birth dates and non-rendered residential contact fields are excluded. Cancel preserves saved details without publishing an incomplete roster. Scheduled collection is disabled.</p>
+        <p class="verification-note firm-note" role="note">
+            <b>Firm data:</b> @firms.Method
+            <b>Captured:</b> @firms.Captured
+            <b>Not available from source:</b> @firms.NotAvailable
+        </p>
     }
-    else if (State == "Georgia")
-    {
-        <p class="muted-text">Auto Collect searches the free GREC lookup, individuals before firms, retaining all returned statuses. Searches require two digits; single-digit licenses and short licenses hidden at capped 50-row prefixes remain coverage limitations, not a certified census. Progress shows the current scope and prefix, completed lookup pages, and queued prefixes; total pages are unknown until traversal finishes. Checkpoints allow interrupted runs to resume for 72 hours. CAPTCHA or source changes stop collection. Scheduled collection is disabled.</p>
-    }
-    else if (State == "Mississippi")
-    {
-        <p class="muted-text">Auto Collect checks every statewide Active listing page, reuses verified unchanged details for up to 30 days, and retrieves new or changed details through smaller numeric-license queries. Missing licenses receive separate status checks, not assumed revocations. Statistics include verified departures in status comparisons; the directory remains Active-only. Individuals precede companies and branches. Import folder accepts mississippi-mrec-capture.zip. Scheduled collection remains disabled.</p>
-    }
-    else if (State == "Tennessee")
-    {
-        <p class="muted-text">Auto Collect captures the official Tennessee Verify Active queries, individuals before firms, and packages verified page evidence. Interrupted runs can resume for 24 hours after every saved page is rechecked; changed results stop the run and the next attempt starts fresh. Cancel does not publish incomplete evidence. Import folder also accepts tennessee-verify-capture.zip. Coverage is Active credentials, not all statuses or unique people. Scheduled collection remains disabled.</p>
-    }
-    else if (State == "New Jersey")
-    {
-        <p class="muted-text">Auto Collect uses the official NJDOBI public licensee search for all seven real-estate categories, individuals before firms. It expands surname partitions until each source partition is below 500, paginates every 50-row page, captures published result fields, deduplicates exact license identities and resumes saved partitions. It fetches license profiles for license dates and employer details, including address and phone when published. Unverified profiles are deferred for admin review. It does not bypass the source's automated-access controls. No partial collection is imported. Scheduled collection remains disabled.</p>
-    }
-    else if (State == "Pennsylvania")
-    {
-        <p class="muted-text">Auto Collect opens PALS in a normal collector browser so an administrator can complete any human verification. It verifies the license types for Person and Facility searches and normally starts with Person, querying each type statewide before expanding only capped types across Pennsylvania's 67 counties. Large county partitions are subdivided by name from 150 reported rows; partitions at PALS's 500-row cap are split further where needed. The PALS grid displays 100 rows, while every source API batch is reconciled to its reported 50-row source response and complete partitions are checkpointed. HTTP access blocks use the shared egress-IP recovery path when configured; visible verification is never bypassed. No partial collection is imported. Scheduled collection remains disabled.</p>
-    }
-    else if (State == "Wisconsin")
-    {
-        <p class="muted-text">Auto Collect opens the official LicensE lookup in a headed browser for normal human verification, then captures Real Estate Salespersons and Brokers before Real Estate Business Entities. Every grid row links to a detail page for status, eligibility, expiration, grant date, orders and explicit individual/organization relationships. Completed credential details are checkpointed; Cloudflare is never bypassed. The official paid list remains a fallback and is not purchased automatically. Scheduled collection remains disabled.</p>
-    }
-    else if (State == "Oklahoma")
-    {
-        <p class="muted-text">Auto Collect opens the official OREC public registry in a headed browser for normal human verification, then reads the registry's own JSON service: all registrant rows first, then every registrant detail (places of practice, registration records and history, public notices), then facilities with details. Affiliations come from each registrant's places of practice, which name the employing facility's license number explicitly. Completed details are checkpointed; verification is never bypassed. Scheduled collection remains disabled.</p>
-    }
-    else if (State == "Nebraska")
-    {
-        <p class="muted-text">Auto Collect opens the official NREC licensee lookup for normal verification, then captures all Active and Inactive Broker and Salesperson source rows. Multiple rows for one license preserve trade-name or affiliation evidence; credential identities are deduplicated separately. Campaign collection remains on-demand and never bypasses verification.</p>
-    }
-    else if (State == "Puerto Rico")
-    {
-        <p class="muted-text">Import the retained complete PCS captures for all published Puerto Rico individual and business-entity statuses. Broker and salesperson credentials are kept separate from Empresa firms; no affiliations, appointments or firm relationships are inferred. The validated import is held for administrator review and does not replace the current roster until approved.</p>
-    }
-    else if (State == "Massachusetts")
-    {
-        <p class="muted-text">Import the retained 213-export eLIPSE individual capture: 385,101 accepted credentials and 18 explicitly held source rows. All published statuses are retained. One-digit and exceptional identifier completeness, plus 12,549 separately captured business credentials, remain unresolved gaps; none are silently claimed as complete.</p>
-    }
-    else if (State == "Indiana")
-    {
-        <p class="muted-text">Import the retained PLA review capture: 24,397 Active Brokers and 355 Active Instructors, plus three explicitly held rows. Other statuses and license types remain unresolved; two empty Active Associate Broker/Salesperson searches do not prove those categories are empty. Nothing is silently inferred or published.</p>
-    }
-    else if (State == "North Carolina")
-    {
-        <p class="muted-text">Import the retained A-Z broker review archive: 91,253 validated detail rows from 111,388 current listing identities. Another 20,136 identities remain held for unavailable details or reconciliation gaps, so this is not a complete statewide roster. The validated subset requires review and is never published automatically.</p>
-    }
-    else if (State == "Washington")
-    {
-        <p class="muted-text">Import the retained Seattle Active-only DOL campaign: 4,861 individual credentials and 497 firms. Repeated license numbers across Broker and Managing Broker types remain separate typed identities. This is not a statewide roster and requires review before publication.</p>
-    }
-    else if (State == "Louisiana")
-    {
-        <p class="muted-text">Import the retained Baton Rouge-bounded LREC capture: 492 individuals and 69 business credentials. Profile-verified statuses and dates are preserved; blank grid-only status fields remain unknown. This partial capture requires review and is not a statewide roster.</p>
-    }
-    else if (State == "Maryland")
-    {
-        <p class="muted-text">Import the retained Baltimore active-location roster: 2,434 personal licenses linked through 306 successful location rosters. One of 307 locations produced a source error. This is city-bounded, excludes inactive licenses, and requires review.</p>
-    }
-    else if (State == "Minnesota")
-    {
-        <p class="muted-text">Import the retained partial PULSE sample: 221 profiles and 269 typed credentials. Five final-page detail identities remain unresolved. This is not statewide and requires review.</p>
-    }
-    else if (State == "South Carolina")
-    {
-        <p class="muted-text">Import the retained Columbia LLR lookup sample: 11 offices and 102 explicit licensee relationships. It is not statewide; 72 classifications remained unresolved and the official complete roster request is still required.</p>
-    }
-    else if (State is "Alabama" or "Hawaii" or "District of Columbia")
-    {
-        <p class="muted-text">No complete official roster has been acquired. Auto Collect and folder import remain unavailable; the app will accept records only after a verified complete source is obtained. No public lookup sample, CAPTCHA bypass, or fabricated data is treated as a roster.</p>
-    }
-    else if (State == "New Mexico")
-    {
-        <p class="muted-text">Auto Collect repeats each all-status search, individuals before firms. Interrupted runs can resume verified categories for 24 hours after rechecking them; changed results stop the run and the next attempt starts fresh. Ambiguous credentials remain held and the resulting snapshot requires review. A repeated search does not prove statewide completeness. Scheduled collection remains disabled.</p>
-    }
-    else if (State == "Missouri")
-    {
-        <p class="muted-text">Active individuals and exact-license named firms; all twelve original MO PRO ZIPs are required. Statewide and category exports must agree and are not double-counted. Firm names come from consistent published names matched to the exact business license, not a designated broker's name. Unnamed individuals and unresolved firms remain evidence only; no affiliations are inferred.</p>
-    }
-    else if (State == "South Dakota")
-    {
-        <p class="muted-text">Auto Collect traverses individuals twice and searches every listed firm city with Firm Name blank. Completed city searches can resume for 24 hours after rechecking the city list; failed cities are retried, not treated as empty. Coverage remains partial where searches fail. Import folder accepts the exported south-dakota-roster.json with bundled firm responses; older individual-only captures preserve reviewed firms. Home inspectors remain evidence only.</p>
-    }
-    else if (State == "Iowa")
-    {
-        <p class="muted-text">Official statewide Iowa PLB Active-license exports, both A-K and L-Z groups without geographic filters. Auto Collect saves them on the server without browser dialogs. For Import folder, download each group and rename the files iowa-active-a-k.csv and iowa-active-l-z.csv. Conflicting license numbers are flagged in source evidence and excluded from normalized records; no firm affiliations are inferred from names alone.</p>
-    }
-    else if (State == "Utah")
-    {
-        <p class="muted-text">Official free Utah DRE licensee and company summaries. Auto Collect saves both CSVs directly on the server without browser dialogs; Import folder also accepts both complete files. All published real-estate statuses are retained. The separate paid contact list is not used.</p>
-    }
-    else if (State == "Kansas")
-    {
-        <p class="muted-text">Official monthly KREC Licensee Data Report, all published statuses. Import the complete Licensee Data.csv from the official download; direct server retrieval is blocked. Company affiliations are taken only from active source rows; company status is not inferred. This report is not official license verification or certification.</p>
-    }
-    else if (State == "North Dakota")
-    {
-        <p class="muted-text">Official NDREC directory capture, including out-of-state addresses and license details. A validated import becomes the current roster; failed imports leave it unchanged.</p>
-    }
-    else
-    {
-        <p class="muted-text">Official statewide @(State == "Florida" ? "DBPR files" : State == "California" ? "DRE license and broker-associate files" : State == "Colorado" ? "DORA real-estate dataset" : State == "Nevada" ? "NRED active-license workbooks" : State == "New York" ? "NY DOS active real-estate licensee dataset" : State == "Arizona" ? "ADRE individual and entity license lists" : State == "Connecticut" ? "DCP real estate salesperson, broker and broker-association datasets" : State == "Oregon" ? "OREA active business and active and inactive individual rosters" : State == "Delaware" ? "DPR real estate and appraiser professional licensing dataset" : State == "Illinois" ? "IDFPR real estate and appraisal professional licensing dataset" : State == "Virginia" ? "DPOR Real Estate Board regulant lists" : State == "Michigan" ? "LARA current real-estate license and employer reports" : State == "West Virginia" ? "WVREC active licensee workbooks" : State == "Maine" ? "ALMS active individual and company exports" : State == "Vermont" ? "OPR real-estate profession exports in all statuses" : State == "Idaho" ? "DOPL active Real Estate Commission list" : State == "Kentucky" ? "OOP active Real Estate Commission directory exports" : State == "Wyoming" ? "WREC public licensee and firm registry" : State == "Rhode Island" ? "DBR public broker, salesperson and corporation registry" : State == "Ohio" ? "Ohio eLicense real-estate roster (all statuses)" : State == "New Hampshire" ? "OPLC Real Estate Commission workbook" : "TREC roster"). A validated collection automatically becomes the current roster. Failed or stopped runs leave the current roster unchanged.</p>
-    }
+    @{ var notes = StateNotes(State); }
     <details class="bulk-strategy">
-        <summary>Search strategy and recovery</summary>
-        <p><strong>Search:</strong> @SearchStrategy(State)</p>
-        <p><strong>Recovery:</strong> @RecoveryStrategy(State)</p>
+        <summary>Search strategy</summary>
+        <p class="muted-text">@notes.Search</p>
+        <p>@SearchStrategy(State)</p>
+        @if (_scrapedTypeTotals?.Collected is not null)
+        {
+            <p class="muted-text">The Records column counts roster entries. During collection, some entries may still be waiting for separate details.</p>
+        }
+    </details>
+    <details class="bulk-strategy">
+        <summary>Recovery</summary>
+        @if (notes.Recovery is { } recoveryNote)
+        {
+            <p class="muted-text">@recoveryNote</p>
+        }
+        <p>@RecoveryStrategy(State)</p>
     </details>
     @if (!Collection.SupportsDownload)
     {
@@ -245,10 +198,6 @@
             }
         }
         <a href="@ManualSourcePage" target="_blank" rel="noopener noreferrer">Official source</a>
-    }
-    @if (State == "North Dakota")
-    {
-        <p class="muted-text">Auto Collect retrieves every result page and matching license detail, including nonresident licensees. Interrupted runs can resume verified details for up to 24 hours after rechecking the result list. Import folder remains available for a complete NDREC JSON capture.</p>
     }
     @if (State == "Nevada")
     {
@@ -443,10 +392,14 @@
             <div class="run-progress">
                 <label for="bulk-phase-progress">@status.State · @status.StagedRecords.ToString("N0") records staged in the current transaction</label>
                 <progress id="bulk-phase-progress" aria-label="Bulk collection phase progress"></progress>
-                <p class="muted-text">Updates every 5 seconds. Download bars show completion percentage when available. Validation reports checked rows; staging is not complete until the transaction commits. @EtaDescription(status)</p>
+                <p class="muted-text">Updates every second. Download bars show completion percentage when available. Validation reports checked rows; staging is not complete until the transaction commits. @(State == "Louisiana" ? "Remaining time is shown in the file progress row; it is estimated from the LREC requests still needed, not from the account-number count." : EtaDescription(status))</p>
                 @if (status.RecoveryCount > 0 || status.DeferredCount > 0 || status.CheckpointCount > 0)
                 {
                     <p class="muted-text">@status.RecoveryCount recoveries · @status.DeferredCount deferred scopes · @status.CheckpointCount checkpoint events</p>
+                }
+                @if (status.Diagnostics is { } diagnostics && (diagnostics.Recoveries.Count > 0 || diagnostics.Errors.Count > 0))
+                {
+                    <p class="muted-text recovery-breakdown">Recoveries by cause: @CollectionRunDiagnostics.Format(diagnostics.Recoveries)<br />Errors by cause: @CollectionRunDiagnostics.Format(diagnostics.Errors)</p>
                 }
                 @if (!string.IsNullOrWhiteSpace(status.CurrentProgress))
                 {
@@ -454,55 +407,32 @@
                 }
             </div>
         }
-        @if (State == "Pennsylvania" && _pennsylvaniaTypeTotals.Count > 0)
+        @if ((_scrapedTypeTotals ?? _importedTypeTotals) is { } typeTotals)
         {
-            <details>
-                <summary>PALS totals by license type (@_pennsylvaniaTypeTotals.Values.Sum().ToString("N0") records)</summary>
+            var fromImport = _scrapedTypeTotals is null;
+            <details open="@(IsRunning && !fromImport)">
+                <summary>Collected license types</summary>
                 <div class="table-wrap">
-                    <table aria-label="Pennsylvania collected totals by license type">
-                        <thead><tr><th>License type</th><th>Records</th></tr></thead>
+                    <table aria-label="@State collected totals by license type">
+                        <thead><tr><th scope="col">License type</th><th scope="col">Records</th></tr></thead>
                         <tbody>
-                            @foreach (var total in _pennsylvaniaTypeTotals.OrderBy(value => value.Key, StringComparer.OrdinalIgnoreCase))
+                            @foreach (var total in typeTotals.Totals.OrderBy(value => value.Key, StringComparer.OrdinalIgnoreCase))
                             {
-                                <tr><td>@total.Key</td><td>@total.Value.ToString("N0")</td></tr>
+                                <tr>
+                                    <th scope="row">@total.Key</th>
+                                    <td>@total.Value.ToString("N0")</td>
+                                </tr>
                             }
                         </tbody>
+                        <tfoot>
+                            <tr>
+                                <th scope="row">Total</th>
+                                <td><strong>@typeTotals.Totals.Values.Sum().ToString("N0")</strong></td>
+                            </tr>
+                        </tfoot>
                     </table>
                 </div>
-            </details>
-        }
-        @if (State == "New Jersey" && _newJerseyTypeTotals.Count > 0)
-        {
-            <details>
-                <summary>New Jersey totals by license type (@_newJerseyTypeTotals.Values.Sum().ToString("N0") distinct records)</summary>
-                <div class="table-wrap">
-                    <table aria-label="New Jersey collected totals by license type">
-                        <thead><tr><th>License type</th><th>Distinct records</th></tr></thead>
-                        <tbody>
-                            @foreach (var total in _newJerseyTypeTotals.OrderBy(value => value.Key, StringComparer.OrdinalIgnoreCase))
-                            {
-                                <tr><th scope="row">@total.Key</th><td>@total.Value.ToString("N0")</td></tr>
-                            }
-                        </tbody>
-                    </table>
-                </div>
-            </details>
-        }
-        @if (State == "Minnesota" && _minnesotaTypeTotals.Count > 0)
-        {
-            <details>
-                <summary>Minnesota totals by license type (@_minnesotaTypeTotals.Values.Sum().ToString("N0") distinct identities)</summary>
-                <div class="table-wrap">
-                    <table aria-label="Minnesota collected totals by license type">
-                        <thead><tr><th>License type</th><th>Distinct identities</th></tr></thead>
-                        <tbody>
-                            @foreach (var total in _minnesotaTypeTotals.OrderBy(value => value.Key, StringComparer.OrdinalIgnoreCase))
-                            {
-                                <tr><th scope="row">@total.Key</th><td>@total.Value.ToString("N0")</td></tr>
-                            }
-                        </tbody>
-                    </table>
-                </div>
+                <p class="muted-text">@(fromImport ? "Saved import:" : "Last updated:") @Utc(typeTotals.UpdatedAtUtc)</p>
             </details>
         }
         @if (!string.IsNullOrWhiteSpace(status.Error))
@@ -548,12 +478,16 @@
                             <tr>
                                 <th scope="row">@file.Name</th><td>@(State == "Texas" ? "Individuals and broker companies; all published statuses" : State == "California" ? file.Name == "CurrList.zip" ? "Published license roles, statuses and restrictions" : "Responsible-broker affiliations and dates" : State == "Colorado" ? "All published DORA records and statuses" : State == "Nevada" ? file.Name == "NRED-ACTIVE-HOA.xlsx" ? "Source evidence only" : "Numbered professional licenses" : State == "New York" ? "Active salespersons, brokers and offices" : State == "Arizona" ? file.Name == ArizonaAdreBulkImportService.IndividualsFile ? "Salespersons and brokers; all statuses; employing entity" : "Firms and branch offices; designated broker" : State == "Connecticut" ? file.Name == ConnecticutDcpBulkImportService.SalespersonsFile ? "Salespersons; all statuses" : file.Name == ConnecticutDcpBulkImportService.BrokersFile ? "Individual and company brokers; all statuses" : "Active salesperson to broker or team links" : State == "Oregon" ? file.Name == OregonOreaBulkImportService.BusinessesFile ? "Registered business names and escrow companies; branch offices as locations" : file.Name == OregonOreaBulkImportService.ActiveIndividualsFile ? "Active brokers, principal brokers and property managers; business associations and key managers" : "Inactive brokers, principal brokers and property managers" : State == "Delaware" ? "Salespersons, brokers, offices and appraisers; all statuses; branch offices as locations" : State == "Illinois" ? "Real estate and appraisal licenses, firms, schools and additional offices (all statuses; course approvals excluded)" : State == "Ohio" ? "Salespersons, brokers, companies and branch offices; all statuses" : State == "New Hampshire" ? "Active individual and business licenses; no inferred affiliations" : State == "Virginia" ? VirginiaFilePurpose(file.Name) : FilePurpose(file.Name))</td>
                                 <td class="file-progress">
+                                    @if (Collection.HumanVerification is not null && status.VerificationStartedAtUtc is not null)
+                                    {
+                                        <span class="verification-note pending" role="alert"><b>Verification needed now</b> — complete the check in the collector browser (waiting since @Utc(status.VerificationStartedAtUtc)).</span>
+                                    }
                                     @file.State
                                     @if (file.ExpectedRows is > 0
                                         && (file.State.StartsWith("Validating", StringComparison.Ordinal) || file.ExpectedBytes is not > 0))
                                     {
                                         <progress aria-label="@($"{file.Name} {(file.State.StartsWith("Validating", StringComparison.Ordinal) ? "validation" : "row")} progress")" max="@file.ExpectedRows" value="@file.Rows"></progress>
-                                        <small>@file.Rows.ToString("N0") / @file.ExpectedRows.Value.ToString("N0") @(file.State.StartsWith("Validating", StringComparison.Ordinal) ? "rows checked" : "rows")</small>
+                                        <small>@file.Rows.ToString("N0") / @file.ExpectedRows.Value.ToString("N0") @(file.State.StartsWith("Validating", StringComparison.Ordinal) ? "rows checked" : State == "Louisiana" ? "account numbers checked" : "rows")</small>
                                     }
                                     else if (file.ExpectedBytes is > 0)
                                     {
@@ -844,9 +778,10 @@
     private Guid? _observedSnapshotId;
     private DateTime? _observedCompletedAtUtc;
     private Guid? _observedReviewSnapshotId;
-    private Dictionary<string, int> _pennsylvaniaTypeTotals = new(StringComparer.OrdinalIgnoreCase);
-    private Dictionary<string, int> _minnesotaTypeTotals = new(StringComparer.OrdinalIgnoreCase);
-    private Dictionary<string, int> _newJerseyTypeTotals = new(StringComparer.OrdinalIgnoreCase);
+    private CollectorTypeTotals? _scrapedTypeTotals;
+    private DateTime _typeTotalsReadAtUtc;
+    private CollectorTypeTotals? _importedTypeTotals;
+    private (Guid? Published, Guid? Review)? _importedTypeTotalsVersion;
     private bool _loaded;
     private bool IsRunning => _status?.State is "Downloading" or "Validating" or "Importing" or "Running" or "Collecting" or "Stopping";
     private string ManualSourcePage => State switch
@@ -861,9 +796,9 @@
         "Massachusetts" => MassachusettsDolBulkImportService.SourcePage,
         "Indiana" => IndianaPlaBulkImportService.SourcePage,
         "North Carolina" => NorthCarolinaNcrecBulkImportService.SourcePage,
-        "Washington" => WashingtonDolBulkImportService.SourcePage,
-        "Louisiana" => LouisianaLrecBulkImportService.SourcePage,
-        "Maryland" => MarylandDllrBulkImportService.SourcePage,
+        "Washington" => WashingtonDolLiveCapture.SourcePage,
+        "Louisiana" => LouisianaLrecLiveCapture.SourcePage,
+        "Maryland" => MarylandDllrLiveCapture.SourcePage,
         "Minnesota" => MinnesotaPulseBulkImportService.SourcePage,
         "South Carolina" => SouthCarolinaLlrBulkImportService.SourcePage,
         "Alabama" => RosterAcquisitionOnlySources.AlabamaPage,
@@ -888,13 +823,15 @@
         StateHasChanged();
     }
 
-    private async Task CollectAsync()
+    private async Task CollectAsync(bool nearMeOnly = false)
     {
         _starting = true;
         _error = null;
         try
         {
-            await Collection.StartAsync(_stop.Token);
+            if (Collection is LouisianaBulkCollectionService louisiana)
+                await (nearMeOnly ? louisiana.StartNearMeOnlyAsync(_stop.Token) : louisiana.StartFullAsync(_stop.Token));
+            else await Collection.StartAsync(_stop.Token);
             await RefreshAsync();
         }
         catch (Exception exception) when (exception is InvalidOperationException or IOException)
@@ -928,103 +865,28 @@
         return IsRunning ? StopCollectionAsync() : CollectAsync();
     }
 
-    private void LoadMinnesotaTypeTotals()
-    {
-        if (State != "Minnesota")
-        {
-            _minnesotaTypeTotals.Clear();
-            return;
-        }
-        var archiveRoot = string.IsNullOrWhiteSpace(MinnesotaOptions.ArchiveDirectory)
-            ? Path.Combine(Environment.ContentRootPath, "App_Data", "minnesota-pulse-bulk")
-            : Path.Combine(Environment.ContentRootPath, MinnesotaOptions.ArchiveDirectory);
-        var path = Path.Combine(archiveRoot, "checkpoints", "type-totals.json");
-        try
-        {
-            if (!File.Exists(path))
-            {
-                _minnesotaTypeTotals.Clear();
-                return;
-            }
-            var progress = JsonSerializer.Deserialize<MinnesotaSirconTypeProgress>(File.ReadAllText(path));
-            _minnesotaTypeTotals = progress?.Totals is not null
-                ? new(progress.Totals, StringComparer.OrdinalIgnoreCase)
-                : new(StringComparer.OrdinalIgnoreCase);
-        }
-        catch (Exception error) when (error is IOException or JsonException)
-        {
-            Logger.LogWarning(error, "Minnesota type progress is temporarily unavailable");
-        }
-    }
-
-    private void LoadNewJerseyTypeTotals()
-    {
-        if (State != "New Jersey")
-        {
-            _newJerseyTypeTotals.Clear();
-            return;
-        }
-        var archiveRoot = string.IsNullOrWhiteSpace(NewJerseyOptions.ArchiveDirectory)
-            ? Path.Combine(Environment.ContentRootPath, "App_Data", "new-jersey-njdobi-bulk")
-            : Path.Combine(Environment.ContentRootPath, NewJerseyOptions.ArchiveDirectory);
-        var path = Path.Combine(archiveRoot, "checkpoints", "type-totals.json");
-        try
-        {
-            if (!File.Exists(path))
-            {
-                _newJerseyTypeTotals.Clear();
-                return;
-            }
-            var progress = JsonSerializer.Deserialize<NewJerseyTypeProgress>(File.ReadAllText(path));
-            _newJerseyTypeTotals = progress?.Totals is not null
-                ? new(progress.Totals, StringComparer.OrdinalIgnoreCase)
-                : new(StringComparer.OrdinalIgnoreCase);
-        }
-        catch (Exception error) when (error is IOException or JsonException)
-        {
-            Logger.LogWarning(error, "New Jersey type progress is temporarily unavailable");
-        }
-    }
-
-    private void LoadPennsylvaniaTypeTotals()
-    {
-        if (State != "Pennsylvania")
-        {
-            _pennsylvaniaTypeTotals.Clear();
-            return;
-        }
-        var archiveRoot = string.IsNullOrWhiteSpace(PennsylvaniaOptions.ArchiveDirectory)
-            ? Path.Combine(Environment.ContentRootPath, "App_Data", "pennsylvania-pals-bulk")
-            : Path.Combine(Environment.ContentRootPath, PennsylvaniaOptions.ArchiveDirectory);
-        var path = Path.Combine(archiveRoot, "checkpoints", "type-totals.json");
-        try
-        {
-            if (!File.Exists(path))
-            {
-                _pennsylvaniaTypeTotals.Clear();
-                return;
-            }
-            var progress = JsonSerializer.Deserialize<PennsylvaniaPalsTypeProgress>(File.ReadAllText(path));
-            _pennsylvaniaTypeTotals = progress?.Totals is not null
-                ? new(progress.Totals, StringComparer.OrdinalIgnoreCase)
-                : new(StringComparer.OrdinalIgnoreCase);
-        }
-        catch (Exception error) when (error is IOException or JsonException)
-        {
-            Logger.LogWarning(error, "Pennsylvania type progress is temporarily unavailable");
-        }
-    }
-
     private async Task RefreshAsync()
     {
         try
         {
-            _status = await Collection.GetStatusAsync(_stop.Token);
-            _retainedCaptures = _status.State is "Failed" or "Cancelled" or "Interrupted"
+            var status = _status = await Collection.GetStatusAsync(_stop.Token);
+            _retainedCaptures = status.State is "Failed" or "Cancelled" or "Interrupted"
                 ? Collection.GetRetainedCaptures(1) : [];
-            LoadMinnesotaTypeTotals();
-            LoadNewJerseyTypeTotals();
-            LoadPennsylvaniaTypeTotals();
+            if (DateTime.UtcNow - _typeTotalsReadAtUtc >= TimeSpan.FromSeconds(5))
+            {
+                _typeTotalsReadAtUtc = DateTime.UtcNow;
+                _scrapedTypeTotals = Collection.GetTypeTotals();
+            }
+            var importVersion = (status.SnapshotId, status.ReviewSnapshotId);
+            if (_scrapedTypeTotals is null && _importedTypeTotalsVersion != importVersion)
+            {
+                var totals = await Collection.GetImportedTypeTotalsAsync(status, _stop.Token);
+                if ((_status.SnapshotId, _status.ReviewSnapshotId) == importVersion)
+                {
+                    _importedTypeTotals = totals;
+                    _importedTypeTotalsVersion = importVersion;
+                }
+            }
             _error = null;
             if (_status.State == "NeedsReview" && _status.ReviewSnapshotId is { } reviewId
                 && _observedReviewSnapshotId != reviewId)
@@ -1041,7 +903,8 @@
             }
             _loaded = true;
         }
-        catch (Exception exception) when (exception is IOException or System.Text.Json.JsonException or InvalidOperationException)
+        catch (Exception exception) when (exception is IOException or System.Text.Json.JsonException
+            or InvalidOperationException or System.Data.Common.DbException)
         {
             Logger.LogError(exception, "Could not read Florida bulk collection status");
             _error = "Bulk collection status could not be read. " + exception.Message;
@@ -1068,11 +931,16 @@
 
     private async Task PollAsync()
     {
-        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(5));
+        // Poll every second while collecting so a human-verification request is visible almost immediately.
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
+        var tick = 0;
         try
         {
             while (await timer.WaitForNextTickAsync(_stop.Token))
+            {
+                if (!IsRunning && ++tick % 5 != 0) continue;
                 await InvokeAsync(async () => { await RefreshAsync(); StateHasChanged(); });
+            }
         }
         catch (OperationCanceledException) when (_stop.IsCancellationRequested) { }
     }
@@ -1088,42 +956,157 @@
         if (elapsed < TimeSpan.Zero) elapsed = TimeSpan.Zero;
         return $"{(int)elapsed.TotalHours:00}:{elapsed.Minutes:00}:{elapsed.Seconds:00}";
     }
+    // Each state's overview split verbatim into search scope and recovery/hold behavior.
+    private static (string Search, string? Recovery) StateNotes(string state) => state switch
+    {
+        "Arkansas" => (
+            "Auto Collect captures every all-status listing page and professional license detail, including firm phone, address, CE indicators, reported license dates and broker reference. Birth dates and non-rendered residential contact fields are excluded. Scheduled collection is disabled.",
+            "Verified details can resume for 72 hours after rechecking listings. Cancel preserves saved details without publishing an incomplete roster."),
+        "Georgia" => (
+            "Auto Collect searches the free GREC lookup, individuals before firms, retaining all returned statuses. Searches require two digits; single-digit licenses and short licenses hidden at capped 50-row prefixes remain coverage limitations, not a certified census. Progress shows the current scope and prefix, completed lookup pages, and queued prefixes; total pages are unknown until traversal finishes. Scheduled collection is disabled.",
+            "Checkpoints allow interrupted runs to resume for 72 hours. CAPTCHA or source changes stop collection."),
+        "Mississippi" => (
+            "Auto Collect checks every statewide Active listing page, reuses verified unchanged details for up to 30 days, and retrieves new or changed details through smaller numeric-license queries. Statistics include verified departures in status comparisons; the directory remains Active-only. Individuals precede companies and branches. Import folder accepts mississippi-mrec-capture.zip. Scheduled collection remains disabled.",
+            "Missing licenses receive separate status checks, not assumed revocations."),
+        "Tennessee" => (
+            "Auto Collect captures the official Tennessee Verify Active queries, individuals before firms, and packages verified page evidence. Import folder also accepts tennessee-verify-capture.zip. Coverage is Active credentials, not all statuses or unique people. Scheduled collection remains disabled.",
+            "Interrupted runs can resume for 24 hours after every saved page is rechecked; changed results stop the run and the next attempt starts fresh. Cancel does not publish incomplete evidence."),
+        "New Jersey" => (
+            "Auto Collect uses the official NJDOBI public licensee search for all seven real-estate categories, individuals before firms. It expands surname partitions until each source partition is below 500, paginates every 50-row page, captures published result fields and deduplicates exact license identities. It fetches license profiles for license dates and employer details, including address and phone when published. Scheduled collection remains disabled.",
+            "It resumes saved partitions. Unverified profiles are deferred for admin review. It does not bypass the source's automated-access controls. No partial collection is imported."),
+        "Pennsylvania" => (
+            "Auto Collect opens PALS in a normal collector browser so an administrator can complete any human verification. It verifies the license types for Person and Facility searches and normally starts with Person, querying each type statewide before expanding only capped types across Pennsylvania's 67 counties. Large county partitions are subdivided by name from 150 reported rows; partitions at PALS's 500-row cap are split further where needed. The PALS grid displays 100 rows, while every source API batch is reconciled to its reported 50-row source response. Scheduled collection remains disabled.",
+            "Complete partitions are checkpointed. Visible verification is never bypassed. No partial collection is imported."),
+        "Wisconsin" => (
+            "Auto Collect opens the official LicensE lookup in a headed browser for normal human verification, then captures Real Estate Salespersons and Brokers before Real Estate Business Entities. Every grid row links to a detail page for status, eligibility, expiration, grant date, orders and explicit individual/organization relationships. The official paid list remains a fallback and is not purchased automatically. Scheduled collection remains disabled.",
+            "Completed credential details are checkpointed; Cloudflare is never bypassed."),
+        "Oklahoma" => (
+            "Auto Collect opens the official OREC public registry in a headed browser for normal human verification, then reads the registry's own JSON service: all registrant rows first, then every registrant detail (places of practice, registration records and history, public notices), then facilities with details. Affiliations come from each registrant's places of practice, which name the employing facility's license number explicitly. Scheduled collection remains disabled.",
+            "Completed details are checkpointed; verification is never bypassed."),
+        "Nebraska" => (
+            "Auto Collect opens the official NREC licensee lookup for normal verification, then captures all Active and Inactive Broker and Salesperson source rows. Multiple rows for one license preserve trade-name or affiliation evidence; credential identities are deduplicated separately.",
+            "Campaign collection remains on-demand and never bypasses verification."),
+        "Puerto Rico" => (
+            "Import the retained complete PCS captures for all published Puerto Rico individual and business-entity statuses. Broker and salesperson credentials are kept separate from Empresa firms; no affiliations, appointments or firm relationships are inferred.",
+            "The validated import is held for administrator review and does not replace the current roster until approved."),
+        "Massachusetts" => (
+            "Live eLIPSE collection of all 11 real-estate license types, individuals and businesses, with every published status. Search rows carry the full license detail, including Broker of Record links. Capped searches are split by license-number digits until each one is complete.",
+            "Short numbers the split cannot reach are searched separately and reported as found or unresolved, never assumed. The import is held for admin review."),
+        "Indiana" => (
+            "Auto Collect revalidates the retained PLA listing and detail evidence for Active Brokers and Instructors; it does not run a fresh statewide search. The retained review capture contains 24,397 Active Brokers and 355 Active Instructors, plus three explicitly held rows.",
+            "Other statuses and license types remain unresolved; two empty Active Associate Broker/Salesperson searches do not prove those categories are empty. Nothing is silently inferred or published."),
+        "North Carolina" => (
+            "Auto Collect starts from the retained NCREC A-Z broker listings and verifies the matching license details. The retained baseline had 91,253 validated detail rows from 111,388 listing identities.",
+            "The retained baseline had 20,136 identities without matched details. Unresolved identities are held for review, not counted as verified broker records; the validated subset does not establish statewide completeness."),
+        "Washington" => (
+            "Live statewide DOL license lookup: Broker, Managing Broker, Instructor, Firm and School licenses in every status, each with its full detail and associations, plus every associated branch office.",
+            "Each of the five searches needs the normal reCAPTCHA in the collector browser (do not press Search); details then run unattended and resume from saved parts."),
+        "Louisiana" => (
+            "Live statewide LREC lookup in two steps. Step 1: every Louisiana ZIP's \"license near me\" search (active licenses), about 3½ hours with no request limit or IP rotation; Near Me only runs just this step and can share the machine with other collectors. Step 2: an exact account-number scan across every known numbering cluster (about 152,000 account numbers, most of them unassigned, so the roster is far smaller — about 26,600 licenses in December 2026) to reach inactive and other statuses, downloading each license's profile, education history and prior supervisor/brokerage history as it goes.",
+            "LREC refuses an address after about 30 of these requests, so step 2 rotates the public IP and must run alone (rotation is machine-wide); it took about 2¾ days in December 2026. Auto Collect runs whatever is left and resumes from saved parts for 14 days, so the steps need not run back to back."),
+        "Maryland" => (
+            "Live statewide MREC public query: 26 last-name searches (A–Z) return every active salesperson, associate broker and broker (about 42,000) with trade name, office address, expiration, branch-manager/team-leader flags and practice notices, then 5 trade-name searches cross-check the roster and add only licenses the name searches missed. The site publishes no inactive licenses and no detail pages.",
+            "Each search needs the normal reCAPTCHA in the collector browser (do not press Search); the collector then pages \"Next 50\" to the end of the search on its own."),
+        "Minnesota" => (
+            "Auto Collect uses the Sircon public lookup for real-estate individuals and firms. The older partial PULSE sample is historical, not the live search source.",
+            null),
+        "South Carolina" => (
+            "Human-assisted LLR lookup. Open the lookup page in Edge or Chrome with the LMS South Carolina extension loaded, then press Find for each last-name prefix the collector requests. The extension pages through results and fetches each licensee's details. The retained Columbia sample (11 offices, 102 relationships) is not statewide.",
+            null),
+        "Alabama" or "Hawaii" or "District of Columbia" => (
+            "No complete official roster has been acquired. Auto Collect and folder import remain unavailable; the app will accept records only after a verified complete source is obtained.",
+            "No public lookup sample, CAPTCHA bypass, or fabricated data is treated as a roster."),
+        "New Mexico" => (
+            "Auto Collect repeats each all-status search, individuals before firms. A repeated search does not prove statewide completeness. Scheduled collection remains disabled.",
+            "Interrupted runs can resume verified categories for 24 hours after rechecking them; changed results stop the run and the next attempt starts fresh. Ambiguous credentials remain held and the resulting snapshot requires review."),
+        "Missouri" => (
+            "Active individuals and exact-license named firms; all twelve original MO PRO ZIPs are required. Statewide and category exports must agree and are not double-counted. Firm names come from consistent published names matched to the exact business license, not a designated broker's name.",
+            "Unnamed individuals and unresolved firms remain evidence only; no affiliations are inferred."),
+        "South Dakota" => (
+            "Auto Collect traverses individuals twice and searches every listed firm city with Firm Name blank. Import folder accepts the exported south-dakota-roster.json with bundled firm responses; older individual-only captures preserve reviewed firms. Home inspectors remain evidence only.",
+            "Completed city searches can resume for 24 hours after rechecking the city list; failed cities are retried, not treated as empty. Coverage remains partial where searches fail."),
+        "Iowa" => (
+            "Official statewide Iowa PLB Active-license exports, both A-K and L-Z groups without geographic filters. Auto Collect saves them on the server without browser dialogs. For Import folder, download each group and rename the files iowa-active-a-k.csv and iowa-active-l-z.csv.",
+            "Conflicting license numbers are flagged in source evidence and excluded from normalized records; no firm affiliations are inferred from names alone."),
+        "Utah" => (
+            "Official free Utah DRE licensee and company summaries. Auto Collect saves both CSVs directly on the server without browser dialogs; Import folder also accepts both complete files. All published real-estate statuses are retained. The separate paid contact list is not used.",
+            null),
+        "Kansas" => (
+            "Official monthly KREC Licensee Data Report, all published statuses. Import the complete Licensee Data.csv from the official download. Company affiliations are taken only from active source rows; company status is not inferred. This report is not official license verification or certification.",
+            "Direct server retrieval is blocked."),
+        "North Dakota" => (
+            "Auto Collect reads the official NDREC directory in a collector browser, including out-of-state licensees. Import folder also accepts a complete NDREC JSON capture.",
+            "Complete the site's normal verification when prompted, again only if the session expires. Verified details can resume for up to 24 hours after rechecking the result list. Failed imports leave the current roster unchanged."),
+        _ => (
+            $"Official statewide {DefaultSource(state)}. A validated collection automatically becomes the current roster.",
+            "Failed or stopped runs leave the current roster unchanged.")
+    };
+
+    private static string DefaultSource(string state) => state switch
+    {
+        "Florida" => "DBPR files",
+        "California" => "DRE license and broker-associate files",
+        "Colorado" => "DORA real-estate dataset",
+        "Nevada" => "NRED active-license workbooks",
+        "New York" => "NY DOS active real-estate licensee dataset",
+        "Arizona" => "ADRE individual and entity license lists",
+        "Connecticut" => "DCP real estate salesperson, broker and broker-association datasets",
+        "Oregon" => "OREA active business and active and inactive individual rosters",
+        "Delaware" => "DPR real estate and appraiser professional licensing dataset",
+        "Illinois" => "IDFPR real estate and appraisal professional licensing dataset",
+        "Virginia" => "DPOR Real Estate Board regulant lists",
+        "Michigan" => "LARA current real-estate license and employer reports",
+        "West Virginia" => "WVREC active licensee workbooks",
+        "Maine" => "ALMS active individual and company exports",
+        "Vermont" => "OPR real-estate profession exports in all statuses",
+        "Idaho" => "DOPL active Real Estate Commission list",
+        "Kentucky" => "OOP active Real Estate Commission directory exports",
+        "Wyoming" => "WREC public licensee and firm registry",
+        "Rhode Island" => "DBR public broker, salesperson and corporation registry",
+        "Ohio" => "Ohio eLicense real-estate roster (all statuses)",
+        "New Hampshire" => "OPLC Real Estate Commission workbook",
+        _ => "TREC roster"
+    };
+
     private static string SearchStrategy(string state) => state switch
     {
-        "New Jersey" => "Search all seven Active categories, individuals before firms. Split surname prefixes until each partition reports fewer than 500 rows and paginate every 50-row page. Match records by seven-digit license reference, then retrieve or reuse verified profile details. Aliases are not additional identities.",
-        "Pennsylvania" => "Search each PALS Person type statewide first, then each Facility type. Expand only types capped at 500 across all 67 counties; subdivide only capped county/type queries by name. Display 100 rows in the PALS grid, paginate and reconcile every 50-row source API batch, and retain exact source IDs.",
+        "New Jersey" => "Search all seven Active categories, individuals before firms. Split surname prefixes until each partition reports fewer than 500 rows and paginate every 50-row page. Use each result's seven-digit license reference to open its separate license profile or reuse a verified saved profile. Aliases are not additional identities.",
+        "Pennsylvania" => "Search each PALS Person and Facility type statewide, individuals first. Expand types capped at 500 across all 67 counties and subdivide larger county searches by name. Reconcile every 50-row source batch and use each listing's source ID to retrieve its separate Person or Facility details.",
         "Wisconsin" => "Search Business Real Estate Salesperson and Broker, then Real Estate Business Entity. Capture each 10-row result page and immediately fetch the linked detail for status, eligibility, dates, orders and explicit relationships. Reconcile by credential/license number.",
         "Oklahoma" => "Read the registry's JSON service with empty-keyword all-status queries, 1,000 rows per page: every registrant row first, then each registrant's full detail, then facilities and their details. Reconcile unique ids against the reported result count before fetching details.",
         "Georgia" => "Traverse the free GREC individual and firm lookups by bounded numeric/prefix partitions. Preserve every returned status and explicitly hold capped or hidden partitions for review.",
         "Mississippi" => "Page each statewide Active listing, then query exact-license detail records and reconcile missing or changed identities separately. Collect individuals before companies and branches.",
-        "Tennessee" => "Query Tennessee Verify Active individual types first, then firms. Request 50-row pages and validate each response before moving to the next segment.",
+        "Tennessee" => "Query Tennessee Verify Active individual types first, then firms. Request 50-row pages and read the credential cards' License Details from those same responses. Validate each response before moving to the next segment.",
         "New Mexico" => "Repeat unrestricted all-status individual and firm searches and compare complete result sets before accepting the capture.",
         "Arkansas" => "Capture every all-status AREC listing page, then exact-record professional details and firm references.",
-        "North Dakota" => "Capture the complete directory and exact firm detail records, retaining explicit firm numbers and published relationships.",
+        "North Dakota" => "Capture every result page and retrieve each listing's separate license detail, retaining explicit firm numbers and published relationships.",
         "Nebraska" => "Search Active and Inactive Broker and Salesperson scopes, preserve every source affiliation row, and deduplicate credential identity separately.",
         "Puerto Rico" => "Import the complete deduplicated all-status PCS individual CSV and separate Empresa business-entity CSV, preserving published fields as source evidence.",
-        "Massachusetts" => "Import the prepared two-file eLIPSE set: accepted partitioned individual credentials and explicit held-row evidence. Preserve all published statuses and source provenance.",
-        "Indiana" => "Import the prepared PLA review pair: accepted Active Broker and Instructor credentials plus explicit held rows, retaining original page and detail provenance.",
-        "North Carolina" => "Import only validated NCREC broker details from the A-Z listing review; preserve detail hashes and keep missing-detail listing identities outside the normalized roster.",
-        "Washington" => "Import the prepared Seattle Active-only DOL campaign, separating individuals and firms and retaining exact Broker versus Managing Broker type identity.",
-        "Louisiana" => "Import the prepared Baton Rouge individual and entity CSVs, preserving exact profile-verified status evidence and leaving grid-only unknowns blank.",
-        "Maryland" => "Import the Baltimore linked-location personal roster, preserving exact registration, category, expiration, practice restriction and location evidence.",
-        "Minnesota" => "Import the bounded PULSE profile JSON, retaining exact typed licenses and explicit partial-coverage limitations.",
-        "South Carolina" => "Import the retained Columbia office and relationship captures; preserve the 72 unresolved classifications as a coverage gap.",
+        "Massachusetts" => "Read the detail fields directly from each eLIPSE search result, including discipline, restrictions and Broker of Record when published. A separate profile request is not needed.",
+        "Indiana" => "Match retained detail pages to the reviewed listing by license number and dates. Read the published Related Licenses section for firm and office credentials; keep unverifiable records separate for review.",
+        "North Carolina" => "Reuse verified details when their listing identity still matches. Request the separate broker detail by license number for missing or mismatched records and keep unverified listings outside the normalized roster.",
+        "Washington" => "Run each license-type search after the normal reCAPTCHA, follow the site's own 10,000-row result sets to the end, then collect every license detail and association and every associated branch office.",
+        "Louisiana" => "Map every Louisiana ZIP through the portal's own lookup, run each license type's \"near me\" search per ZIP, and scan every account number inside the numbering clusters the listings reveal. Open separate profiles for listed and referenced licenses, following the education and brokerage history links where available. Near Me only saves the listings without opening profiles or publishing a roster.",
+        "Maryland" => "Page through each last-name and trade-name search and reconcile the reported totals. Read the published details directly from the results; collapse duplicate registrations and hold conflicts for review.",
+        "Minnesota" => "Split capped Sircon searches by prefix, then open separate profiles from the results and extract the exact typed credentials. Reuse verified profile checkpoints when the listing still matches; unresolved profiles are excluded from the import.",
+        "South Carolina" => "Press Find in the LLR lookup page (extension loaded) for each last-name prefix the collector requests; the extension pages through the results and fetches each licensee's details, and every page is checkpointed.",
         "Alabama" => "Acquire the official Alabama list-request roster; the public lookup is not an established bulk source.",
         "Hawaii" => "Acquire the official complete roster; capped lookup searches and recurring reCAPTCHA cannot establish completeness.",
         "District of Columbia" => "Acquire a structured official roster or records response before implementation can continue.",
         "South Dakota" => "Traverse individual roster windows, then search every official firm city and bundle the complete evidence.",
         "Arizona" or "Oregon" or "Utah" or "Iowa" or "Nevada" or "California" or "New Hampshire" or "Kansas" =>
-            "Acquire every required official roster file or generated report, validate headers and categories, and reconcile the complete file set without geographic samples.",
-        "New York" or "Colorado" or "Connecticut" or "Delaware" or "Illinois" or "Virginia" or "Ohio" =>
-            "Page the complete official dataset or requested statewide report by stable source ordering, count, and identity; preserve all published status categories covered by the source.",
-        "Michigan" or "Maine" or "Vermont" or "Idaho" or "Kentucky" or "Wyoming" or "Rhode Island" =>
+            "Acquire every required official roster file or generated report. Read published license details from the files and reconcile the complete file set without geographic samples.",
+        "New York" or "Colorado" or "Connecticut" or "Delaware" or "Illinois" =>
+            "Page the complete official dataset by stable source ordering, count, and identity. License details and status categories come from the published rows.",
+        "Virginia" => "Download the official DPOR regulant lists and read the published license and office fields directly from the files.",
+        "Ohio" => "Generate the official statewide eLicense roster CSV and read all nine real-estate credential types and published statuses directly from it.",
+        "Idaho" => "Download the unrestricted active Real Estate Commission export, which contains all supported types in one file. Read the published fields directly from the export.",
+        "Rhode Island" => "Page the public registry separately for each supported credential type. Collect the published listing fields and retrieve the separate business details for corporation records.",
+        "Michigan" or "Maine" or "Vermont" or "Kentucky" or "Wyoming" =>
             "Run each required official license type/category query, including applicable business and branch categories, and validate the combined response counts and identities.",
         "Florida" or "Texas" =>
-            "Download the complete official bulk files, verify source totals where available, and parse every numbered physical row.",
-        "Alaska" or "Montana" or "Puerto Rico" or "Massachusetts" or "Indiana" or "North Carolina" or "Washington" or "Louisiana" or "Maryland" or "Minnesota" or "South Carolina" =>
-            "Import the complete official workbook/download through the Import folder; server-side retrieval is not available.",
+            "Download the complete official bulk files and verify source totals where available. Read license details from the published file fields rather than opening individual profiles.",
+        "Alaska" or "Montana" => "Import the complete official CSV through Import folder. License details come from the published export columns; server-side retrieval is not available.",
         "West Virginia" =>
             "Download every active roster workbook for salespersons, associate brokers and brokers, then reconcile company and branch identifiers.",
         _ => "Use the complete state-specific official source set; reject samples, partial pages and mismatched source identities."
@@ -1131,6 +1114,7 @@
     private static string RecoveryStrategy(string state) => state switch
     {
         "New Jersey" => "If NJDOBI prompts for human verification, complete it in the collector browser. For temporary failures or rate limits, the collector backs off, honors longer waits requested by the source, and reopens the browser session if needed before retrying the same request. If recovery is exhausted, completed checkpoints are kept for the next run. Eligible deferred profiles are retried at the end; unresolved profiles remain visible for admin review with their specific failure reason. Unused temporary browser profiles are removed automatically.",
+        "Washington" => "Complete the normal reCAPTCHA in the collector browser when asked (once per license-type search; do not press Search). Transient failures retry with backoff; a refused detail is retried, then deferred for review and tried once more at the end. Verified details are saved in parts every 200 records or minute and reused on resume for 7 days.",
         "Pennsylvania" => "Complete normal PALS human verification in the collector browser to continue. HTTP 403/429 access blocks stop the run without automatic IP rotation; wait at least 15 minutes before manually resuming. Five detail HTTP 500 responses in ten minutes trigger a five-minute cooldown and one check. If that check fails, the run stops without rotating the IP and keeps completed checkpoints. Repeated connection failures may trigger bounded transport recovery.",
         "Wisconsin" => "Open a headed browser and pause for the user to complete normal Cloudflare verification. Resume exact grid pages and credential details after verification; preserve completed detail checkpoints and never bypass the security boundary. The paid list is not purchased automatically.",
         "Oklahoma" => "Open a headed browser and pause for the user to complete the registry's normal human verification; requests then run inside the verified page. Failed details retry briefly and are deferred with a declared warning, never silently dropped. Completed detail checkpoints are preserved across resumes; the security boundary is never bypassed.",
@@ -1141,7 +1125,13 @@
         "Nebraska" => "Pause for normal NREC verification in the collector browser. Checkpoint each paged JSON response and defer invalid rows for administrator review.",
         "New York" or "Colorado" or "Connecticut" or "Delaware" or "Illinois" or "Virginia" =>
             "Retry transient HTTP failures with the source's requested delay. Reject redirects, unstable counts, incomplete pages or changed hashes.",
-        "Alaska" or "Kansas" or "Montana" or "New Hampshire" or "Puerto Rico" or "Massachusetts" or "Indiana" or "North Carolina" or "Washington" or "Louisiana" or "Maryland" or "Minnesota" or "South Carolina" =>
+        "Louisiana" => "When LREC refuses an address (HTTP 400, lasting 35-100 minutes) the collector rotates the public IP and retries; every fifth refusal in a row pauses 20 minutes, and without rotation it waits 40 minutes. Run Louisiana alone: rotation changes the whole machine's IP. Searches and profiles are saved in parts and reused on resume for 14 days; refused profiles are deferred for review and retried at the end.",
+        "Maryland" => "Complete the normal reCAPTCHA in the collector browser when asked (once per letter, 26 per campaign; do not press Search). If a page fails, shifts or repeats a registration, the collector reopens the browser and searches that letter again from page 1 (up to 3 attempts). Completed letters are saved and reused on resume for 7 days.",
+        "South Carolina" => "Press Find only until a reCAPTCHA challenge appears; after that, tick it and wait for the results instead of pressing Find again. Captchas are frequent: rotate the public IP manually (VPN) before the next Find when challenges become repetitive, then reload the lookup page so the extension reconnects. Rotation is machine-wide, so avoid it while other collectors run. If the extension is not connected, open the lookup page in Edge or Chrome with it loaded. Saved pages are checkpointed and reused on resume, so a restart or rotation loses nothing.",
+        "Indiana" => "Reuse hash-verified retained checkpoints. Missing or mismatched source details are held for admin review.",
+        "North Carolina" => "Reuse verified details for matching listing identities. Retry unresolved detail lookups before deferring them for admin review.",
+        "Minnesota" => "Resume from saved prefix partitions and validated profiles. Retry deferred profiles before finalizing the capture; unresolved results remain reported for review.",
+        "Alaska" or "Kansas" or "Montana" or "New Hampshire" or "Puerto Rico" =>
             "A failed manual download remains unchanged on disk. Re-import the complete current official file; do not replace the roster with a partial upload.",
         _ => "Retry bounded transient failures and preserve completed evidence. Cancellation or failure leaves the last published roster unchanged; incomplete or drifted archives are not imported."
     };
@@ -1238,10 +1228,58 @@
         };
     }
 
+    private IJSObjectReference? _verificationAlert;
+    // Per-build URL so browsers never keep running a cached older alert module after an update.
+    private static readonly string VerificationAlertModule =
+        $"./js/verification-alert.js?v={typeof(AdminFloridaBulkCollection).Assembly.ManifestModule.ModuleVersionId:N}";
+    private bool? _alerting;
+    private bool? _alertMuted;
+
+    private async Task ToggleSoundAsync()
+    {
+        try
+        {
+            AlarmSettings.SetMuted(!AlarmSettings.Muted);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            Logger.LogError(error, "Cannot save collector sound setting");
+        }
+        await InvokeAsync(StateHasChanged);
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        var pending = Collection.HumanVerification is not null && _status?.VerificationStartedAtUtc is not null;
+        var muted = AlarmSettings.Muted;
+        if (_alerting == pending && _alertMuted == muted) return;
+        try
+        {
+            _verificationAlert ??= await JS.InvokeAsync<IJSObjectReference>("import", VerificationAlertModule);
+            await _verificationAlert.InvokeVoidAsync("set", pending, State, muted);
+            _alerting = pending;
+            _alertMuted = muted;
+        }
+        catch (Exception error) when (error is JSException or JSDisconnectedException or InvalidOperationException
+            or TaskCanceledException)
+        {
+            Logger.LogDebug(error, "Verification alert unavailable");
+        }
+    }
+
     public async ValueTask DisposeAsync()
     {
         await _stop.CancelAsync();
         if (_polling is not null) await _polling;
         _stop.Dispose();
+        if (_verificationAlert is not null)
+        {
+            try
+            {
+                await _verificationAlert.InvokeVoidAsync("clear");
+                await _verificationAlert.DisposeAsync();
+            }
+            catch (JSDisconnectedException) { }
+        }
     }
 }

@@ -75,6 +75,8 @@ public class BulkCollectionService : IAsyncDisposable
     private DateTime? runSourceRetryAfterUtc;
     private SavedStatus saved;
 
+    protected IBulkRosterProvider Provider => provider;
+
     public BulkCollectionService(IServiceScopeFactory scopes, IHttpClientFactory clients,
         IHostApplicationLifetime lifetime, IWebHostEnvironment environment,
         FloridaBulkCollectionOptions options, ILogger logger, IBulkRosterProvider provider,
@@ -164,6 +166,88 @@ public class BulkCollectionService : IAsyncDisposable
     public BulkRosterResumePolicy? ResumePolicy =>
         (provider as IBulkRosterCheckpointProvider)?.ResumePolicy;
     public BulkRosterHumanVerificationPolicy? HumanVerification => provider.HumanVerification;
+    public BulkRosterFirmCoverage? FirmCoverage => provider.FirmCoverage;
+    public IReadOnlyList<LicenseTypeDefinition> LicenseTypes => provider.Types;
+    public string? LicenseTypeNote => provider.TypeNote;
+
+    /// <summary>"n of m types" when an admin narrowed the selection; null when every type is collected.</summary>
+    public string? TypeScope
+    {
+        get
+        {
+            var selected = SelectedTypes();
+            return selected is null ? null : $"{selected.Count} of {provider.Types.Count} types";
+        }
+    }
+
+    private IReadOnlySet<string>? SelectedTypes()
+    {
+        if (provider.Types.Count == 0) return null;
+        using var scope = scopes.CreateScope();
+        return scope.ServiceProvider.GetService<LicenseTypeSelection>()?.Selected(provider.State, provider.Types);
+    }
+    /// <summary>License types in the current published roster, for file-import states that have no type catalog. Read-only.</summary>
+    public async Task<IReadOnlyList<KeyValuePair<string, int>>> ImportedTypeCountsAsync(CancellationToken ct = default)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<Lms.Application.Data.ApplicationDbContext>();
+        var id = await RegulatoryRoster.Published(db.RegulatoryDataSnapshots.AsNoTracking()
+                .Where(snapshot => snapshot.State == provider.State))
+            .Select(snapshot => (Guid?)snapshot.Id).FirstOrDefaultAsync(ct);
+        if (id is null) return [];
+        var rows = await ReadLicenseeTypeCountsAsync(db, id.Value, ct);
+        return rows.Where(row => !string.IsNullOrWhiteSpace(row.Key)).OrderByDescending(row => row.Value)
+            .Select(row => new KeyValuePair<string, int>(row.Key!, row.Value)).ToArray();
+    }
+
+    public async Task<CollectorTypeTotals?> GetImportedTypeTotalsAsync(FloridaBulkCollectionStatus status,
+        CancellationToken ct = default)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<Lms.Application.Data.ApplicationDbContext>();
+        var snapshots = db.RegulatoryDataSnapshots.AsNoTracking().Where(snapshot => snapshot.State == provider.State);
+        var snapshot = (status.ReviewSnapshotId is null && status.SnapshotId is null ? null : await snapshots
+                .Where(snapshot => (snapshot.Id == status.ReviewSnapshotId
+                        && snapshot.Status == Lms.Domain.Entities.RegulatorySnapshotStatuses.PendingReview)
+                    || (snapshot.Id == status.SnapshotId
+                        && snapshot.Status == Lms.Domain.Entities.RegulatorySnapshotStatuses.Approved))
+                .OrderByDescending(snapshot => snapshot.Id == status.ReviewSnapshotId)
+                .Select(snapshot => new { snapshot.Id, snapshot.ImportedAtUtc }).FirstOrDefaultAsync(ct))
+            ?? await RegulatoryRoster.Published(snapshots.Where(snapshot => snapshot.ParserVersion == provider.ParserVersion))
+                .Select(snapshot => new { snapshot.Id, snapshot.ImportedAtUtc }).FirstOrDefaultAsync(ct);
+        if (snapshot is null) return null;
+
+        var rows = await ReadLicenseeTypeCountsAsync(db, snapshot.Id, ct);
+        var totals = rows.GroupBy(row => string.IsNullOrWhiteSpace(row.Key) ? "Type not reported" : row.Key.Trim(),
+                StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(group => group.Key, group => group.Sum(row => row.Value), StringComparer.OrdinalIgnoreCase);
+        var firms = await db.RegulatoryFirms.CountAsync(firm => firm.SnapshotId == snapshot.Id, ct);
+        if (firms > 0) totals["Firm / office records"] = totals.GetValueOrDefault("Firm / office records") + firms;
+        return totals.Count > 0 ? new(snapshot.ImportedAtUtc, totals) : null;
+    }
+
+    private static Task<List<KeyValuePair<string?, int>>> ReadLicenseeTypeCountsAsync(
+        Lms.Application.Data.ApplicationDbContext db, Guid snapshotId, CancellationToken ct) =>
+        db.RegulatoryLicensees.AsNoTracking().Where(row => row.SnapshotId == snapshotId)
+            .GroupBy(row => row.LicenseType)
+            .Select(group => new KeyValuePair<string?, int>(group.Key, group.Count())).ToListAsync(ct);
+
+    /// <summary>The collector's latest per-license-type breakdown, when it publishes one.</summary>
+    public CollectorTypeTotals? GetTypeTotals()
+    {
+        var path = ScrapingCollectorKit.TypeTotalsPath(root);
+        try
+        {
+            if (!File.Exists(path) || new FileInfo(path).Length > 1024 * 1024) return null;
+            var totals = JsonSerializer.Deserialize<CollectorTypeTotals>(File.ReadAllText(path));
+            return totals?.Totals is { Count: > 0 } ? totals : null;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
+        {
+            logger.LogWarning(error, "{State} type totals are temporarily unavailable", State);
+            return null;
+        }
+    }
     public IReadOnlyList<FloridaBulkFileDefinition> RequiredFiles => provider.Files;
     public const long MaxManualFileBytes = 1024L * 1024 * 1024;
     public const long MaxManualTotalBytes = 4L * MaxManualFileBytes;
@@ -632,6 +716,14 @@ public class BulkCollectionService : IAsyncDisposable
             var now = DateTime.UtcNow;
             var verificationRequired = HumanVerification is not null
                 && BulkRosterHumanVerification.IsRequiredMessage(fileState);
+            if (verificationRequired != saved.Status.VerificationStartedAtUtc is not null)
+            {
+                if (verificationRequired)
+                    logger.LogWarning("{State} human verification requested: {Message}", provider.State, fileState);
+                else
+                    logger.LogInformation("{State} human verification cleared after {Seconds:0}s: {Message}",
+                        provider.State, (now - saved.Status.VerificationStartedAtUtc!.Value).TotalSeconds, fileState ?? state);
+            }
             saved = saved with { Status = saved.Status with { State = cancelRequested ? "Stopping" : state,
                 StagedRecords = stagedRecords ?? saved.Status.StagedRecords,
                 LastProgressAtUtc = now,
@@ -652,8 +744,45 @@ public class BulkCollectionService : IAsyncDisposable
                         rows ?? f.Rows, bytes ?? f.Bytes)
                         { ExpectedBytes = expectedBytes ?? f.ExpectedBytes, ExpectedRows = expectedRows ?? f.ExpectedRows } : f).ToArray()) } };
             Persist();
+            if (verificationRequired) StartVerificationAlarm();
         }
         finally { gate.Release(); }
+    }
+
+    /// <summary>Audible alert on the collector machine; browser pages cannot reliably play sound or surface tab titles.</summary>
+    public static bool VerificationAlarmEnabled { get; set; } = true;
+    private static readonly TimeSpan VerificationBeepWindow = TimeSpan.FromMinutes(30);
+    private int verificationAlarmRunning;
+
+    private void StartVerificationAlarm()
+    {
+        if (!VerificationAlarmEnabled || !OperatingSystem.IsWindows()
+            || Interlocked.Exchange(ref verificationAlarmRunning, 1) == 1)
+            return;
+        CollectionAlarmSettings? alarm;
+        using (var scope = scopes.CreateScope()) alarm = scope.ServiceProvider.GetService<CollectionAlarmSettings>();
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                while (!stopping.IsCancellationRequested && saved.Status.VerificationStartedAtUtc is { } waitingSince
+                    && saved.Status.State is not ("Cancelled" or "Failed" or "Interrupted" or "Idle"))
+                {
+                    // Stays quiet once the wait is parked (30 minutes) so an unattended overnight wait does not
+                    // beep all night; the banner and tab alert remain, and a new wait beeps again.
+                    if (OperatingSystem.IsWindows() && alarm?.Muted != true
+                        && DateTime.UtcNow - waitingSince < VerificationBeepWindow)
+                        for (var tone = 0; tone < 3; tone++) Console.Beep(1047, 220);
+                    await Task.Delay(TimeSpan.FromSeconds(15), stopping.Token);
+                }
+            }
+            catch (Exception error) when (error is OperationCanceledException or IOException
+                or InvalidOperationException or PlatformNotSupportedException)
+            {
+                logger.LogDebug(error, "{State} verification alarm stopped", provider.State);
+            }
+            finally { Volatile.Write(ref verificationAlarmRunning, 0); }
+        });
     }
 
     private static int ProgressDelta(string? previous, string? current, params string[] markers)
@@ -765,10 +894,18 @@ public class BulkCollectionService : IAsyncDisposable
             runPreviousSnapshotId = await RegulatoryRoster.Published(db.RegulatoryDataSnapshots.AsNoTracking()
                     .Where(snapshot => snapshot.State == provider.State))
                 .Select(snapshot => (Guid?)snapshot.Id).FirstOrDefaultAsync(token);
-            var id = await provider.ImportAsync(scope.ServiceProvider, work, token,
-                (name, rows, bytes) => UpdateAsync("Validating", name, "Validating", rows, bytes,
-                    expectedRows: entries.Single(e => Path.GetFileName(e.File) == name).Rows).GetAwaiter().GetResult(),
-                records => UpdateAsync("Importing", stagedRecords: records).GetAwaiter().GetResult());
+            var selectedTypes = SelectedTypes();
+            BulkRosterPublicationGuard.SetPartialScope(provider.State,
+                selectedTypes is null ? null : string.Join(", ", selectedTypes.Order(StringComparer.Ordinal)));
+            Guid id;
+            try
+            {
+                id = await provider.ImportAsync(scope.ServiceProvider, work, token,
+                    (name, rows, bytes) => UpdateAsync("Validating", name, "Validating", rows, bytes,
+                        expectedRows: entries.Single(e => Path.GetFileName(e.File) == name).Rows).GetAwaiter().GetResult(),
+                    records => UpdateAsync("Importing", stagedRecords: records).GetAwaiter().GetResult());
+            }
+            finally { BulkRosterPublicationGuard.SetPartialScope(provider.State, null); }
             // Once the importer has committed, cancellation cannot undo the published transaction.
             importedSnapshotId = id;
             token = CancellationToken.None;
@@ -796,7 +933,8 @@ public class BulkCollectionService : IAsyncDisposable
                         comparison.Records.Count(record =>
                             record.Classification is "Status changed" or "Other updates"),
                         comparison.Records.Count(record => record.Classification == "Unchanged"),
-                        comparison.Records.Count(record => record.Classification == "Not observed"));
+                        comparison.Records.Count(record => record.Classification == "Not observed"
+                            && (selectedTypes is null || selectedTypes.Contains(record.Profession))));
                 }
                 await File.WriteAllTextAsync(Path.Combine(work, "delta.json"),
                     JsonSerializer.Serialize(new
@@ -868,8 +1006,11 @@ public class BulkCollectionService : IAsyncDisposable
         }
         catch (Exception ex)
         {
-            var cancelled = importedSnapshotId is null && ex is OperationCanceledException && token.IsCancellationRequested;
-            if (cancelled) logger.LogInformation("{State} bulk collection cancelled; archive {Archive}", provider.State, work);
+            var stage = importedSnapshotId is null ? ex as BulkRosterStageCompleteException : null;
+            var cancelled = stage is not null
+                || importedSnapshotId is null && ex is OperationCanceledException && token.IsCancellationRequested;
+            if (stage is not null) logger.LogInformation("{State} requested stage finished: {Message}", provider.State, stage.Message);
+            else if (cancelled) logger.LogInformation("{State} bulk collection cancelled; archive {Archive}", provider.State, work);
             else logger.LogError(ex, "{State} bulk collection failed; archive {Archive}", provider.State, work);
             if (work is not null)
             {
@@ -898,6 +1039,7 @@ public class BulkCollectionService : IAsyncDisposable
                         ? saved.Status.StartedAtUtc : saved.Status.LastScheduledFailureAtUtc,
                     Error = importedSnapshotId is { } committed
                         ? $"Snapshot {committed} was committed, but collection finalization failed: {ex.Message}. Check roster history; the last completed export archive is retained."
+                        : stage is not null ? stage.Message
                         : cancelled ? "Collection stopped. No partial snapshot was published. Captured evidence and the last completed archive are retained."
                         : importPath is null && uploads is null && work is not null && HasCompleteCapture(work)
                         ? ex.Message + " The completed capture was saved; use Import saved capture to retry the import without collecting again."
@@ -979,13 +1121,17 @@ public class BulkCollectionService : IAsyncDisposable
                 if (provider is IBulkRosterFileDownloader downloader)
                 {
                     BulkRosterDownloadResult download;
+                    // Byte updates must not overwrite the collector's latest phase (e.g. a pending verification).
+                    string? lastPhase = null;
                     try
                     {
                         download = await downloader.DownloadFileAsync(client, path, definition, requestTimeout.Token,
                         (bytes, expectedBytes) => UpdateAsync("Downloading", definition.Name,
-                            $"Downloading (attempt {attempt})", bytes: bytes, expectedBytes: expectedBytes).GetAwaiter().GetResult(),
+                            Volatile.Read(ref lastPhase) ?? $"Downloading (attempt {attempt})",
+                            bytes: bytes, expectedBytes: expectedBytes).GetAwaiter().GetResult(),
                         (phase, rows, expectedRows) =>
                         {
+                            Volatile.Write(ref lastPhase, phase);
                             if (!ShouldPersistRecordProgress(phase, ref lastRecordProgressAt))
                                 return;
                             UpdateAsync("Downloading", definition.Name,
@@ -1475,12 +1621,13 @@ public sealed class ArkansasBulkRefreshBackgroundService(ArkansasBulkCollectionS
 public sealed class NorthDakotaBulkCollectionOptions : FloridaBulkCollectionOptions;
 public sealed class NorthDakotaBulkCollectionService(IServiceScopeFactory scopes, IHttpClientFactory clients,
     IHostApplicationLifetime lifetime, IWebHostEnvironment environment, IOptions<NorthDakotaBulkCollectionOptions> options,
-    ILogger<NorthDakotaBulkCollectionService> logger, BulkCollectionScheduleStore? schedules = null)
+    ILogger<NorthDakotaBulkCollectionService> logger, BulkCollectionScheduleStore? schedules = null,
+    Func<CancellationToken, Task<INorthDakotaNdrecSession>>? sessions = null)
     : BulkCollectionService(scopes, clients, lifetime, environment, options.Value, logger,
         new NorthDakotaNdrecBulkRosterProvider(Path.Combine(environment.ContentRootPath,
             string.IsNullOrWhiteSpace(options.Value.ArchiveDirectory)
                 ? Path.Combine("App_Data", "north-dakota-ndrec-bulk") : options.Value.ArchiveDirectory, "checkpoint.json"),
-            CampaignDetailGaps.DirectoryFor(environment.ContentRootPath, "North Dakota")), schedules);
+            CampaignDetailGaps.DirectoryFor(environment.ContentRootPath, "North Dakota"), sessions), schedules);
 public sealed class NorthDakotaBulkRefreshBackgroundService(NorthDakotaBulkCollectionService collection,
     ILogger<NorthDakotaBulkRefreshBackgroundService> logger, IServiceScopeFactory scopes)
     : BulkRefreshBackgroundService(collection, logger, scopes, "North Dakota");

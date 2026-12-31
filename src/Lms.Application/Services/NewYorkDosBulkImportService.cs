@@ -23,7 +23,7 @@ public sealed record NewYorkDosRecord(
 public sealed class NewYorkDosBulkImportService(ApplicationDbContext db)
 {
     public const string State = "New York";
-    public const string ParserVersion = "newyork-dos-yg7h-zjbf-v1";
+    public const string ParserVersion = "newyork-dos-yg7h-zjbf-v2";
     public const string SourceUrl = "https://data.ny.gov/resource/yg7h-zjbf.csv";
     public const string RowCountUrl = "https://data.ny.gov/resource/yg7h-zjbf.json?$select=count(*)";
     public const string SourcePage = "https://data.ny.gov/Economic-Development/Active-Real-Estate-Salespersons-and-Brokers/yg7h-zjbf";
@@ -129,20 +129,20 @@ public sealed class NewYorkDosBulkImportService(ApplicationDbContext db)
         var digest = SHA256.HashData(Encoding.UTF8.GetBytes(ParserVersion + entry.Sha256.ToUpperInvariant()));
         var snapshotId = new Guid(digest.AsSpan(0, 16));
         var existing = await db.RegulatoryDataSnapshots.SingleOrDefaultAsync(snapshot => snapshot.Id == snapshotId, ct);
+        var directory = BuildDirectory(records);
+        var licensees = directory.Licensees;
         if (existing is not null)
         {
             if (existing.State != State || existing.ParserVersion != ParserVersion
                 || existing.Status is not (RegulatorySnapshotStatuses.Approved or RegulatorySnapshotStatuses.PendingReview)
-                || await db.RegulatorySourceRecords.CountAsync(record => record.SnapshotId == snapshotId, ct) != records.Count)
+                || await db.RegulatorySourceRecords.CountAsync(record => record.SnapshotId == snapshotId, ct) != records.Count
+                || await db.RegulatoryLicensees.CountAsync(licensee => licensee.SnapshotId == snapshotId, ct) != licensees.Count
+                || await db.RegulatoryFirms.CountAsync(firm => firm.SnapshotId == snapshotId, ct) != directory.Firms.Count
+                || await db.RegulatoryFirmLocations.CountAsync(location => location.SnapshotId == snapshotId, ct) != directory.Locations.Count
+                || await db.RegulatoryFirmLicenseeAffiliations.CountAsync(link => link.SnapshotId == snapshotId, ct) != directory.Affiliations.Count)
                 throw new InvalidDataException("Existing New York DOS snapshot does not match the validated archive.");
             return snapshotId;
         }
-
-        // DOS lists a few licensees once per business address; keep one directory entry per credential.
-        var licensees = records
-            .GroupBy(record => $"{record.SourceLicenseType}\u001f{record.LicenseNumber}", StringComparer.OrdinalIgnoreCase)
-            .Select(group => group.First())
-            .ToList();
         var connection = db.Database.GetDbConnection();
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         var sqlTransaction = transaction.GetDbTransaction();
@@ -172,13 +172,13 @@ public sealed class NewYorkDosBulkImportService(ApplicationDbContext db)
         foreach (var group in licensees.Chunk(100))
         {
             ct.ThrowIfCancellationRequested();
-            var licenseeRows = group.Select(record => new object?[]
-            {
-                Guid.NewGuid(), snapshotId, State, record.LicenseNumber, record.Name,
-                record.LicenseType, null, record.SourceLicenseType, "Active",
-                null, null, record.ExpirationDate, record.BusinessName, record.BusinessName is null ? null : "Company",
+            var licenseeRows = group.Select(item => (object?[])
+            [
+                item.Id, snapshotId, State, item.Record.LicenseNumber, item.Record.Name,
+                item.Record.LicenseType, null, item.Record.SourceLicenseType, "Active",
+                null, null, item.Record.ExpirationDate, item.Record.BusinessName, item.Record.BusinessName is null ? null : "Company",
                 false, false, null, null, null, null, false
-            }).ToList();
+            ]).ToList();
             await FloridaBulkImportService.InsertBatch(connection, sqlTransaction, "RegulatoryLicensees",
                 ["Id", "SnapshotId", "State", "LicenseNumber", "Name", "LicenseType", "LicenseLevel",
                     "SourceLicenseType", "LicenseStatus", "LicenseIssuedDate", "OriginalLicenseDate", "LicenseRenewalDate",
@@ -188,11 +188,153 @@ public sealed class NewYorkDosBulkImportService(ApplicationDbContext db)
                 licenseeRows, ct);
         }
 
+        foreach (var group in directory.Firms.Chunk(100))
+        {
+            ct.ThrowIfCancellationRequested();
+            await FloridaBulkImportService.InsertBatch(connection, sqlTransaction, "RegulatoryFirms",
+                ["Id", "SnapshotId", "State", "LicenseNumber", "LegalName", "LicenseStatus", "LicenseRenewalDate",
+                    "Address", "QualifyingBrokerName", "Industry"],
+                group.Select(firm => (object?[])
+                [
+                    firm.Id, snapshotId, State, firm.LicenseNumber, firm.LegalName, "Active", firm.RenewalDate,
+                    firm.Address, firm.QualifyingBrokerName, RegulatoryIndustries.RealEstate
+                ]).ToList(), ct);
+        }
+
+        foreach (var group in directory.Locations.Chunk(100))
+        {
+            ct.ThrowIfCancellationRequested();
+            await FloridaBulkImportService.InsertBatch(connection, sqlTransaction, "RegulatoryFirmLocations",
+                ["Id", "SnapshotId", "FirmId", "State", "RegistrationNumber", "Name", "Address", "Kind", "MatchMethod"],
+                group.Select(location => (object?[])
+                [
+                    Guid.NewGuid(), snapshotId, location.FirmId, State, location.LicenseNumber, location.Name,
+                    location.Address, BranchOfficeKind,
+                    location.FirmId is null ? RegulatoryLocationMatchMethods.NoMatch : RegulatoryLocationMatchMethods.ExactName
+                ]).ToList(), ct);
+        }
+
+        foreach (var group in directory.Affiliations.Chunk(100))
+        {
+            ct.ThrowIfCancellationRequested();
+            await FloridaBulkImportService.InsertBatch(connection, sqlTransaction, "RegulatoryFirmLicenseeAffiliations",
+                ["Id", "SnapshotId", "FirmId", "LicenseeId", "IsBrokerInCharge"],
+                group.Select(link => (object?[]) [Guid.NewGuid(), snapshotId, link.FirmId, link.LicenseeId, false]).ToList(), ct);
+        }
+
         ct.ThrowIfCancellationRequested();
         await BulkRosterPublicationGuard.CommitAsync(db, transaction, snapshotId, ct);
         staged?.Invoke(records.Count);
         return snapshotId;
     }
+
+    public sealed record NewYorkDosLicensee(Guid Id, NewYorkDosRecord Record);
+    public sealed record NewYorkDosFirm(Guid Id, string LicenseNumber, string LegalName, string? Address,
+        DateOnly? RenewalDate, string? QualifyingBrokerName);
+    public sealed record NewYorkDosLocation(string LicenseNumber, string Name, string? Address, Guid? FirmId);
+    public sealed record NewYorkDosAffiliation(Guid FirmId, Guid LicenseeId);
+    public sealed record NewYorkDosDirectory(IReadOnlyList<NewYorkDosLicensee> Licensees, IReadOnlyList<NewYorkDosFirm> Firms,
+        IReadOnlyList<NewYorkDosLocation> Locations, IReadOnlyList<NewYorkDosAffiliation> Affiliations);
+
+    /// <summary>
+    /// DOS publishes no firm table, so each "Real Estate Principal Office" row is a firm. Branch offices and people
+    /// attach to the principal office whose business name is unique, or whose name + business address both match.
+    /// </summary>
+    public static NewYorkDosDirectory BuildDirectory(IReadOnlyList<NewYorkDosRecord> records)
+    {
+        // DOS lists a few licensees once per business address; keep one directory entry per credential.
+        var licensees = records
+            .GroupBy(record => $"{record.SourceLicenseType}\u001f{record.LicenseNumber}", StringComparer.OrdinalIgnoreCase)
+            .Select(group => (Licensee: new NewYorkDosLicensee(Guid.NewGuid(), group.First()), Rows: group.ToList()))
+            .ToList();
+
+        var offices = records
+            .Where(record => record.SourceLicenseType.Equals(PrincipalOfficeType, StringComparison.OrdinalIgnoreCase))
+            .GroupBy(record => record.LicenseNumber, StringComparer.OrdinalIgnoreCase)
+            .Select(group => group.First())
+            .Where(record => BusinessName(record) is not null)
+            .Select(record => (Record: record, Id: Guid.NewGuid()))
+            .ToList();
+        var officesByName = offices.ToLookup(office => Key(BusinessName(office.Record)!), StringComparer.Ordinal);
+
+        Guid? Match(NewYorkDosRecord record, bool allowAddress)
+        {
+            var name = BusinessName(record);
+            if (name is null) return null;
+            var candidates = officesByName[Key(name)].ToList();
+            if (candidates.Count == 1) return candidates[0].Id;
+            if (!allowAddress || candidates.Count == 0) return null;
+            var address = AddressKey(record);
+            var sameAddress = candidates.Where(office => AddressKey(office.Record) == address).ToList();
+            return sameAddress.Count == 1 ? sameAddress[0].Id : null;
+        }
+
+        var officeAddresses = offices.ToDictionary(office => office.Id, office => AddressKey(office.Record));
+        var affiliations = new List<NewYorkDosAffiliation>();
+        var brokers = new Dictionary<Guid, HashSet<string>>();
+        foreach (var (licensee, rows) in licensees)
+        {
+            if (IsOffice(licensee.Record.SourceLicenseType)) continue;
+            var isBroker = licensee.Record.SourceLicenseType.EndsWith(" BROKER", StringComparison.OrdinalIgnoreCase)
+                && !licensee.Record.SourceLicenseType.Equals("ASSOCIATE BROKER", StringComparison.OrdinalIgnoreCase);
+            var linked = new HashSet<Guid>();
+            foreach (var row in rows)
+            {
+                if (Match(row, allowAddress: true) is not Guid firmId) continue;
+                if (linked.Add(firmId)) affiliations.Add(new(firmId, licensee.Id));
+                // A broker-class licensee at the principal office address is the office's licensed broker.
+                if (isBroker && officeAddresses[firmId] == AddressKey(row))
+                {
+                    if (!brokers.TryGetValue(firmId, out var names)) brokers[firmId] = names = new(StringComparer.OrdinalIgnoreCase);
+                    names.Add(licensee.Record.Name);
+                }
+            }
+        }
+
+        var firms = offices.Select(office => new NewYorkDosFirm(office.Id, office.Record.LicenseNumber,
+            Truncate(BusinessName(office.Record)!, 200)!, Address(office.Record), office.Record.ExpirationDate,
+            brokers.TryGetValue(office.Id, out var names) && names.Count == 1 ? Truncate(names.Single(), 160) : null)).ToList();
+
+        var locations = records
+            .Where(record => record.SourceLicenseType.Equals(BranchOfficeType, StringComparison.OrdinalIgnoreCase))
+            .GroupBy(record => record.LicenseNumber, StringComparer.OrdinalIgnoreCase)
+            .Select(group => group.First())
+            .Select(record => new NewYorkDosLocation(record.LicenseNumber,
+                Truncate(BusinessName(record) ?? $"Branch office ({record.LicenseNumber})", 200)!, Address(record),
+                Match(record, allowAddress: false)))
+            .ToList();
+
+        return new(licensees.Select(item => item.Licensee).ToList(), firms, locations, affiliations);
+    }
+
+    private const string PrincipalOfficeType = "REAL ESTATE PRINCIPAL OFFICE";
+    private const string BranchOfficeType = "REAL ESTATE BRANCH OFFICE";
+    public const string BranchOfficeKind = "Branch office";
+
+    private static bool IsOffice(string sourceType) =>
+        sourceType.Equals(PrincipalOfficeType, StringComparison.OrdinalIgnoreCase)
+        || sourceType.Equals(BranchOfficeType, StringComparison.OrdinalIgnoreCase);
+
+    private static string? BusinessName(NewYorkDosRecord record) => Optional(record.SourceFields["business_name"]);
+
+    private static string Key(string value) =>
+        string.Join(' ', value.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)).ToUpperInvariant();
+
+    private static string AddressKey(NewYorkDosRecord record) => string.Join('\u001f',
+        new[] { "business_address_1", "business_address_2", "business_city", "business_state", "business_zip" }
+            .Select(field => Key(record.SourceFields[field])));
+
+    private static string? Address(NewYorkDosRecord record)
+    {
+        var fields = record.SourceFields;
+        var cityLine = string.Join(' ', new[] { Optional(fields["business_state"]), Optional(fields["business_zip"]) }.OfType<string>());
+        var parts = new[] { Optional(fields["business_address_1"]), Optional(fields["business_address_2"]),
+            Optional(fields["business_city"]), cityLine.Length == 0 ? null : cityLine }.OfType<string>().ToList();
+        return parts.Count == 0 ? null : Truncate(string.Join(", ", parts), 500);
+    }
+
+    private static string? Truncate(string? value, int length) =>
+        value is null || value.Length <= length ? value : value[..length];
 
     // "REAL ESTATE SALESPERSON" -> "Real Estate Salesperson"; fits the 40-character directory column.
     private static string DisplayType(string sourceType)

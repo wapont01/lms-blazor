@@ -29,6 +29,12 @@ public sealed record CollectionRunDiagnostics(
 
     internal static bool IsDiagnostic(string message) => Classify(message, null) != (null, null);
 
+    public static string Format(IReadOnlyDictionary<string, int> counts) =>
+        counts.Count == 0 ? "None recorded" : string.Join(" · ", counts
+            .OrderByDescending(entry => entry.Value)
+            .ThenBy(entry => entry.Key, StringComparer.Ordinal)
+            .Select(entry => $"{entry.Key}: {entry.Value:N0}"));
+
     private static (string? Error, string? Recovery) Classify(string message, string? previous)
     {
         if (BulkRosterHumanVerification.IsRequiredMessage(message))
@@ -81,7 +87,9 @@ public sealed record CollectionRunDiagnostics(
     {
         if (Has(message, "cooling down", "recovery scheduled in"))
             return "Cooldown / backoff";
-        if (!Has(message, "skipped", "not configured")
+        if (Has(message, "request budget") && Has(message, "rotating the public ip"))
+            return "Planned IP rotation";
+        if (!Has(message, "skipped", "not configured", "rotation is unavailable")
             && Has(message, "egress", "public ip", "ip rotation")
             && Has(message, "rotation", "rotating", "rotated", "changed", "failover", "recovery"))
             return "Egress rotation";
@@ -97,6 +105,8 @@ public sealed record CollectionRunDiagnostics(
             return "Request retry";
         if (Has(message, "recovery step failed", "recovery exhausted", "rotation failed", "failover failed"))
             return "Recovery failure";
+        if (Has(message, "resuming", "rechecking"))
+            return "Resume from saved progress";
         return null;
     }
 

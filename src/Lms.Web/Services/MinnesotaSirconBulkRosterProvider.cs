@@ -11,7 +11,7 @@ using Microsoft.Extensions.Options;
 namespace Lms.Web.Services;
 
 public sealed class MinnesotaSirconBulkRosterProvider(string? checkpointRoot = null,
-    EgressIpRotator? egressIpRotator = null)
+    EgressIpRotator? egressIpRotator = null, Func<IReadOnlySet<string>?>? selectedTypes = null)
     : IBulkRosterProvider, IBulkRosterFileDownloader, IBulkRosterCheckpointProvider,
         IBulkRosterRecoveryPolicy
 {
@@ -59,6 +59,11 @@ public sealed class MinnesotaSirconBulkRosterProvider(string? checkpointRoot = n
     public string Layout =>
         "Sircon adaptive prefix capture: real-estate individuals and firms, 200-row cap splitting, exact profile details";
     public IReadOnlyList<FloridaBulkFileDefinition> Files => MinnesotaPulseBulkImportService.Definitions;
+    public IReadOnlyList<LicenseTypeDefinition> Types { get; } = RequiredRealEstateScopes
+        .Select(scope => new LicenseTypeDefinition(scope.Name, LicenseTypeDefinition.RealEstate, scope.EntityType == "AG"))
+        .ToArray();
+    public string? TypeNote => "Sircon is searched one license type at a time, so only the selected types are collected; "
+        + "saved partitions of skipped types are ignored and the partial roster is held for review.";
     public string? RowCountUrl => null;
     public Task<long?> GetPublishedRowsAsync(IHttpClientFactory clients, CancellationToken ct) =>
         Task.FromResult<long?>(null);
@@ -153,6 +158,16 @@ public sealed class MinnesotaSirconBulkRosterProvider(string? checkpointRoot = n
             ClearSessionAsync = () => browser.Context.ClearCookiesAsync()
         };
         var scopes = await DiscoverScopesAsync(page, ct, recordProgress, root);
+        if (selectedTypes?.Invoke() is { } chosen)
+        {
+            scopes = scopes.Where(scope => chosen.Contains(scope.Name)).ToArray();
+            warnings.Add("Partial collection: only " + string.Join(", ", chosen.Order(StringComparer.Ordinal))
+                + " were collected; other license types are not part of this roster.");
+            recordProgress($"Minnesota Sircon: collecting only the {scopes.Count:N0} selected license type(s)",
+                0, null);
+            if (scopes.Count == 0)
+                throw new InvalidDataException("No Minnesota license type is selected for collection.");
+        }
         if (scopes.Count == 0)
             throw new InvalidDataException("Minnesota Sircon exposed no real-estate license categories.");
         var typeTotals = await LoadTypeProgressAsync(root, ct);
@@ -1424,10 +1439,14 @@ public sealed partial class MinnesotaSirconBulkCollectionService : BulkCollectio
     public MinnesotaSirconBulkCollectionService(IServiceScopeFactory scopes, IHttpClientFactory clients,
         IHostApplicationLifetime lifetime, IWebHostEnvironment environment, IOptions<MinnesotaBulkCollectionOptions> options,
         ILogger<MinnesotaSirconBulkCollectionService> logger, EgressIpRotator egressIpRotator,
-        BulkCollectionScheduleStore? schedules = null)
+        LicenseTypeSelection? typeSelection = null, BulkCollectionScheduleStore? schedules = null)
         : base(scopes, clients, lifetime, environment, options.Value, logger,
             new MinnesotaSirconBulkRosterProvider(Path.Combine(environment.ContentRootPath,
                 string.IsNullOrWhiteSpace(options.Value.ArchiveDirectory)
                     ? Path.Combine("App_Data", "minnesota-pulse-bulk")
-                    : options.Value.ArchiveDirectory, "checkpoints"), egressIpRotator), schedules) { }
+                    : options.Value.ArchiveDirectory, "checkpoints"), egressIpRotator,
+                () => typeSelection?.Selected(MinnesotaPulseBulkImportService.State, MinnesotaTypes)), schedules) { }
+
+    private static readonly IReadOnlyList<LicenseTypeDefinition> MinnesotaTypes =
+        new MinnesotaSirconBulkRosterProvider().Types;
 }

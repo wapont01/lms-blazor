@@ -29,7 +29,7 @@ public sealed class GeorgiaIndividualSampleImportServiceTests
         var baseline = new RegulatoryDataSnapshot
         {
             State = "Georgia", SourceName = "Previous firms", SourceUrl = GeorgiaGrecFirmImportService.SourcePage,
-            RetrievedAtUtc = DateTime.UtcNow.AddDays(-1), Status = RegulatorySnapshotStatuses.Approved
+            RetrievedAtUtc = new DateTime(2026, 11, 1, 0, 0, 0, DateTimeKind.Utc), Status = RegulatorySnapshotStatuses.Approved
         };
         db.AddRange(baseline, new RegulatoryFirm { SnapshotId = baseline.Id, State = "Georgia",
             LicenseNumber = "00123", LegalName = "Reviewed firm", LicenseStatus = "ACTIVE", TradeName = "Original DBA" });

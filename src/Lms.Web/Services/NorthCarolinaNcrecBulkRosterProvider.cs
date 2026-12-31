@@ -231,7 +231,7 @@ public sealed class NorthCarolinaNcrecBulkRosterProvider(
             var csv = Path.Combine(capture, "north-carolina", "2026-11-19",
                 "prepared", "staging", NorthCarolinaNcrecBulkImportService.FileName);
             if (!File.Exists(csv)) continue;
-            return NorthCarolinaNcrecBulkImportService.ReadRows(csv)
+            return NorthCarolinaNcrecBulkImportService.ReadRows(csv, allowLegacy: true)
                 .ToDictionary(row => row.LicenseNumber, StringComparer.OrdinalIgnoreCase);
         }
         throw new FileNotFoundException("Validated North Carolina broker review baseline is unavailable.", archiveRoot);
@@ -311,10 +311,10 @@ public sealed class NorthCarolinaNcrecBulkRosterProvider(
                 if (attempt == 3)
                 {
                     lastError = error.Message;
-                    report($"North Carolina detail {listing.LicenseNumber} deferred: {error.Message}");
+                    report($"North Carolina license #{listing.LicenseNumber} ({listing.Name}): detail deferred for admin review - {error.Message}");
                     break;
                 }
-                report($"North Carolina detail {listing.LicenseNumber} retry {attempt}/3: {error.Message}");
+                report($"North Carolina license #{listing.LicenseNumber} ({listing.Name}): detail retry {attempt}/3 - {error.Message}");
                 await Task.Delay(TimeSpan.FromSeconds(5 * attempt), ct);
             }
         }
@@ -383,14 +383,44 @@ public sealed class NorthCarolinaNcrecBulkRosterProvider(
             "Yes", StringComparison.OrdinalIgnoreCase);
         return new(row, listing.LicenseNumber, listing.Name, "BROKER",
             fields["Status"], fields["Issue Date"], fields["Level"], bic,
-            evidence.CapturedAtUtc, evidence.Sha256, retainedEvidence);
+            evidence.CapturedAtUtc, evidence.Sha256, retainedEvidence,
+            fields.GetValueOrDefault("Primary Firm", ""), fields.GetValueOrDefault("Broker-In-Charge", ""));
     }
 
-    private static NorthCarolinaExportRow ToExportRow(int row, NorthCarolinaNcrecRow retained) =>
-        new(row, retained.LicenseNumber, retained.PublishedName, retained.SourceLicenseType,
+    private static NorthCarolinaExportRow ToExportRow(int row, NorthCarolinaNcrecRow retained)
+    {
+        var (primaryFirm, brokerInCharge) = retained.PrimaryFirm is not null
+            ? (retained.PrimaryFirm, retained.BrokerInCharge ?? "")
+            : RetainedFirmFields(retained);
+        return new(row, retained.LicenseNumber, retained.PublishedName, retained.SourceLicenseType,
             retained.SourceStatus, retained.IssueDate.ToString("MM/dd/yyyy", CultureInfo.InvariantCulture),
             retained.LicenseLevel, retained.BicEligible, retained.DetailCapturedAtUtc,
-            retained.DetailSha256, retained.EvidencePath);
+            retained.DetailSha256, retained.EvidencePath, primaryFirm, brokerInCharge);
+    }
+
+    /// <summary>
+    /// Legacy review rows predate the firm columns; their firm fields are re-read from the same hash-matched
+    /// retained detail evidence. Unreadable or mismatched evidence yields blank firm fields (no link) rather than a guess.
+    /// </summary>
+    private static (string PrimaryFirm, string BrokerInCharge) RetainedFirmFields(NorthCarolinaNcrecRow retained)
+    {
+        try
+        {
+            var evidence = JsonSerializer.Deserialize<NcrecEvidence>(
+                File.ReadAllText(retained.EvidencePath), JsonOptions);
+            if (evidence?.Fields is null || evidence.Sha256 is null
+                || !evidence.Sha256.Equals(retained.DetailSha256, StringComparison.OrdinalIgnoreCase)
+                || !evidence.Fields.TryGetValue("License", out var number) || number != retained.LicenseNumber)
+                return ("", "");
+            return (evidence.Fields.GetValueOrDefault("Primary Firm", ""),
+                evidence.Fields.GetValueOrDefault("Broker-In-Charge", ""));
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException
+            or ArgumentException or NotSupportedException)
+        {
+            return ("", "");
+        }
+    }
 
     private static async Task SaveEvidenceAsync(
         string path, NcrecEvidence evidence, ListingRecord listing,
@@ -420,7 +450,7 @@ public sealed class NorthCarolinaNcrecBulkRosterProvider(
                 row.LicenseNumber, row.Name, row.Type, row.Status, row.IssueDate,
                 row.Level, row.BicEligible ? "Yes" : "No",
                 row.CapturedAtUtc.ToString("o", CultureInfo.InvariantCulture),
-                row.Sha256, row.EvidencePath
+                row.Sha256, row.EvidencePath, Collapse(row.PrimaryFirm), Collapse(row.BrokerInCharge)
             };
             await writer.WriteLineAsync(string.Join(',', fields.Select(EscapeCsv)));
         }
@@ -494,6 +524,8 @@ public sealed class NorthCarolinaNcrecBulkRosterProvider(
         WebUtility.HtmlDecode(Regex.Replace(html, "<[^>]+>", " ",
             RegexOptions.Singleline)).Replace('\u00a0', ' ').Trim();
 
+    private static string Collapse(string value) => Regex.Replace(value, @"\s+", " ").Trim();
+
     private static string EscapeCsv(string value) =>
         value.Contains(',') || value.Contains('"') || value.Contains('\n')
             ? "\"" + value.Replace("\"", "\"\"") + "\""
@@ -519,7 +551,7 @@ public sealed class NorthCarolinaNcrecBulkRosterProvider(
     private sealed record NorthCarolinaExportRow(
         long SourceRowNumber, string LicenseNumber, string Name, string Type, string Status,
         string IssueDate, string Level, bool BicEligible, DateTimeOffset CapturedAtUtc,
-        string Sha256, string EvidencePath);
+        string Sha256, string EvidencePath, string PrimaryFirm, string BrokerInCharge);
 }
 
 public sealed class NorthCarolinaBulkCollectionOptions : FloridaBulkCollectionOptions;

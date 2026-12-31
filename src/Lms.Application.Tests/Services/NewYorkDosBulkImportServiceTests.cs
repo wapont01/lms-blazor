@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using Lms.Application.Data;
 using Lms.Application.Services;
+using Lms.Domain.Entities;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Xunit;
@@ -80,6 +81,54 @@ public sealed class NewYorkDosBulkImportServiceTests
         Assert.Equal(new DateOnly(2027, 6, 30), broker.LicenseRenewalDate);
         Assert.True(RegulatoryRoster.HasBulkProvider("New York"));
         Assert.Equal(NewYorkDosBulkImportService.ParserVersion, RegulatoryRoster.BulkParser("New York"));
+    }
+
+    [Fact]
+    public async Task ImportArchive_BuildsFirmsFromPrincipalOfficesWithBranchesAndAffiliations()
+    {
+        const string header = "\"business_name\",\"business_address_1\",\"business_address_2\",\"business_city\",\"business_state\",\"business_zip\",\"county\",\"license_holder_name\",\"license_expiration_date\",\"license_number\",\"license_type\"\n";
+        using var archive = Archive.Create(header
+            + "\"A T WHITE REALTY LTD\",\"1 MAIN ST\",,\"ALBANY\",\"NY\",\"12207\",\"ALBANY\",,,\"109913389\",\"REAL ESTATE PRINCIPAL OFFICE\"\n"
+            + "\"A T White Realty Ltd\",\"1 MAIN ST\",,\"ALBANY\",\"NY\",\"12207\",\"ALBANY\",\"WHITE ALAN T\",\"2027-06-30T00:00:00.000\",\"10311200001\",\"CORPORATE BROKER\"\n"
+            + "\"A T WHITE REALTY LTD\",\"9 RIVER RD\",,\"TROY\",\"NY\",\"12180\",\"RENSSELAER\",,\"2028-01-01T00:00:00.000\",\"10391200001\",\"REAL ESTATE BRANCH OFFICE\"\n"
+            + "\"A T WHITE REALTY LTD\",\"9 RIVER RD\",,\"TROY\",\"NY\",\"12180\",\"RENSSELAER\",\"DOE JANE\",\"2028-02-02T00:00:00.000\",\"10401200001\",\"REAL ESTATE SALESPERSON\"\n"
+            + "\"TWIN REALTY\",\"5 EAST ST\",,\"BUFFALO\",\"NY\",\"14201\",\"ERIE\",,,\"109900005\",\"REAL ESTATE PRINCIPAL OFFICE\"\n"
+            + "\"TWIN REALTY\",\"7 WEST ST\",,\"ROCHESTER\",\"NY\",\"14604\",\"MONROE\",,,\"109900007\",\"REAL ESTATE PRINCIPAL OFFICE\"\n"
+            + "\"TWIN REALTY\",\"7 WEST ST\",,\"ROCHESTER\",\"NY\",\"14604\",\"MONROE\",\"ROE RICK\",\"2028-03-03T00:00:00.000\",\"10401200002\",\"REAL ESTATE SALESPERSON\"\n"
+            + "\"TWIN REALTY\",\"1 OTHER ST\",,\"ITHACA\",\"NY\",\"14850\",\"TOMPKINS\",\"POE PAT\",\"2028-03-03T00:00:00.000\",\"10401200003\",\"REAL ESTATE SALESPERSON\"\n"
+            + "\"TWIN REALTY\",\"2 OTHER ST\",,\"ITHACA\",\"NY\",\"14850\",\"TOMPKINS\",,\"2028-04-04T00:00:00.000\",\"10391200002\",\"REAL ESTATE BRANCH OFFICE\"\n");
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        await using var db = new ApplicationDbContext(new DbContextOptionsBuilder<ApplicationDbContext>().UseSqlite(connection).Options);
+        await db.Database.EnsureCreatedAsync();
+        var importer = new NewYorkDosBulkImportService(db);
+
+        var id = await importer.ImportArchiveAsync(archive.Root);
+
+        Assert.Equal(id, await importer.ImportArchiveAsync(archive.Root));
+        Assert.Equal(9, await db.RegulatoryLicensees.CountAsync());
+        var firms = await db.RegulatoryFirms.ToListAsync();
+        Assert.Equal(3, firms.Count);
+        var white = firms.Single(firm => firm.LicenseNumber == "109913389");
+        Assert.Equal("A T WHITE REALTY LTD", white.LegalName);
+        Assert.Equal("1 MAIN ST, ALBANY, NY 12207", white.Address);
+        Assert.Equal("WHITE ALAN T", white.QualifyingBrokerName);
+        Assert.Equal("Active", white.LicenseStatus);
+        var rochester = firms.Single(firm => firm.LicenseNumber == "109900007");
+
+        var locations = await db.RegulatoryFirmLocations.ToListAsync();
+        Assert.Equal(white.Id, locations.Single(location => location.RegistrationNumber == "10391200001").FirmId);
+        var unmatchedBranch = locations.Single(location => location.RegistrationNumber == "10391200002");
+        Assert.Null(unmatchedBranch.FirmId);
+        Assert.Equal(RegulatoryLocationMatchMethods.NoMatch, unmatchedBranch.MatchMethod);
+
+        var links = await db.RegulatoryFirmLicenseeAffiliations
+            .Select(link => new { link.FirmId, link.Licensee!.Name }).ToListAsync();
+        Assert.Equal(3, links.Count);
+        Assert.Contains(links, link => link.FirmId == white.Id && link.Name == "WHITE ALAN T");
+        Assert.Contains(links, link => link.FirmId == white.Id && link.Name == "DOE JANE");
+        Assert.Contains(links, link => link.FirmId == rochester.Id && link.Name == "ROE RICK");
+        Assert.DoesNotContain(links, link => link.Name == "POE PAT");
     }
 
     [Fact]

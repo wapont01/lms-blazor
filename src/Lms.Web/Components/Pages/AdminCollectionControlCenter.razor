@@ -255,6 +255,10 @@
                         <div class="available-card-meta">
                             <span class="worker-type">@row.CollectorType</span>
                             <span>@(row.SupportsDownload ? "Auto Collect available" : "Import required")</span>
+                            @if (row.TypeScope is not null)
+                            {
+                                <span title="Only the selected license types are collected; the partial roster is held for review.">Partial: @row.TypeScope</span>
+                            }
                         </div>
                         <p class="collector-description">@row.CollectorDescription</p>
                         <div class="collector-groups">
@@ -350,10 +354,7 @@
 
 @code {
     private static string FormatDiagnostics(IReadOnlyDictionary<string, int> counts) =>
-        counts.Count == 0 ? "None recorded" : string.Join(" · ", counts
-            .OrderByDescending(entry => entry.Value)
-            .ThenBy(entry => entry.Key, StringComparer.Ordinal)
-            .Select(entry => $"{entry.Key}: {entry.Value:N0}"));
+        CollectionRunDiagnostics.Format(counts);
 
     private readonly CancellationTokenSource _stop = new();
     private CollectionControlCenterSnapshot? _snapshot;

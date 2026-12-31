@@ -274,18 +274,22 @@ public sealed class GeorgiaGrecRosterImportService(ApplicationDbContext db)
     }
 
     public async Task<Guid> ImportBulkArchiveAsync(string root, CancellationToken ct = default,
-        Action<string, long, long>? progress = null, Action<long>? staged = null)
+        Action<string, long, long>? progress = null,         Action<long>? staged = null, IReadOnlySet<string>? types = null)
     {
         var entries = await ValidateBulkArchiveAsync(root, ct, progress);
-        return await ImportAsync(FloridaBulkImportService.ArchiveFile(root, entries[0].File), ct, staged);
+        return await ImportAsync(FloridaBulkImportService.ArchiveFile(root, entries[0].File), ct, staged, types);
     }
 
-    public async Task<Guid> ImportAsync(string path, CancellationToken ct = default, Action<long>? staged = null)
+    public async Task<Guid> ImportAsync(string path, CancellationToken ct = default, Action<long>? staged = null,
+        IReadOnlySet<string>? types = null)
     {
         var (archive, provenance) = await ReadAsync(path, ct);
-        var id = new Guid(SHA256.HashData(Encoding.UTF8.GetBytes(ParserVersion + archive.Hash)).AsSpan(0, 16));
-        var people = archive.Rows.Where(r => r.Kind == "RE-PR").GroupBy(Number).Select(g => g.First()).ToList();
-        var firms = archive.Rows.Where(r => r.Kind == "Company").GroupBy(Number).ToList();
+        IReadOnlyList<GeorgiaRosterRow> rows = types is null ? archive.Rows
+            : archive.Rows.Where(r => types.Contains(r.Kind == "RE-PR" ? r.Fields[2] : "BKFM")).ToArray();
+        var selectionKey = types is null ? "" : "|" + string.Join(",", types.Order(StringComparer.Ordinal));
+        var id = new Guid(SHA256.HashData(Encoding.UTF8.GetBytes(ParserVersion + archive.Hash + selectionKey)).AsSpan(0, 16));
+        var people = rows.Where(r => r.Kind == "RE-PR").GroupBy(Number).Select(g => g.First()).ToList();
+        var firms = rows.Where(r => r.Kind == "Company").GroupBy(Number).ToList();
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         var existing = await db.RegulatoryDataSnapshots.SingleOrDefaultAsync(s => s.Id == id, ct);
         if (existing is not null)
@@ -294,11 +298,11 @@ public sealed class GeorgiaGrecRosterImportService(ApplicationDbContext db)
                 || existing.Status is not (RegulatorySnapshotStatuses.Approved or RegulatorySnapshotStatuses.PendingReview)
                 || await db.RegulatoryLicensees.CountAsync(r => r.SnapshotId == id, ct) != people.Count
                 || await db.RegulatoryFirms.CountAsync(r => r.SnapshotId == id, ct) != firms.Count
-                || await db.RegulatorySourceRecords.CountAsync(r => r.SnapshotId == id, ct) != archive.Rows.Count
+                || await db.RegulatorySourceRecords.CountAsync(r => r.SnapshotId == id, ct) != rows.Count
                 || await db.RegulatoryFirmLocations.AnyAsync(r => r.SnapshotId == id, ct)
                 || await db.RegulatoryFirmLicenseeAffiliations.AnyAsync(r => r.SnapshotId == id, ct))
                 throw new InvalidDataException("Existing Georgia snapshot differs from verified capture.");
-            staged?.Invoke(archive.Rows.Count);
+            staged?.Invoke(rows.Count);
             await transaction.CommitAsync(ct);
             return id;
         }
@@ -327,7 +331,7 @@ public sealed class GeorgiaGrecRosterImportService(ApplicationDbContext db)
         await db.SaveChangesAsync(ct);
         var connection = db.Database.GetDbConnection();
         var sql = transaction.GetDbTransaction();
-        foreach (var batch in archive.Rows.Select((row, index) => (row, index)).Chunk(100))
+        foreach (var batch in rows.Select((row, index) => (row, index)).Chunk(100))
             await FloridaBulkImportService.InsertBatch(connection, sql, "RegulatorySourceRecords",
                 ["Id", "SnapshotId", "SourceRowNumber", "LicenseNumber", "LicenseType", "LicenseStatus", "SourceRecordJson"],
                 batch.Select(r => new object?[] { Guid.NewGuid(), id, r.index + 1, Number(r.row),
@@ -358,7 +362,7 @@ public sealed class GeorgiaGrecRosterImportService(ApplicationDbContext db)
                     return new object?[] { Guid.NewGuid(), id, State, g.Key, f[0],
                         dbas.Length == 1 && dbas[0].Length <= 200 ? dbas[0] : null, f[3], Date(f[4]), RegulatoryIndustries.RealEstate };
                 }).ToList(), ct);
-        staged?.Invoke(archive.Rows.Count);
+        staged?.Invoke(rows.Count);
         await transaction.CommitAsync(ct);
         return id;
     }

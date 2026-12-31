@@ -28,7 +28,7 @@ public sealed class IndianaPlaBulkRosterProvider(
     public string ArchiveFolder => "indiana-pla-bulk";
     public string ParserVersion => IndianaPlaBulkImportService.ParserVersion;
     public string Layout =>
-        "Hash-verified retained Active Broker and Instructor details; reviewed accepted/held partition with bounded unresolved-detail deferral";
+        "Hash-verified retained Active Broker and Instructor details plus their published related (firm/office) licenses; reviewed accepted/held partition with bounded unresolved-detail deferral";
     public IReadOnlyList<FloridaBulkFileDefinition> Files => IndianaPlaBulkImportService.Definitions;
     public string? RowCountUrl => null;
 
@@ -86,19 +86,23 @@ public sealed class IndianaPlaBulkRosterProvider(
         }
 
         var held = file.Name == IndianaPlaBulkImportService.HoldsFile;
-        var output = prepared.Where(row => row.Held == held)
+        var relationsFile = file.Name == IndianaPlaBulkImportService.RelationsFile;
+        var ordered = prepared.Where(row => relationsFile ? !row.Held : row.Held == held)
             .OrderBy(row => row.Order)
             .ThenBy(row => row.LicenseNumber, StringComparer.OrdinalIgnoreCase)
             .ToList();
-        var headers = held
-            ? IndianaPlaBulkImportService.HoldHeaders
+        var output = relationsFile
+            ? ordered.SelectMany(row => row.Related ?? Array.Empty<string[]>()).ToList()
+            : ordered.Select(row => row.Fields).ToList();
+        var headers = relationsFile ? IndianaPlaBulkImportService.RelationHeaders
+            : held ? IndianaPlaBulkImportService.HoldHeaders
             : IndianaPlaBulkImportService.CandidateHeaders;
         await using (var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
         await using (var writer = new StreamWriter(stream, new UTF8Encoding(false)))
         {
             await writer.WriteLineAsync(FormatCsv(headers));
             foreach (var row in output)
-                await writer.WriteLineAsync(FormatCsv(row.Fields));
+                await writer.WriteLineAsync(FormatCsv(row));
         }
 
         var rowsChecked = IndianaPlaBulkImportService.CheckFile(path, file.Name, ct);
@@ -107,7 +111,8 @@ public sealed class IndianaPlaBulkRosterProvider(
         var bytes = new FileInfo(path).Length;
         progress(bytes, bytes);
         recordProgress(
-            $"Indiana retained review ready: {output.Count:N0} {(held ? "held" : "accepted")} rows",
+            $"Indiana retained review ready: {output.Count:N0} "
+            + (relationsFile ? "related-license" : held ? "held" : "accepted") + " rows",
             output.Count, output.Count);
         return new(bytes, null, null);
     }
@@ -124,6 +129,7 @@ public sealed class IndianaPlaBulkRosterProvider(
         var checkpointPath = Path.Combine(checkpointRoot, scope.Name + ".json");
         var checkpoint = await ScrapingCollectorKit.LoadJsonAsync<ScopeCheckpoint>(checkpointPath, ct);
         if (checkpoint is not null
+            && checkpoint.ParserVersion == IndianaPlaBulkImportService.ParserVersion
             && checkpoint.ManifestSha256.Equals(manifestHash, StringComparison.OrdinalIgnoreCase)
             && checkpoint.ReviewSha256.Equals(reviewHash, StringComparison.OrdinalIgnoreCase))
         {
@@ -173,7 +179,8 @@ public sealed class IndianaPlaBulkRosterProvider(
             else
             {
                 gaps.Resolve(row.LicenseNumber);
-                output.Add(new PreparedRow(source.Order, false, row.LicenseNumber, row.Fields));
+                output.Add(new PreparedRow(source.Order, false, row.LicenseNumber, row.Fields,
+                    RelatedLicenses(retained.Record, row.LicenseNumber)));
             }
             if (output.Count % 5_000 == 0)
                 report($"Indiana {scope.Name}: validated retained details",
@@ -183,7 +190,8 @@ public sealed class IndianaPlaBulkRosterProvider(
         if (output.Count != sourceRows.Count)
             throw new InvalidDataException($"Indiana {scope.Name} retained review coverage is incomplete.");
         await ScrapingCollectorKit.SaveJsonAsync(checkpointPath,
-            new ScopeCheckpoint(scope.Name, manifestHash, reviewHash, output.ToArray(), DateTimeOffset.UtcNow), ct);
+            new ScopeCheckpoint(scope.Name, manifestHash, reviewHash, output.ToArray(), DateTimeOffset.UtcNow,
+                IndianaPlaBulkImportService.ParserVersion), ct);
         report($"Indiana {scope.Name}: saved checkpoint; {deferred:N0} details deferred",
             output.Count, sourceRows.Count);
         return output;
@@ -210,6 +218,49 @@ public sealed class IndianaPlaBulkRosterProvider(
             return "Retained detail dates differ from the reviewed row.";
         return null;
     }
+
+    /// <summary>
+    /// Reads the "Related Licenses" block of the retained official detail (lic #, name, type, status,
+    /// relationship per entry) exactly as published; the importer decides which entries are firms.
+    /// </summary>
+    private static string[][] RelatedLicenses(JsonElement record, string licenseNumber)
+    {
+        if (!record.TryGetProperty("Detail", out var detail) || detail.ValueKind != JsonValueKind.Object
+            || !detail.TryGetProperty("VisibleFields", out var visible) || visible.ValueKind != JsonValueKind.Object)
+            return [];
+        var groups = new Dictionary<string, Dictionary<string, string>>(StringComparer.Ordinal);
+        var order = new List<string>();
+        foreach (var property in visible.EnumerateObject())
+        {
+            var match = RelatedField.Match(property.Name);
+            if (!match.Success || property.Value.ValueKind != JsonValueKind.String) continue;
+            var key = match.Groups[1].Value;
+            if (!groups.TryGetValue(key, out var group))
+            {
+                groups[key] = group = new(StringComparer.Ordinal);
+                order.Add(key);
+            }
+            group[match.Groups[2].Value] = (property.Value.GetString() ?? "").Trim();
+        }
+        var rows = new List<string[]>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var group in order.Select(key => groups[key]))
+        {
+            if (!group.TryGetValue("lic_relationship", out var relationship) || relationship.Length == 0
+                || !group.TryGetValue("license_no", out var number) || number.Length == 0
+                || !group.TryGetValue("licensee", out var name) || name.Length == 0
+                || !group.TryGetValue("lic_type", out var type) || type.Length == 0
+                || !group.TryGetValue("lic_status", out var status) || status.Length == 0)
+                continue;
+            if (seen.Add(number + "\n" + relationship))
+                rows.Add([licenseNumber, number, name, type, status, relationship]);
+        }
+        return rows.ToArray();
+    }
+
+    private static readonly System.Text.RegularExpressions.Regex RelatedField = new(
+        @"^(.+__ctl\d+)_(license_no|licensee|lic_type|lic_status|lic_relationship)$",
+        System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
     private static async Task DeferAsync(
         CampaignDetailGaps gaps, IndianaPlaRow row, string reason, CancellationToken ct)
@@ -266,8 +317,9 @@ public sealed class IndianaPlaBulkRosterProvider(
     private sealed record OrderedSource(IndianaPlaRow Row, int Order, bool Held);
     private sealed record ScopeCheckpoint(
         string Scope, string ManifestSha256, string ReviewSha256, PreparedRow[] Rows,
-        DateTimeOffset CompletedAtUtc);
-    private sealed record PreparedRow(int Order, bool Held, string LicenseNumber, string[] Fields);
+        DateTimeOffset CompletedAtUtc, string? ParserVersion = null);
+    private sealed record PreparedRow(int Order, bool Held, string LicenseNumber, string[] Fields,
+        string[][]? Related = null);
 }
 
 public sealed class IndianaBulkCollectionOptions : FloridaBulkCollectionOptions

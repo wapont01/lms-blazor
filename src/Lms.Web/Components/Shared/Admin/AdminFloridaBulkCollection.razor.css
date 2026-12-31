@@ -1,5 +1,15 @@
 .bulk-collection { padding: 12px; margin-bottom: 12px; min-width: 0; overflow-wrap: anywhere; }
 .bulk-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-start; gap: 10px; }
+.verification-note { display: block; margin: 6px 0 0; padding: 4px 8px; border-left: 3px solid #f59e0b; border-radius: 4px; background: #fffbeb; color: #78350f; font-size: .72rem; line-height: 1.3; }
+.verification-note b { color: #92400e; }
+.verification-note.pending { border: 1px solid #dc2626; border-left-width: 3px; background: #fef2f2; color: #7f1d1d; animation: verification-note-blink 1s ease-in-out infinite; }
+.verification-note.pending b { color: #dc2626; }
+@keyframes verification-note-blink { 0%, 100% { background: #fef2f2; box-shadow: 0 0 0 transparent; } 50% { background: #fecaca; box-shadow: 0 0 10px rgb(220 38 38 / 70%); } }
+@media (prefers-reduced-motion: reduce) { .verification-note.pending { animation: none; background: #fecaca; } }
+/* Pinned to the viewport so the request stays visible wherever the admin has scrolled (e.g. the files progress bar). */
+.verification-note.verification-banner { position: fixed; top: 8px; left: 50%; transform: translateX(-50%); z-index: 1000; width: min(720px, calc(100vw - 32px)); margin: 0; padding: 8px 12px; font-size: .85rem; }
+.verification-note.firm-note { border-left-color: #2563eb; background: #eff6ff; color: #1e3a8a; }
+.verification-note.firm-note b { color: #1d4ed8; }
 h2 { margin: 0; font-size: 1.15rem; }
 .bulk-status { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 8px; margin: 12px 0; }
 .bulk-status div { padding: 8px; background: var(--bg-accent); border-radius: 8px; }
@@ -17,3 +27,12 @@ progress { display: block; width: 100%; height: 16px; margin: 6px 0; accent-colo
 .run-progress { margin-bottom: 12px; }
 .retained-capture { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 8px 0; }
 .retained-capture span { flex: 1 1 320px; }
+.sound-switch { display: inline-flex; align-items: center; gap: 8px; padding: 4px 10px; border: 1px solid var(--panel-border); border-radius: 999px; background: var(--bg-accent); color: inherit; cursor: pointer; font: inherit; }
+.sound-switch:disabled { opacity: .6; cursor: default; }
+.sound-track { position: relative; width: 36px; height: 20px; border-radius: 999px; background: #8a8f98; transition: background .15s; }
+.sound-knob { position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: left .15s; }
+.sound-switch.on .sound-track { background: #2e9e5b; }
+.sound-switch.on .sound-knob { left: 18px; }
+.sound-state { min-width: 2.2em; font-weight: 700; }
+.sound-switch.on .sound-state { color: #2e9e5b; }
+.sound-switch.off .sound-state { color: #b42318; }

@@ -27,13 +27,33 @@ public sealed class IndianaPlaBulkImportServiceTests
         Assert.Equal(RegulatorySnapshotStatuses.PendingReview,
             Assert.Single(await db.RegulatoryDataSnapshots.ToListAsync()).Status);
         Assert.Equal(2, await db.RegulatoryLicensees.CountAsync());
-        Assert.Equal(3, await db.RegulatorySourceRecords.CountAsync());
-        Assert.Empty(await db.RegulatoryFirms.ToListAsync());
+        Assert.Equal(6, await db.RegulatorySourceRecords.CountAsync());
+        Assert.Equal("CO1", Assert.Single(await db.RegulatoryFirms.ToListAsync()).LicenseNumber);
         Assert.Equal("Broker", Assert.Single(await db.RegulatoryLicensees
             .Where(row => row.LicenseNumber == "RB1").ToListAsync()).LicenseType);
         var held = Assert.Single(await db.RegulatorySourceRecords
             .Where(row => row.LicenseNumber == "RB-MISSING").ToListAsync());
         Assert.Contains("unavailable", held.SourceRecordJson, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task ImportsPublishedFirmLicensesAndLinksTheirLicensees()
+    {
+        using var archive = new Archive();
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        await using var db = new ApplicationDbContext(new DbContextOptionsBuilder<ApplicationDbContext>()
+            .UseSqlite(connection).Options);
+        await db.Database.EnsureCreatedAsync();
+        await new IndianaPlaBulkImportService(db).ImportArchiveAsync(archive.Root);
+
+        var firm = Assert.Single(await db.RegulatoryFirms.ToListAsync());
+        Assert.Equal(("Acme Realty, Inc.", "Active", "Broker, One"),
+            (firm.LegalName, firm.LicenseStatus, firm.QualifyingBrokerName));
+        var link = Assert.Single(await db.RegulatoryFirmLicenseeAffiliations.Include(row => row.Licensee).ToListAsync());
+        Assert.Equal(firm.Id, link.FirmId);
+        Assert.Equal("RB1", link.Licensee!.LicenseNumber);
+        Assert.True(link.IsBrokerInCharge);
     }
 
     [Fact]
@@ -89,11 +109,19 @@ public sealed class IndianaPlaBulkImportServiceTests
                 ["RB-MISSING", "Missing, Detail", "Real Estate Broker", "Active", "2020-01-01",
                     "", "INDIANA/page-3.json", "3", "RB-MISSING", "Official detail unavailable"]
             ]);
+            Write(Path.Combine(Root, IndianaPlaBulkImportService.RelationsFile),
+                IndianaPlaBulkImportService.RelationHeaders,
+            [
+                ["RB1", "CO1", "Acme Realty, Inc.", "Real Estate Broker Company", "Active", "Employer/Employee"],
+                ["RB1", "CO1", "Acme Realty, Inc.", "Real Estate Broker Company", "Active", "Manager"],
+                ["IP1", "RB9", "Sole, Broker", "Real Estate Broker", "Active", "Employer/Employee"]
+            ]);
             var entries = IndianaPlaBulkImportService.Definitions.Select(definition =>
             {
                 var path = Path.Combine(Root, definition.RelativePath);
                 var bytes = File.ReadAllBytes(path);
-                var rows = definition.Name == IndianaPlaBulkImportService.CandidatesFile ? 2 : 1;
+                var rows = definition.Name == IndianaPlaBulkImportService.CandidatesFile ? 2
+                    : definition.Name == IndianaPlaBulkImportService.RelationsFile ? 3 : 1;
                 return new FloridaBulkManifestEntry(definition.Name, rows, bytes.Length,
                     Convert.ToHexString(SHA256.HashData(bytes)), IndianaPlaBulkImportService.SourcePage,
                     DateTimeOffset.UtcNow.AddDays(-1), "Synthetic Indiana capture",

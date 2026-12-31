@@ -15,11 +15,14 @@ public sealed record NevadaNredImportResult(
     int SourceRows,
     int NumberedLicenses,
     int RowsWithoutLicenseNumber,
-    IReadOnlyDictionary<string, int> SourceRowsByType);
+    IReadOnlyDictionary<string, int> SourceRowsByType,
+    int Firms = 0,
+    int FirmAffiliations = 0,
+    int UnlinkedLicensees = 0);
 
 public sealed class NevadaNredBulkImportService(ApplicationDbContext db)
 {
-    public const string ParserVersion = "nred-active-licensee-lists-v2-all-2026-09";
+    public const string ParserVersion = "nred-active-licensee-lists-v3-firms-2026-12";
     public const string SourceUrl = "https://www.red.nv.gov/administration/public-records-request/active-licensee-lists/";
     private const string SourceFilesUrl = "https://www.red.nv.gov/siteassets/administration/public-records/";
     public static readonly DateTime CaptureDateUtc = new(2026, 9, 26, 0, 0, 0, DateTimeKind.Utc);
@@ -174,6 +177,7 @@ public sealed class NevadaNredBulkImportService(ApplicationDbContext db)
         var licensees = Deduplicate(rows);
         if (licensees.Count == 0)
             throw new InvalidDataException("Nevada source workbooks contained no usable numbered licenses.");
+        var firms = BuildFirms(licensees);
         var digestInput = ParserVersion + string.Concat(hashes.OrderBy(value => value, StringComparer.Ordinal));
         var snapshotHash = SHA256.HashData(Encoding.UTF8.GetBytes(digestInput));
         var snapshotId = new Guid(snapshotHash.AsSpan(0, 16));
@@ -182,9 +186,12 @@ public sealed class NevadaNredBulkImportService(ApplicationDbContext db)
         {
             var sourceCount = await db.RegulatorySourceRecords.CountAsync(record => record.SnapshotId == snapshotId, ct);
             var licenseeCount = await db.RegulatoryLicensees.CountAsync(record => record.SnapshotId == snapshotId, ct);
+            var firmCount = await db.RegulatoryFirms.CountAsync(record => record.SnapshotId == snapshotId, ct);
+            var linkCount = await db.RegulatoryFirmLicenseeAffiliations.CountAsync(record => record.SnapshotId == snapshotId, ct);
             if (existing.State != "Nevada" || existing.ParserVersion != ParserVersion
                 || existing.Status is not (RegulatorySnapshotStatuses.Approved or RegulatorySnapshotStatuses.PendingReview)
-                || sourceCount != rows.Count || licenseeCount != licensees.Count)
+                || sourceCount != rows.Count || licenseeCount != licensees.Count
+                || firmCount != firms.Firms.Count || linkCount != firms.Links.Count)
                 throw new InvalidDataException("Existing all-category Nevada snapshot does not match the validated sources.");
             await using var existingTransaction = await db.Database.BeginTransactionAsync(ct);
             var currentId = await RegulatoryRoster.Published(db.RegulatoryDataSnapshots.AsNoTracking()
@@ -198,7 +205,8 @@ public sealed class NevadaNredBulkImportService(ApplicationDbContext db)
             }
             await BulkRosterPublicationGuard.CommitAsync(db, existingTransaction, snapshotId, ct, alreadyCurrent: currentId == snapshotId);
             return new(snapshotId, rows.Count, licensees.Count,
-                rows.Count(row => row.LicenseNumber is null), rowsByType);
+                rows.Count(row => row.LicenseNumber is null), rowsByType,
+                firms.Firms.Count, firms.Links.Count, firms.Unlinked);
         }
 
         var importedAt = DateTime.UtcNow;
@@ -206,7 +214,8 @@ public sealed class NevadaNredBulkImportService(ApplicationDbContext db)
         {
             Id = snapshotId,
             State = "Nevada",
-            SourceName = "Nevada NRED active licensing lists (12 source types)",
+            SourceName = $"Nevada NRED active licensing lists (12 source types); {firms.Firms.Count} firm(s), "
+                + $"{firms.Links.Count} link(s), {firms.Unlinked} unlinked",
             SourceUrl = SourceUrl,
             ParserVersion = ParserVersion,
             RetrievedAtUtc = retrievedAtUtc,
@@ -241,10 +250,13 @@ public sealed class NevadaNredBulkImportService(ApplicationDbContext db)
             staged?.Invoke(rowNumber);
         }
 
+        var licenseeIds = licensees.Select(_ => Guid.NewGuid()).ToArray();
+        var licenseeIndex = 0;
         foreach (var batch in licensees.Chunk(250))
         {
             db.RegulatoryLicensees.AddRange(batch.Select(row => new RegulatoryLicensee
             {
+                Id = licenseeIds[licenseeIndex++],
                 SnapshotId = snapshotId,
                 State = "Nevada",
                 LicenseNumber = row.LicenseNumber,
@@ -263,10 +275,131 @@ public sealed class NevadaNredBulkImportService(ApplicationDbContext db)
             db.ChangeTracker.Clear();
         }
 
+        var firmIds = firms.Firms.Select(_ => Guid.NewGuid()).ToArray();
+        var firmIndex = 0;
+        foreach (var batch in firms.Firms.Chunk(250))
+        {
+            ct.ThrowIfCancellationRequested();
+            db.RegulatoryFirms.AddRange(batch.Select(firm => new RegulatoryFirm
+            {
+                Id = firmIds[firmIndex++],
+                SnapshotId = snapshotId,
+                State = "Nevada",
+                LicenseNumber = firm.LicenseNumber,
+                LegalName = Truncate(firm.LegalName, 200)!,
+                LicenseStatus = "Active",
+                Address = Truncate(firm.Address, 500),
+                QualifyingBrokerName = Truncate(firm.BrokerName, 160),
+                Industry = firm.Industry
+            }));
+            await db.SaveChangesAsync(ct);
+            db.ChangeTracker.Clear();
+        }
+
+        foreach (var batch in firms.Links.Chunk(250))
+        {
+            ct.ThrowIfCancellationRequested();
+            db.RegulatoryFirmLicenseeAffiliations.AddRange(batch.Select(link => new RegulatoryFirmLicenseeAffiliation
+            {
+                SnapshotId = snapshotId,
+                FirmId = firmIds[link.Firm],
+                LicenseeId = licenseeIds[link.Licensee],
+                IsBrokerInCharge = link.IsBroker,
+                BrokerInChargeName = link.IsBroker ? Truncate(firms.Firms[link.Firm].BrokerName, 160) : null
+            }));
+            await db.SaveChangesAsync(ct);
+            db.ChangeTracker.Clear();
+        }
+
         await BulkRosterPublicationGuard.CommitAsync(db, transaction, snapshotId, ct);
         return new(snapshotId, rows.Count, licensees.Count,
-            rows.Count(row => row.LicenseNumber is null), rowsByType);
+            rows.Count(row => row.LicenseNumber is null), rowsByType,
+            firms.Firms.Count, firms.Links.Count, firms.Unlinked);
     }
+
+    private static readonly HashSet<string> AffiliatedLicenseTypes =
+        new(["Salesperson", "Broker-Salesperson", "Property Manager", "Business Broker"], StringComparer.Ordinal);
+
+    /// <summary>
+    /// NRED's lists license people, not offices: a brokerage exists only as the company printed on its broker's row.
+    /// Each broker row with a company becomes that firm (its license number is the firm number), and each Appraisal
+    /// Management Company row is its own firm. Salespersons, broker-salespersons, property managers and business
+    /// brokers are linked to the single broker firm with the same normalized company; when a company has several
+    /// brokers, the one at the same address and city is used, otherwise the licensee stays unlinked.
+    /// </summary>
+    private static NevadaNredFirms BuildFirms(IReadOnlyList<RegulatoryLicenseeSource> licensees)
+    {
+        var firms = new List<NevadaNredFirm>();
+        var numbers = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var links = new List<NevadaNredFirmLink>();
+        var brokersByCompany = new Dictionary<string, List<(int Firm, string Office)>>(StringComparer.Ordinal);
+        var firmByLicensee = new Dictionary<int, int>();
+        var order = Enumerable.Range(0, licensees.Count)
+            .OrderBy(index => licensees[index].LicenseNumber, StringComparer.Ordinal).ToArray();
+        foreach (var index in order)
+        {
+            var row = licensees[index];
+            var isBroker = row.LicenseType == "Broker";
+            if (!isBroker && row.LicenseType != "Appraisal Management Company") continue;
+            var legalName = isBroker ? row.Company : row.Company ?? row.Name;
+            if (legalName is null || !numbers.Add(row.LicenseNumber)) continue;
+            firmByLicensee[index] = firms.Count;
+            firms.Add(new(row.LicenseNumber, legalName, FormatAddress(row), isBroker ? row.Name : null,
+                isBroker ? RegulatoryIndustries.RealEstate : RegulatoryIndustries.Appraisal));
+            if (!isBroker) continue;
+            var key = Normalize(row.Company!);
+            var list = brokersByCompany.TryGetValue(key, out var known) ? known : brokersByCompany[key] = [];
+            list.Add((firms.Count - 1, Office(row)));
+        }
+
+        var unlinked = 0;
+        for (var index = 0; index < licensees.Count; index++)
+        {
+            var row = licensees[index];
+            if (row.LicenseType == "Broker")
+            {
+                if (firmByLicensee.TryGetValue(index, out var own)) links.Add(new(own, index, true));
+                continue;
+            }
+            if (!AffiliatedLicenseTypes.Contains(row.LicenseType) || row.Company is null) continue;
+            var company = Normalize(row.Company);
+            if (company == Normalize(row.Name)) continue;
+            var matches = brokersByCompany.TryGetValue(company, out var candidates)
+                ? candidates.Count == 1 ? candidates : candidates.Where(candidate => candidate.Office == Office(row)).ToList()
+                : [];
+            if (matches.Count != 1)
+            {
+                unlinked++;
+                continue;
+            }
+            links.Add(new(matches[0].Firm, index, false));
+        }
+        return new(firms, links, unlinked);
+    }
+
+    private static string Normalize(string value)
+    {
+        var builder = new StringBuilder(value.Length);
+        foreach (var character in value.ToUpperInvariant())
+        {
+            if (char.IsLetterOrDigit(character)) builder.Append(character);
+            else if (builder.Length > 0 && builder[^1] != ' ') builder.Append(' ');
+        }
+        return builder.ToString().TrimEnd();
+    }
+
+    private static string Office(RegulatoryLicenseeSource row) =>
+        Normalize(row.Address ?? string.Empty) + "|" + Normalize(row.City ?? string.Empty);
+
+    private static string? FormatAddress(RegulatoryLicenseeSource row)
+    {
+        var region = string.Join(" ", new[] { row.StateCode, row.Zip }.Where(part => part is not null));
+        var parts = new[] { row.Address, row.City, region.Length > 0 ? region : null }.Where(part => part is not null).ToArray();
+        return parts.Length == 0 ? null : string.Join(", ", parts);
+    }
+
+    private static string? Truncate(string? value, int length) =>
+        value is null ? null : value.Length <= length ? value : value[..length];
 
     private static List<NevadaNredSourceRow> ReadWorkbook(
         string path, string fileName, string licenseType, string numberColumn, CancellationToken ct)
@@ -311,6 +444,7 @@ public sealed class NevadaNredBulkImportService(ApplicationDbContext db)
             result.Add(new(fileName, licenseType, number, name, company,
                 ParseDate(Value("First Issuance Date"), fileName, sourceRow),
                 ParseDate(Value("Expiration Date"), fileName, sourceRow),
+                Optional(Value("Address")), Optional(Value("City")), Optional(Value("State")), Optional(Value("Zip Code")),
                 sourceFields));
         }
         return result;
@@ -330,7 +464,7 @@ public sealed class NevadaNredBulkImportService(ApplicationDbContext db)
 
             var key = $"{row.LicenseType}\u001f{row.LicenseNumber}";
             var candidate = new RegulatoryLicenseeSource(row.LicenseNumber, row.Name, row.LicenseType,
-                row.Company, row.FirstIssuedDate, row.ExpirationDate);
+                row.Company, row.FirstIssuedDate, row.ExpirationDate, row.Address, row.City, row.StateCode, row.Zip);
             if (!byIdentity.TryGetValue(key, out var existing))
             {
                 byIdentity.Add(key, candidate);
@@ -442,6 +576,10 @@ public sealed class NevadaNredBulkImportService(ApplicationDbContext db)
         string? Company,
         DateOnly? FirstIssuedDate,
         DateOnly? ExpirationDate,
+        string? Address,
+        string? City,
+        string? StateCode,
+        string? Zip,
         IReadOnlyDictionary<string, string> SourceFields);
 
     private sealed record RegulatoryLicenseeSource(
@@ -450,5 +588,17 @@ public sealed class NevadaNredBulkImportService(ApplicationDbContext db)
         string LicenseType,
         string? Company,
         DateOnly? FirstIssuedDate,
-        DateOnly? ExpirationDate);
+        DateOnly? ExpirationDate,
+        string? Address,
+        string? City,
+        string? StateCode,
+        string? Zip);
+
+    private sealed record NevadaNredFirm(
+        string LicenseNumber, string LegalName, string? Address, string? BrokerName, string Industry);
+
+    private sealed record NevadaNredFirmLink(int Firm, int Licensee, bool IsBroker);
+
+    private sealed record NevadaNredFirms(
+        IReadOnlyList<NevadaNredFirm> Firms, IReadOnlyList<NevadaNredFirmLink> Links, int Unlinked);
 }

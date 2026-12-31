@@ -72,6 +72,10 @@
         <div><dt>Checkpoints</dt><dd>@Row.Status.CheckpointCount.ToString("N0")</dd></div>
         <div><dt>Updated</dt><dd>@(Row.Status.LastProgressAtUtc?.ToString("HH:mm:ss 'UTC'") ?? "—")</dd></div>
     </dl>
+    @if (Row.Status.Diagnostics is { } diagnostics && (diagnostics.Recoveries.Count > 0 || diagnostics.Errors.Count > 0))
+    {
+        <p class="muted-text recovery-breakdown">Recoveries by cause: @CollectionRunDiagnostics.Format(diagnostics.Recoveries)<br />Errors by cause: @CollectionRunDiagnostics.Format(diagnostics.Errors)</p>
+    }
     <button type="button" class="secondary-btn" disabled="@Busy" @onclick="Cancelled">
         @(Row.Status.State == "Stopping" ? "Cancelling..." : "Cancel")
     </button>

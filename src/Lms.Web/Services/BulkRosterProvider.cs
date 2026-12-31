@@ -14,6 +14,10 @@ public interface IBulkRosterProvider
     string ParserVersion { get; }
     string Layout { get; }
     BulkRosterHumanVerificationPolicy? HumanVerification => null;
+    BulkRosterFirmCoverage? FirmCoverage => BulkRosterFirmCoverage.For(State);
+    /// <summary>License types an admin may choose between; empty means the collector always takes everything.</summary>
+    IReadOnlyList<LicenseTypeDefinition> Types => [];
+    string? TypeNote => null;
     IReadOnlyList<FloridaBulkFileDefinition> Files { get; }
     string? RowCountUrl { get; }
     Task<long?> GetPublishedRowsAsync(IHttpClientFactory clients, CancellationToken ct);
@@ -28,6 +32,106 @@ public interface IBulkRosterProvider
 
 public sealed record BulkRosterHumanVerificationPolicy(
     string Trigger, string WaitPolicy, string ResumePolicy);
+
+/// <summary>
+/// How each state's firms are created, shown on every collector page. <see cref="Method"/> says whether firms come
+/// from the source's own firm/office licenses or are built from the firm named on licensee records.
+/// </summary>
+public sealed record BulkRosterFirmCoverage(string Method, string Captured, string NotAvailable)
+{
+    public const string Published =
+        "The source publishes its own firm/office license records. The collector imports each one as a firm under its official license number.";
+    public const string Derived =
+        "The source publishes no firm roster. The collector builds firms from the firm name/number on each licensee's record and links each licensee to that firm.";
+    public const string Unavailable =
+        "No firms are built yet for this state.";
+
+    public static BulkRosterFirmCoverage? For(string state) => Catalog.GetValueOrDefault(state);
+
+    private static BulkRosterFirmCoverage Roster(string captured, string notAvailable = "Licensee-to-firm links unless listed above.") =>
+        new(Published, captured, notAvailable);
+
+    private static readonly Dictionary<string, BulkRosterFirmCoverage> Catalog = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["Alabama"] = new(Unavailable, "Nothing: the roster source is blocked, so no licensee or firm data is collected.",
+            "Every firm field until a lawful roster source is available."),
+        ["Alaska"] = Roster("Real Estate Office records from the CBPL roster: number, name, status, dates and address."),
+        ["Arizona"] = Roster("ADRE entity licenses: number, name, status, dates, address, designated broker, and licensee links from each licensee's employing entity."),
+        ["Arkansas"] = new(Derived,
+            "Each principal broker's company in the AREC roster becomes a firm under the principal broker's license number, with name, address and status; every licensee is linked through its listed principal broker (or a unique exact company-name match when none is listed).",
+            "Firm license numbers, firm issue/renewal dates, branch offices and affiliation start dates."),
+        ["California"] = Roster("DRE corporation licenses: number, name, status, dates, address, and licensee links from each licensee's employing broker."),
+        ["Colorado"] = Roster("Real estate company licenses (Employing and Independent) and appraisal management companies: number, legal name, city/state/ZIP, status, first issue and expiration dates.",
+            "Licensee-to-company links, responsible broker names, trade names and street addresses."),
+        ["Connecticut"] = Roster("Company broker credentials and their broker/team credentials: number, name, status, dates, address, qualifying broker, licensee links."),
+        ["Delaware"] = Roster("Main-office and appraisal-company licenses: number, name, status, dates and address."),
+        ["District of Columbia"] = new(Unavailable, "Nothing: the roster source is blocked, so no licensee or firm data is collected.",
+            "Every firm field until a lawful roster source is available."),
+        ["Florida"] = Roster("DBPR real estate corporation/partnership licenses: number, name, status, dates, address, and licensee links from each licensee's employer."),
+        ["Georgia"] = Roster("GREC firm-lookup and company credential records: number, name, status and dates."),
+        ["Hawaii"] = new(Unavailable, "Only the retained sample's firms; the statewide roster source is blocked.",
+            "A statewide firm roster until a lawful source is available."),
+        ["Idaho"] = Roster("Company license records (branches kept as office locations): number, name, status, dates and address."),
+        ["Illinois"] = Roster("Brokerage, education and appraisal-management licenses: number, name, status, dates and address."),
+        ["Indiana"] = new(Derived,
+            "Broker company, professional corporation and branch office licenses listed under each licensee's Related Licenses (number, name, type and status); the managing broker; licensees linked through the published Employer/Employee and Manager relations.",
+            "Firm addresses and dates, and firms not listed on any collected licensee's record."),
+        ["Iowa"] = Roster("Firm/business credentials in the active exports: number, name, status, dates and address."),
+        ["Kansas"] = new(Derived,
+            "Company number and name from each active licensee row; company address only when all of its rows agree; licensee-to-firm links.",
+            "The firm's own license status and dates, its official main office, and firms with no listed active licensee."),
+        ["Kentucky"] = Roster("Registered firm and branch license records: number, name and status."),
+        ["Louisiana"] = Roster("LREC firm records: number, name, status, dates and address."),
+        ["Maine"] = Roster("Company licenses other than branch offices: number, name, status, dates, address and licensee links."),
+        ["Maryland"] = new(Derived,
+            "Trade names on every licensee row from the A–Z last-name searches plus the 5 trade-name cross-check searches (digit-leading firm names included). Each broker licensed under a trade name becomes that firm, numbered by the broker's registration, with the broker as qualifying broker and the broker's office address; every licensee printing that trade name is linked to it (by office address when a trade name has several brokers).",
+            "The firm's own license number, status and dates (MREC licenses people, not firms), and trade names with no broker row, whose licensees stay unlinked."),
+        ["Massachusetts"] = Roster("eLicensing firm records: number, name, status, dates, address, qualifying broker and licensee links."),
+        ["Michigan"] = Roster("Firm licenses (branch offices kept separately): number, name, status, dates, address, licensee links."),
+        ["Minnesota"] = Roster("Entity profiles and their listed licenses: number, name, status, dates, address and qualifying broker."),
+        ["Mississippi"] = Roster("Company and branch credentials: number, name, status, dates and address."),
+        ["Missouri"] = new(Derived, "Business names on licensee records matched to exact business-license identities: number, name and status.",
+            "Firm address and dates, and businesses with no exact license match."),
+        ["Montana"] = new(Derived,
+            "Firms from each distinct Business Name + City on the licensee export (numbered MT-BN-… from a stable hash), with city/state/ZIP; every licensee in the group is linked, and the broker in charge is set when the office has exactly one broker.",
+            "An official firm roster or firm license numbers, street addresses, supervising-broker links, firm issue/renewal dates and affiliation dates."),
+        ["Nebraska"] = Roster("Company profile records: number, name, status, address and licensee links."),
+        ["Nevada"] = new(Derived,
+            "Each active broker's company on the NRED lists becomes a firm under the broker's license number, with name, address and qualifying broker; appraisal management companies are firms; salespersons, broker-salespersons, property managers and business brokers link to the one matching broker firm (by address when a company has several brokers).",
+            "Firm license and dates, branch offices, and links for licensees whose company matches no broker or several brokers with no matching address."),
+        ["New Hampshire"] = Roster("Firm and office license records: number, name, status, dates and address."),
+        ["New Jersey"] = Roster("Firm license-category records: number, name, status and address."),
+        ["New Mexico"] = Roster("Firm-category license records: number, name and status."),
+        ["New York"] = Roster(
+            "Real Estate Principal Office records as firms (number, name, address, active status); branch offices as firm locations matched by business name; a qualifying broker when exactly one broker is listed at the office; brokers, associate brokers and salespersons linked by business name and address.",
+            "Firm issue/expiration dates, trade names, regulator-published firm links, and branches or people whose business name matches no principal office (or several with no address match)."),
+        ["North Carolina"] = new(Derived,
+            "Primary firm and broker-in-charge printed on each broker's detail page: firm license number (or the broker-in-charge's license for sole proprietorships), firm name, broker-in-charge, and each broker's link to that firm.",
+            "Firm status, dates, address and trade names (firm pages are not collected), and inactive brokers with no broker-in-charge."),
+        ["North Dakota"] = new(Derived,
+            "Firm number and company name from each directory licensee row; licensee-to-firm links. Repeated company labels are kept as listed.",
+            "The firm's own license status and dates, its principal office address, and firms with no listed licensee."),
+        ["Ohio"] = Roster("Firm credentials in the licensing roster: number, name, status, dates, address and licensee links."),
+        ["Oklahoma"] = Roster("Verified facility records: number, name, status and address."),
+        ["Oregon"] = Roster("Registered business name records (branches kept separately): number, name, status, dates, address, principal broker, licensee links."),
+        ["Pennsylvania"] = Roster("PALS facility records: number, name, status, dates and address."),
+        ["Puerto Rico"] = Roster("PCS business-entity records: number, name, status, dates and address."),
+        ["Rhode Island"] = Roster("Firm credentials: number, name, status, dates, address and licensee links."),
+        ["South Carolina"] = Roster("Real Estate Office records with details: number, name, status, dates, address, broker in charge and licensee links."),
+        ["South Dakota"] = Roster("Firm records from the SDREC roster: number, name, status, dates and address."),
+        ["Tennessee"] = Roster("Firm segment of the verify roster: number, name, status, dates and address."),
+        ["Texas"] = Roster("TREC broker company licenses: number, name, status, dates, designated broker, and licensee links from each sponsor."),
+        ["Utah"] = Roster("Company summary records: number, name, status, dates, address, principal broker and licensee links."),
+        ["Vermont"] = Roster("Firm records in the profession rosters: number, name, status, dates and address."),
+        ["Virginia"] = Roster("Firm and settlement-agent lists: number, name, status, dates and address."),
+        ["Washington"] = Roster("Firm and school records (branches kept separately): number, name, status, dates, address, designated broker, licensee links."),
+        ["West Virginia"] = new(Derived,
+            "Company number, name and main-office (branch 00) address from licensee roster rows; branch locations; licensee-to-firm links.",
+            "The firm's own license status, issue and expiration dates, qualifying broker, and firms with no listed licensee."),
+        ["Wisconsin"] = Roster("Business-entity credentials: number, name, status, address and licensee links."),
+        ["Wyoming"] = Roster("Firm/AMC search records (branches excluded): number, name, status, dates, address, responsible broker and licensee links."),
+    };
+}
 
 public static class BulkRosterHumanVerification
 {
@@ -78,6 +182,12 @@ public class BulkRosterSourceException(string message, System.Net.HttpStatusCode
     public DateTimeOffset? RetryAfterUtc { get; } = retryAfterUtc;
     public bool StopRetryingCurrentRun { get; } = stopRetryingCurrentRun;
 }
+
+/// <summary>
+/// Ends a run after an administrator-requested stage finished. Progress stays saved for the next run, nothing is
+/// published, and the run is reported as stopped rather than failed.
+/// </summary>
+public sealed class BulkRosterStageCompleteException(string message) : Exception(message);
 
 public interface IBulkRosterFileDownloader
 {

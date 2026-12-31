@@ -275,13 +275,21 @@ public sealed class RegulatoryDirectoryService : IRegulatoryDirectoryService
     // Counting rows in multi-hundred-thousand-row bulk snapshots dominated directory load time. Approved bulk
     // snapshots are written in one transaction and never change afterwards, so their counts are cached per process.
     private static readonly ConcurrentDictionary<Guid, (int Firms, int Licensees)> ImmutableSnapshotCounts = new();
+    // Unapproved snapshots can still be replaced or rejected, so their counts are reused briefly rather than forever;
+    // recounting ~20 pending bulk snapshots on every 30-second directory refresh took several seconds each time.
+    private static readonly ConcurrentDictionary<Guid, (string Status, DateTime CountedAtUtc, int Firms, int Licensees)> PendingSnapshotCounts = new();
+    private static readonly TimeSpan PendingCountLifetime = TimeSpan.FromMinutes(10);
 
     private async Task<List<RegulatorySnapshotSummary>> WithCountsAsync(IQueryable<RegulatoryDataSnapshot> snapshots)
     {
         var rows = await snapshots.Select(snapshot => new RegulatorySnapshotSummary(snapshot.Id, snapshot.State,
             snapshot.SourceName, snapshot.SourceUrl, snapshot.RetrievedAtUtc, snapshot.AcquisitionCost, snapshot.Status,
             0, 0, snapshot.ReviewedAtUtc, snapshot.ParserVersion, snapshot.ActivatedAtUtc)).ToListAsync();
-        var missing = rows.Where(row => !ImmutableSnapshotCounts.ContainsKey(row.SnapshotId)).Select(row => row.SnapshotId).ToList();
+        var now = DateTime.UtcNow;
+        var missing = rows.Where(row => !ImmutableSnapshotCounts.ContainsKey(row.SnapshotId)
+            && !(PendingSnapshotCounts.TryGetValue(row.SnapshotId, out var pending)
+                && pending.Status == row.Status && now - pending.CountedAtUtc < PendingCountLifetime))
+            .Select(row => row.SnapshotId).ToList();
         var counted = missing.Count == 0
             ? new Dictionary<Guid, (int Firms, int Licensees)>()
             : (await _dbContext.RegulatoryDataSnapshots.AsNoTracking().Where(snapshot => missing.Contains(snapshot.Id))
@@ -304,11 +312,20 @@ public sealed class RegulatoryDirectoryService : IRegulatoryDirectoryService
         }
         return rows.Select(row =>
         {
-            if (!ImmutableSnapshotCounts.TryGetValue(row.SnapshotId, out var counts) && counted.TryGetValue(row.SnapshotId, out counts)
-                && row.Status == RegulatorySnapshotStatuses.Approved && RegulatoryRoster.HasBulkProvider(row.State)
-                && row.ParserVersion == RegulatoryRoster.BulkParser(row.State))
+            if (!ImmutableSnapshotCounts.TryGetValue(row.SnapshotId, out var counts))
             {
-                ImmutableSnapshotCounts[row.SnapshotId] = counts;
+                if (counted.TryGetValue(row.SnapshotId, out counts))
+                {
+                    if (row.Status == RegulatorySnapshotStatuses.Approved && RegulatoryRoster.HasBulkProvider(row.State)
+                        && row.ParserVersion == RegulatoryRoster.BulkParser(row.State))
+                        ImmutableSnapshotCounts[row.SnapshotId] = counts;
+                    else
+                        PendingSnapshotCounts[row.SnapshotId] = (row.Status, now, counts.Firms, counts.Licensees);
+                }
+                else if (PendingSnapshotCounts.TryGetValue(row.SnapshotId, out var pending))
+                {
+                    counts = (pending.Firms, pending.Licensees);
+                }
             }
             return row with { FirmCount = counts.Firms, LicenseeCount = counts.Licensees };
         }).ToList();

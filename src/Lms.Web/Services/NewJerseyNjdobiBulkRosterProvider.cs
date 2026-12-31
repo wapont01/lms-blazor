@@ -31,9 +31,16 @@ public sealed record NewJerseyTypeProgress(
     Dictionary<string, int> Totals);
 
 public sealed class NewJerseyNjdobiBulkRosterProvider(string? checkpointRoot = null,
-    EgressIpRotator? egressIpRotator = null)
+    EgressIpRotator? egressIpRotator = null, Func<IReadOnlySet<string>?>? selectedTypes = null)
     : IBulkRosterProvider, IBulkRosterFileDownloader, IBulkRosterCheckpointProvider
 {
+    public static IReadOnlyList<LicenseTypeDefinition> TypeCatalog { get; } = NewJerseyNjdobiBulkImportService
+        .LicenseCategories.Select(category =>
+            new LicenseTypeDefinition(category.Name, LicenseTypeDefinition.RealEstate, category.IsFirm)).ToArray();
+    public IReadOnlyList<LicenseTypeDefinition> Types => TypeCatalog;
+    public string? TypeNote => "Only the selected NJDOBI license categories are searched and saved; categories you skip are not "
+        + "collected, and the partial roster is held for review.";
+
     public BulkRosterResumePolicy ResumePolicy => new(
         TimeSpan.FromHours(24), false,
         "Completed partitions are reused; the current acquisition must still reconcile every category before publication.");
@@ -109,13 +116,21 @@ public sealed class NewJerseyNjdobiBulkRosterProvider(string? checkpointRoot = n
             message => recordProgress(message, rows.Count, null), egressIpRotator);
         var unresolved = new List<string>();
         var queue = new Queue<(string Code, string Name, string Prefix)>();
-        foreach (var category in NewJerseyNjdobiBulkImportService.LicenseCategories)
+        var chosen = selectedTypes?.Invoke();
+        var activeCategories = NewJerseyNjdobiBulkImportService.LicenseCategories
+            .Where(category => chosen is null || chosen.Contains(category.Name)).ToArray();
+        if (activeCategories.Length == 0)
+            throw new InvalidOperationException("No New Jersey license types are selected for collection.");
+        if (chosen is not null)
+            recordProgress($"Partial collection: only {string.Join(", ", activeCategories.Select(c => c.Name))}; "
+                + "the result will be held for review.", rows.Count, null);
+        foreach (var category in activeCategories)
         foreach (var letter in "ABCDEFGHIJKLMNOPQRSTUVWXYZ")
             queue.Enqueue((category.Code, category.Name, letter.ToString()));
 
         if (checkpointRoot is not null && resumeCheckpoints)
         {
-            var categories = NewJerseyNjdobiBulkImportService.LicenseCategories
+            var categories = activeCategories
                 .ToDictionary(category => category.Code, category => category.Name, StringComparer.Ordinal);
             var partitionsRoot = Path.Combine(checkpointRoot, "partitions");
             var files = Directory.Exists(partitionsRoot)
@@ -388,7 +403,9 @@ public sealed class NewJerseyNjdobiBulkRosterProvider(string? checkpointRoot = n
         if (detailCount == 0)
             throw new InvalidDataException(
                 "New Jersey captured listings but no exact profile details were verified.");
-        if (checkpointRoot is not null)
+        // A partial run only saw the selected types: keep every other type's detail checkpoints and index entries
+        // so a later run of those types resumes from them instead of re-fetching.
+        if (checkpointRoot is not null && chosen is null)
             foreach (var obsolete in ScrapingCollectorKit.ObsoleteDetailCheckpoints(
                          checkpointRoot, "new-jersey-details", listingIndex.Keys))
                 File.Delete(obsolete);
@@ -429,8 +446,13 @@ public sealed class NewJerseyNjdobiBulkRosterProvider(string? checkpointRoot = n
         }
         await stream.DisposeAsync();
         if (checkpointRoot is not null)
-            await ScrapingCollectorKit.SaveListingIndexAsync(
-                checkpointRoot, "new-jersey-roster", currentIndex, ct);
+        {
+            var saved = chosen is null
+                ? currentIndex
+                : previousIndex.Concat(currentIndex).GroupBy(pair => pair.Key, StringComparer.Ordinal)
+                    .ToDictionary(group => group.Key, group => group.Last().Value, StringComparer.Ordinal);
+            await ScrapingCollectorKit.SaveListingIndexAsync(checkpointRoot, "new-jersey-roster", saved, ct);
+        }
         if (activeMarker is not null) File.Delete(activeMarker);
 
         progress(new FileInfo(path).Length, new FileInfo(path).Length);
@@ -949,9 +971,11 @@ public sealed class NewJerseyBulkCollectionService(IServiceScopeFactory scopes, 
     IHostApplicationLifetime lifetime, IWebHostEnvironment environment,
     IOptions<NewJerseyBulkCollectionOptions> options, ILogger<NewJerseyBulkCollectionService> logger,
     EgressIpRotator egressIpRotator,
+    LicenseTypeSelection? typeSelection = null,
     BulkCollectionScheduleStore? schedules = null)
     : BulkCollectionService(scopes, clients, lifetime, environment, options.Value, logger,
         new NewJerseyNjdobiBulkRosterProvider(Path.Combine(environment.ContentRootPath,
             string.IsNullOrWhiteSpace(options.Value.ArchiveDirectory)
                 ? Path.Combine("App_Data", "new-jersey-njdobi-bulk")
-                : options.Value.ArchiveDirectory, "checkpoints"), egressIpRotator), schedules);
+                : options.Value.ArchiveDirectory, "checkpoints"), egressIpRotator,
+            () => typeSelection?.Selected("New Jersey", NewJerseyNjdobiBulkRosterProvider.TypeCatalog)), schedules);

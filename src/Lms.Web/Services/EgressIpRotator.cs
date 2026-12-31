@@ -24,7 +24,8 @@ public sealed class EgressIpRotator(
     private readonly SemaphoreSlim gate = new(1, 1);
     private DateTimeOffset? lastRotation;
 
-    public async Task<bool> TryRotateAsync(CancellationToken ct, string reason)
+    /// <param name="cooldown">Overrides the configured cooldown for collectors that rotate on a planned request budget.</param>
+    public async Task<bool> TryRotateAsync(CancellationToken ct, string reason, TimeSpan? cooldown = null)
     {
         if (!options.Enabled || (string.IsNullOrWhiteSpace(options.Provider)
             && string.IsNullOrWhiteSpace(options.RotateCommand)))
@@ -39,7 +40,7 @@ public sealed class EgressIpRotator(
         try
         {
             if (lastRotation is { } previous
-                && DateTimeOffset.UtcNow - previous < TimeSpan.FromMinutes(options.CooldownMinutes))
+                && DateTimeOffset.UtcNow - previous < (cooldown ?? TimeSpan.FromMinutes(options.CooldownMinutes)))
             {
                 logger.LogWarning("Egress IP rotation skipped for {Reason}: cooldown is active.", reason);
                 return false;
@@ -141,14 +142,10 @@ public sealed class EgressIpRotator(
         {
             region = NextPiaRegion(options.PiaRotationRegions, currentRegion);
         }
-        if (!string.IsNullOrWhiteSpace(region))
-        {
-            await RunProcessAsync(piaCtl, ["set", "region", region], ct);
-            logger.LogWarning("Private Internet Access region pinned to {Region} for {Reason}.",
-                region, reason);
-        }
         var state = (await RunProcessAsync(piaCtl, ["get", "connectionstate"], ct)).Trim();
         logger.LogWarning("Private Internet Access is {State}; reconnecting for a new endpoint.", state);
+        // Disconnect before changing the region: a region change while connected makes PIA reconnect on its own,
+        // so it never reports Disconnected and the switch would time out.
         if (!string.Equals(state, "Disconnected", StringComparison.OrdinalIgnoreCase))
         {
             await RunProcessAsync(piaCtl, ["disconnect"], ct);
@@ -160,8 +157,15 @@ public sealed class EgressIpRotator(
                 if (DateTimeOffset.UtcNow >= disconnectDeadline)
                     throw new InvalidOperationException(
                         $"Private Internet Access did not disconnect within {options.TimeoutSeconds} seconds.");
-                await Task.Delay(TimeSpan.FromSeconds(2), ct);
+                await Task.Delay(TimeSpan.FromSeconds(1), ct);
+                await RunProcessAsync(piaCtl, ["disconnect"], ct);
             }
+        }
+        if (!string.IsNullOrWhiteSpace(region))
+        {
+            await RunProcessAsync(piaCtl, ["set", "region", region], ct);
+            logger.LogWarning("Private Internet Access region pinned to {Region} for {Reason}.",
+                region, reason);
         }
         await RunProcessAsync(piaCtl, ["connect"], ct);
 

@@ -117,6 +117,11 @@ builder.Services.AddHostedService<RegulatoryStatisticsWarmupService>();
 builder.Services.AddSingleton(_ => new CollectionPowerSettings(Path.Combine(
     builder.Environment.ContentRootPath, builder.Configuration["CollectionPower:SettingsFilePath"]
         ?? Path.Combine("App_Data", "collection-power-settings.json"))));
+builder.Services.AddSingleton(_ => new CollectionAlarmSettings(Path.Combine(
+    builder.Environment.ContentRootPath, builder.Configuration["CollectionAlarm:SettingsFilePath"]
+        ?? Path.Combine("App_Data", "collection-alarm-settings.json"))));
+builder.Services.AddSingleton(_ => new LicenseTypeSelection(Path.Combine(
+    builder.Environment.ContentRootPath, "App_Data", "collection-type-selection.json")));
 var regulatoryCollections = new RegulatoryCollectionOptions();
 builder.Configuration.GetSection("RegulatoryCollections").Bind(regulatoryCollections);
 regulatoryCollections.Validate();
@@ -510,6 +515,7 @@ builder.Services.AddSingleton(massachusettsBulk);
 builder.Services.AddSingleton<Microsoft.Extensions.Options.IOptions<MassachusettsBulkCollectionOptions>>(
     Microsoft.Extensions.Options.Options.Create(massachusettsBulk));
 builder.Services.AddScoped<MassachusettsDolBulkImportService>();
+builder.Services.AddScoped<MassachusettsDolLiveCapture>();
 builder.Services.AddSingleton<MassachusettsBulkCollectionService>();
 builder.Services.AddSingleton<BulkCollectionService>(services =>
     services.GetRequiredService<MassachusettsBulkCollectionService>());
@@ -559,9 +565,13 @@ builder.Services.AddSingleton(washingtonBulk);
 builder.Services.AddSingleton<Microsoft.Extensions.Options.IOptions<WashingtonBulkCollectionOptions>>(
     Microsoft.Extensions.Options.Options.Create(washingtonBulk));
 builder.Services.AddScoped<WashingtonDolBulkImportService>();
+builder.Services.AddScoped<WashingtonDolLiveCapture>();
 builder.Services.AddSingleton<WashingtonBulkCollectionService>();
 builder.Services.AddSingleton<BulkCollectionService>(services =>
     services.GetRequiredService<WashingtonBulkCollectionService>());
+builder.Services.AddHttpClient("WashingtonBulk", client => client.Timeout = Timeout.InfiniteTimeSpan)
+    .ConfigurePrimaryHttpMessageHandler(() =>
+        new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
 var louisianaBulk = new LouisianaBulkCollectionOptions
     { WeeklyEnabled = false, RefreshDays = 30, StaleAfterDays = 32 };
 builder.Configuration.GetSection("LouisianaBulk").Bind(louisianaBulk);
@@ -570,9 +580,13 @@ builder.Services.AddSingleton(louisianaBulk);
 builder.Services.AddSingleton<Microsoft.Extensions.Options.IOptions<LouisianaBulkCollectionOptions>>(
     Microsoft.Extensions.Options.Options.Create(louisianaBulk));
 builder.Services.AddScoped<LouisianaLrecBulkImportService>();
+builder.Services.AddScoped<LouisianaLrecLiveCapture>();
 builder.Services.AddSingleton<LouisianaBulkCollectionService>();
 builder.Services.AddSingleton<BulkCollectionService>(services =>
     services.GetRequiredService<LouisianaBulkCollectionService>());
+builder.Services.AddHttpClient("LouisianaBulk", client => client.Timeout = Timeout.InfiniteTimeSpan)
+    .ConfigurePrimaryHttpMessageHandler(() =>
+        new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
 var marylandBulk = new MarylandBulkCollectionOptions
     { WeeklyEnabled = false, RefreshDays = 30, StaleAfterDays = 32 };
 builder.Configuration.GetSection("MarylandBulk").Bind(marylandBulk);
@@ -581,9 +595,13 @@ builder.Services.AddSingleton(marylandBulk);
 builder.Services.AddSingleton<Microsoft.Extensions.Options.IOptions<MarylandBulkCollectionOptions>>(
     Microsoft.Extensions.Options.Options.Create(marylandBulk));
 builder.Services.AddScoped<MarylandDllrBulkImportService>();
+builder.Services.AddScoped<MarylandDllrLiveCapture>();
 builder.Services.AddSingleton<MarylandBulkCollectionService>();
 builder.Services.AddSingleton<BulkCollectionService>(services =>
     services.GetRequiredService<MarylandBulkCollectionService>());
+builder.Services.AddHttpClient("MarylandBulk", client => client.Timeout = Timeout.InfiniteTimeSpan)
+    .ConfigurePrimaryHttpMessageHandler(() =>
+        new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
 var minnesotaBulk = new MinnesotaBulkCollectionOptions { WeeklyEnabled = false };
 builder.Configuration.GetSection("MinnesotaBulk").Bind(minnesotaBulk);
 minnesotaBulk.WeeklyEnabled = false;
@@ -604,6 +622,8 @@ builder.Services.AddSingleton(southCarolinaBulk);
 builder.Services.AddSingleton<Microsoft.Extensions.Options.IOptions<SouthCarolinaBulkCollectionOptions>>(
     Microsoft.Extensions.Options.Options.Create(southCarolinaBulk));
 builder.Services.AddScoped<SouthCarolinaLlrBulkImportService>();
+builder.Services.AddScoped<SouthCarolinaLlrLiveCapture>();
+builder.Services.AddSingleton<SouthCarolinaLlrAssistBridge>();
 builder.Services.AddSingleton<SouthCarolinaBulkCollectionService>();
 builder.Services.AddSingleton<BulkCollectionService>(services => services.GetRequiredService<SouthCarolinaBulkCollectionService>());
 var alabamaBulk = new AlabamaBulkCollectionOptions { WeeklyEnabled = false };
@@ -885,6 +905,7 @@ app.MapTennesseeBulkCollectionExports();
 app.MapNewMexicoBulkCollectionExports();
 app.MapMississippiBulkCollectionExports();
 app.MapGeorgiaBulkCollectionExports();
+app.MapSouthCarolinaLlrAssist();
 app.MapMetaSignIn();
 
 app.MapPost("/auth/login", async (HttpContext httpContext, [FromForm] LoginForm form, IUserAccountService userAccountService, IAuditLogService auditLogService) =>

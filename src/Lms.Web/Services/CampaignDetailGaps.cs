@@ -13,10 +13,10 @@ internal sealed class CampaignDetailGaps(string directory)
 {
     public static bool Supports(string state) =>
         !string.IsNullOrWhiteSpace(state)
-        && state is "Arkansas" or "Georgia" or "Indiana" or "Minnesota" or "Mississippi" or "Nebraska" or "New Jersey" or "New Mexico"
+        && state is "Arkansas" or "Georgia" or "Indiana" or "Louisiana" or "Minnesota" or "Mississippi" or "Nebraska" or "New Jersey" or "New Mexico"
             or "North Dakota" or "Oklahoma" or "Pennsylvania" or "South Dakota" or "Tennessee"
             or "North Carolina"
-            or "Rhode Island" or "Wisconsin";
+            or "Rhode Island" or "Washington" or "Wisconsin";
 
     public static string DirectoryFor(string contentRoot, string state) =>
         Path.Combine(contentRoot, "App_Data", "campaign-detail-gaps", state);
@@ -79,13 +79,13 @@ internal sealed class CampaignDetailGaps(string directory)
                 if (attempt < attempts)
                 {
                     var wait = TimeSpan.FromSeconds(attempt);
-                    report($"Detail {license} rejected; retrying in {wait.TotalSeconds}s.");
+                    report($"License #{license}: detail rejected; retrying in {wait.TotalSeconds}s.");
                     await Task.Delay(wait, ct);
                     continue;
                 }
 
                 await DeferAsync(license, error.Message, ct, name, attempts);
-                report($"Unresolved detail {license}; continuing collection without it.");
+                report($"License #{license}: detail unresolved; continuing collection without it.");
                 return null;
             }
         }
@@ -163,7 +163,7 @@ internal sealed class CampaignDetailGaps(string directory)
     {
         var regular = await new CampaignDetailGaps(DirectoryFor(contentRoot, state))
             .ReadAsync(ct);
-        var checkpoint = await ReadCollectorCheckpointsAsync(
+        var checkpoint = await ReadCollectorCheckpointsCachedAsync(
             Path.Combine(contentRoot, "App_Data"), state, ct);
         return regular.Concat(checkpoint)
             .GroupBy(row => row.License + "\n" + row.Reason, StringComparer.OrdinalIgnoreCase)
@@ -174,6 +174,43 @@ internal sealed class CampaignDetailGaps(string directory)
             .ToArray();
     }
 
+    private static readonly TimeSpan CheckpointScanTtl = TimeSpan.FromSeconds(45);
+    private sealed class CheckpointScan
+    {
+        public IReadOnlyList<CampaignDetailGap> Rows = [];
+        public DateTime FinishedUtc = DateTime.MinValue;
+        public int Running;
+    }
+
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, CheckpointScan>
+        CheckpointScans = new();
+
+    // Large campaigns hold hundreds of thousands of checkpoint files, so a page render must never
+    // wait on the directory walk: serve the last finished scan and refresh it in the background.
+    private static Task<IReadOnlyList<CampaignDetailGap>> ReadCollectorCheckpointsCachedAsync(
+        string appData, string state, CancellationToken ct)
+    {
+        var scan = CheckpointScans.GetOrAdd(appData + "|" + state, _ => new CheckpointScan());
+        if (DateTime.UtcNow - scan.FinishedUtc > CheckpointScanTtl
+            && Interlocked.CompareExchange(ref scan.Running, 1, 0) == 0)
+        {
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    scan.Rows = await ReadCollectorCheckpointsAsync(appData, state, CancellationToken.None);
+                    scan.FinishedUtc = DateTime.UtcNow;
+                }
+                catch (Exception)
+                {
+                    scan.FinishedUtc = DateTime.UtcNow;
+                }
+                finally { Volatile.Write(ref scan.Running, 0); }
+            });
+        }
+        return Task.FromResult(scan.Rows);
+    }
+
     private static async Task<IReadOnlyList<CampaignDetailGap>> ReadCollectorCheckpointsAsync(
         string appData, string state, CancellationToken ct)
     {
@@ -182,6 +219,7 @@ internal sealed class CampaignDetailGaps(string directory)
             "Arkansas" => "arkansas-arec-bulk",
             "Georgia" => "georgia-grec-bulk",
             "Indiana" => "indiana-pla-bulk",
+            "Louisiana" => "louisiana-lrec-bulk",
             "Minnesota" => "minnesota-pulse-bulk",
             "Mississippi" => "mississippi-mrec-bulk",
             "Nebraska" => "nebraska-nrec-bulk",

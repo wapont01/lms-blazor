@@ -147,8 +147,9 @@ public sealed class NevadaBulkCollectionServiceTests
             var stats = await new RegulatoryStatisticsService(db).GetAsync("Nevada", bulkOnly: true);
             Assert.Equal(first.SnapshotId, stats.Baseline!.Id);
             Assert.Equal(second.SnapshotId, stats.Incoming!.Id);
-            Assert.Equal(11, stats.Records.Count);
-            Assert.All(stats.Records, row => Assert.Equal("Other updates", row.Classification));
+            Assert.Equal(12, stats.Records.Count);
+            Assert.Equal(11, stats.Records.Count(row => row.Classification == "Other updates"));
+            Assert.Equal(1, stats.Records.Count(row => row.Classification == "Unchanged"));
             Assert.All(await db.RegulatoryDataSnapshots.ToListAsync(),
                 snapshot => Assert.Equal(RegulatorySnapshotStatuses.Approved, snapshot.Status));
             Assert.Equal(24, await db.RegulatorySourceRecords.CountAsync());

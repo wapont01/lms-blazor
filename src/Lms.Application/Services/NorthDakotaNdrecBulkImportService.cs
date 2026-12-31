@@ -177,6 +177,10 @@ public sealed class NorthDakotaNdrecBulkImportService(ApplicationDbContext db)
         string? failure = null;
         if (!Valid(record.Status, 40)) failure = "license status was missing or invalid";
         else if (!Optional(record.Address, 500)) failure = "address was invalid";
+        else if (record.Phone is not null && !Valid(record.Phone, 60)
+            || record.Email is not null && !Valid(record.Email, 254)
+            || record.Dba is not null && !Valid(record.Dba, 200))
+            failure = "contact or DBA field was invalid";
         else if (record.IssuedDate is null || record.ExpirationDate is null)
             failure = "required dates were missing ("
                 + string.Join(", ", new[] { record.IssuedDate is null ? "issued" : null,
@@ -211,4 +215,5 @@ public sealed record NorthDakotaNdrecCapture(string Source, DateTimeOffset Retri
 
 public sealed record NorthDakotaNdrecRecord(int Index, string Name, string LicenseType, string LicenseNumber,
     string Company, string FirmNumber, string City, string AddressState, string Status, string IssuedDate,
-    string ExpirationDate, string Address, string DetailSha256);
+    string ExpirationDate, string Address, string DetailSha256, string? Phone = null, string? Email = null,
+    string? Dba = null);
