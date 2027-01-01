@@ -1,7 +1,7 @@
 {
   "state":"Arkansas",
   "source":"https://labor.arkansas.gov/licensing/real-estate-commission/arec-roster/agent-search/",
-  "query":{"city":"Little Rock","expirationDate":"2026","status":"Active"},
+  "query":{"city":"Little Rock","expirationDate":"2026","status":"Active","historical":true},
   "parserVersion":"arec-license-prefix-classification-v1",
   "prefixMap":{"EB":"Executive Broker","PB":"Principal Broker","AB":"Associate Broker","SA":"Salesperson"},
   "records":[
@@ -26,5 +26,6 @@
     {"licenseNumber":"EB00082129","licenseType":"Executive Broker"},
     {"licenseNumber":"SA00098007","licenseType":"Salesperson"}
   ],
-  "note":"All 20 first-page sample licenses classified from AREC's documented license-number prefix mapping. No LMS import performed."
+  "observedStatewidePrefixCounts":{"AB":540,"EB":2073,"IB":451,"PB":2293,"SA":13163,"TB":142},
+  "note":"The 20-row sample remains historical. The 2026-11-06 unfiltered statewide response contained 18,662 rows with all statuses and two exact duplicate rows. AREC documents EB, PB, AB and SA; the statewide capture also contained undocumented IB and TB codes, which must remain unclassified unless AREC confirms their meanings."
 }

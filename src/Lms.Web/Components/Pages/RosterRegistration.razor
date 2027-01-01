@@ -192,6 +192,11 @@
                     <small>At least 8 characters.</small>
                     <label for="roster-confirm">Confirm password</label>
                     <input id="roster-confirm" name="confirmPassword" type="password" autocomplete="new-password" required />
+                    <label style="display:flex;align-items:center;gap:0.5rem;font-weight:normal;">
+                        <input type="checkbox" name="marketingEmails" value="true" checked style="width:auto;" />
+                        Send me license-deadline alerts and course recommendations
+                    </label>
+                    <small>You can change this anytime from your account page.</small>
                     <button type="submit" disabled="@(_selected is null)">Create Account</button>
                 </form>
             }

@@ -1572,8 +1572,7 @@ public sealed class WebHostFixture : IAsyncLifetime
     private readonly object _hostOutputLock = new();
     private readonly bool _uiTestsEnabled = string.Equals(Environment.GetEnvironmentVariable("RUN_UI_TESTS"), "1", StringComparison.Ordinal);
     private readonly bool _ssoUiModeEnabled = string.Equals(Environment.GetEnvironmentVariable("RUN_UI_TESTS_SSO_MODE"), "1", StringComparison.Ordinal);
-    private readonly string _startupProjectPath = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "Lms.Web", "Lms.Web.csproj"));
-    private readonly string _startupProjectDirectory;
+    private readonly string _startupProjectDirectory = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "Lms.Web"));
     private string _databasePath;
     private string? _californiaArchiveToImport;
     private bool _skipRegulatoryCaptures;
@@ -1659,7 +1658,6 @@ public sealed class WebHostFixture : IAsyncLifetime
 
     public WebHostFixture()
     {
-        _startupProjectDirectory = Path.GetDirectoryName(_startupProjectPath)!;
         _databasePath = Path.Combine(_startupProjectDirectory, "App_Data", "lms.db");
     }
 
@@ -1746,7 +1744,7 @@ public sealed class WebHostFixture : IAsyncLifetime
 
     private async Task ImportCaliforniaArchiveAsync(string archivePath)
     {
-        _process = StartWebHostProcess($"--california-bulk-import-archive \"{archivePath}\"");
+        _process = StartWebHostProcess("--california-bulk-import-archive", archivePath);
         await _process.WaitForExitAsync();
         _process.WaitForExit();
         var exitCode = _process.ExitCode;
@@ -1758,31 +1756,25 @@ public sealed class WebHostFixture : IAsyncLifetime
         }
     }
 
-    private Process StartWebHostProcess(string? applicationArguments = null)
+    private Process StartWebHostProcess(params string[] applicationArguments)
     {
         var dotnetPath = @"C:\Program Files\dotnet\dotnet.exe";
-        var isolatedBuildRoot = Path.Combine(Path.GetTempPath(), "lms-web-uitests-host");
-        var isolatedOutputPath = Path.Combine(isolatedBuildRoot, "bin");
-        var isolatedIntermediatePath = Path.Combine(isolatedBuildRoot, "obj");
-        var isolatedOutputPathMsBuild = isolatedOutputPath.Replace('\\', '/') + "/";
-        var isolatedIntermediatePathMsBuild = isolatedIntermediatePath.Replace('\\', '/') + "/";
-
-        Directory.CreateDirectory(isolatedOutputPath);
-        Directory.CreateDirectory(isolatedIntermediatePath);
-
         var process = new Process
         {
             StartInfo = new ProcessStartInfo
             {
                 FileName = dotnetPath,
-                Arguments = $"run --no-launch-profile --project \"{_startupProjectPath}\" -p:OutputPath=\"{isolatedOutputPathMsBuild}\" -p:IntermediateOutputPath=\"{isolatedIntermediatePathMsBuild}\""
-                    + (applicationArguments is null ? "" : $" -- {applicationArguments}"),
+                WorkingDirectory = _startupProjectDirectory,
                 UseShellExecute = false,
                 CreateNoWindow = true,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true
             }
         };
+
+        process.StartInfo.ArgumentList.Add(Path.Combine(AppContext.BaseDirectory, "Lms.Web.dll"));
+        foreach (var argument in applicationArguments)
+            process.StartInfo.ArgumentList.Add(argument);
 
         process.StartInfo.Environment["ASPNETCORE_URLS"] = BaseUrl;
         process.StartInfo.Environment["ASPNETCORE_ENVIRONMENT"] = "Testing";

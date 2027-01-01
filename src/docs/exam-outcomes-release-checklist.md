@@ -32,6 +32,7 @@
 
 ## Data/Schema Expectations
 
+- The EF model uses `Module`, `CourseAssessment`, and related names in code while mapping to the existing `Units`, `CourseExams`, `ExamQuestions`, `ExamAttempts`, `ExamAnswers`, and `UnitExamProgresses` schema. Do not create parallel tables or migrate the live database as part of this naming refactor.
 - Required tables/columns exist:
   - `CourseExams.MaxRetakesPerLearner`
   - `CourseExams.RetakeCooldownMinutes`

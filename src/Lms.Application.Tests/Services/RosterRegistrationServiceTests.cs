@@ -475,6 +475,16 @@ public sealed class RosterRegistrationServiceTests
         await Assert.ThrowsAsync<RosterRequestException>(() => f.Service.ReviewAsync(f.Admin.Id, request.Id, true, "Test review."));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Registration_HonorsAlertsCheckbox(bool optIn)
+    {
+        await using var f = await Fixture.CreateAsync();
+        var user = await f.Service.RegisterAsync(f.Record.Id, f.Options.TestRecipient, "SyntheticAccount123!", optIn);
+        Assert.Equal(optIn, user.MarketingEmailOptOutAtUtc is null);
+    }
+
     [Fact]
     public async Task InvalidSelectionOrPassword_DoesNotLeaveAnAccountOrRequest()
     {

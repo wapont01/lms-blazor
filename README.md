@@ -651,6 +651,21 @@ duplicate licenses count once; conflicting duplicates block the comparison with
 an explicit error. Records without license numbers are excluded and counted.
 Only approved and pending-review snapshots participate; rejected snapshots do not.
 
+### South Carolina: assisted LLR collection
+
+Use the existing LLR tab, or choose **Open official LLR lookup** on the
+South Carolina collection card. In Edge or Chrome, enable
+[LMS South Carolina Collector Assist](./src/tools/sc-llr-assist-extension)
+(load that folder as an unpacked extension if needed). The card shows recent
+contact from the extension, which connects to the LMS at `http://127.0.0.1:5000`.
+Follow the banner in the LLR tab and complete any verification on the official site.
+
+The app and the extension share the same LMS checkpoints; there is nothing to
+copy or import between them. If just the lookup tab closes, reopen it to continue
+the active run. After an interrupted run, **Auto Collect** resumes from valid
+checkpoints in the latest unfinished campaign started within seven days. The
+extension picks up the remaining work from that same campaign.
+
 ## MailSlurp development email
 
 ### Instructor record visibility

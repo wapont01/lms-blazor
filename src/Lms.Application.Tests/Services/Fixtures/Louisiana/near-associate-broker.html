@@ -1,0 +1,81 @@
+
+
+    <fieldset>
+        <legend>Search Results</legend>
+        <div class="ui-widget">
+
+            <table id="AccountSearchTable" class="display responsive nowrap" cellspacing="0" style="width:100%;">
+                <thead>
+                    <tr>
+                        <th>License #</th>
+                        <th>Name</th>'
+                        <th>City, State</th>
+                        <th>Distance</th>
+                    </tr>
+                </thead>
+
+                <tbody>
+                        <tr>
+                            <td>
+                                    <a onclick="ShowAccountDetails( 'nlt2CL7EZA9dacEcpJcMwg%3d%3d' );" title="View Account Details" href="#void">BROK.32846.A-ASA</a>
+                            </td>
+                            <td>Richard B Hymel</td>
+                            <td>Baton Rouge, LA</td>
+                            <td align="right">0 Miles</td>
+                        </tr>
+                        <tr>
+                            <td>
+                                    <a onclick="ShowAccountDetails( 'GF%2fTT%2fajYugFHS3gKJdJNQ%3d%3d' );" title="View Account Details" href="#void">BROK.72420.A-ASA</a>
+                            </td>
+                            <td>Denese S Sanders</td>
+                            <td>Baton Rouge, LA</td>
+                            <td align="right">0 Miles</td>
+                        </tr>
+                        <tr>
+                            <td>
+                                    <a onclick="ShowAccountDetails( 'vsC3N%2bvEoQ%2bOBPmLMD1UfA%3d%3d' );" title="View Account Details" href="#void">BROK.995713156-ASA</a>
+                            </td>
+                            <td>Donald C. Zerangue</td>
+                            <td>Baton Rouge, LA</td>
+                            <td align="right">0 Miles</td>
+                        </tr>
+                        <tr>
+                            <td>
+                                    <a onclick="ShowAccountDetails( 'WDSrbYDO0LO9qbJsCzHhvw%3d%3d' );" title="View Account Details" href="#void">BROK.995715244-ASA</a>
+                            </td>
+                            <td>Elizabeth B. Kissgen</td>
+                            <td>Baton Rouge, LA</td>
+                            <td align="right">0 Miles</td>
+                        </tr>
+                        <tr>
+                            <td>
+                                    <a onclick="ShowAccountDetails( 'WDSrbYDO0LNnQNXAHJ76Ig%3d%3d' );" title="View Account Details" href="#void">BROK.995715480-ASA</a>
+                            </td>
+                            <td>Terrica T. Matthews</td>
+                            <td>Baton Rouge, LA</td>
+                            <td align="right">0 Miles</td>
+                        </tr>
+                </tbody>
+            </table>
+        </div>
+    </fieldset>
+    <script>
+
+    $(document).ready(function () {
+
+        //$.fn.bootstrapBtn = $.fn.button.noConflict();
+
+        $('#AccountSearchTable').DataTable({
+            "order": [],
+            responsive: false,
+            "pageLength": 10,
+            "drawCallback": function (settings) {
+                $('html, body').animate({
+                    scrollTop: $(this).offset().top
+                }, 500);
+            }
+        });
+
+    });
+
+    </script>

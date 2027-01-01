@@ -34,7 +34,7 @@ public interface IRosterRegistrationService
     Task<CertificatePage<RosterSelection>> SearchAsync(RosterSearch search, CancellationToken ct = default, string? captchaToken = null);
     Task<RosterSelection> GetSelectionAsync(Guid licenseeId, CancellationToken ct = default);
     Task<RosterSearchOptions> GetSearchOptionsAsync(string state, CancellationToken ct = default);
-    Task<UserAccount> RegisterAsync(Guid licenseeId, string email, string password, CancellationToken ct = default);
+    Task<UserAccount> RegisterAsync(Guid licenseeId, string email, string password, bool marketingOptIn = true, CancellationToken ct = default);
     Task SubmitAsync(Guid userId, Guid licenseeId, CancellationToken ct = default);
     Task<List<RosterRequestRow>> GetMineAsync(Guid userId, CancellationToken ct = default);
     Task<CertificatePage<RosterRequestRow>> GetReviewPageAsync(Guid actorId, string state, string status, int page, CancellationToken ct = default);
@@ -219,7 +219,7 @@ public sealed class RosterRegistrationService(
         return ToSelection(selection, selectedSnapshot);
     }
 
-    public async Task<UserAccount> RegisterAsync(Guid licenseeId, string email, string password, CancellationToken ct = default)
+    public async Task<UserAccount> RegisterAsync(Guid licenseeId, string email, string password, bool marketingOptIn = true, CancellationToken ct = default)
     {
         if (!options.AppliesTo(email))
             throw new RosterRequestException("Registration is limited to the configured test inbox.");
@@ -228,7 +228,7 @@ public sealed class RosterRegistrationService(
         if (await db.UserAccounts.AnyAsync(item => item.Email == email.Trim().ToLowerInvariant(), ct))
             throw new RosterRequestException("An account already exists. Sign in to submit this selection.");
         UserAccount user;
-        try { user = await accounts.RegisterLearnerAsync(email, password, marketingOptIn: false); }
+        try { user = await accounts.RegisterLearnerAsync(email, password, marketingOptIn); }
         catch (InvalidOperationException ex)
         {
             throw new RosterRequestException(ex.Message);

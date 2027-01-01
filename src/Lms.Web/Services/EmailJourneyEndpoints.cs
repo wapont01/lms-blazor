@@ -29,7 +29,9 @@ public static class EmailJourneyEndpoints
                 return TypedResults.LocalRedirect("/roster-registration?error=registration");
             try
             {
-                var user = await roster.RegisterAsync(form.LicenseeId, form.Email, form.Password, ct);
+                // Read directly: unchecked boxes are omitted from the post and break record binding.
+                var marketingOptIn = !string.IsNullOrEmpty(context.Request.Form["marketingEmails"]);
+                var user = await roster.RegisterAsync(form.LicenseeId, form.Email, form.Password, marketingOptIn, ct);
                 var id = await journey.SendVerificationAsync(user, ct);
                 return TypedResults.LocalRedirect(id.HasValue
                     ? "/email-test?step=sent" : "/roster-registration?error=delivery");
@@ -66,7 +68,8 @@ public static class EmailJourneyEndpoints
             if (!options.AppliesTo(form.Email) || form.Password != form.ConfirmPassword)
                 return TypedResults.LocalRedirect("/email-test?error=registration");
             UserAccount user;
-            try { user = await accounts.RegisterLearnerAsync(form.Email, form.Password, marketingOptIn: false); }
+            var marketingOptIn = !string.IsNullOrEmpty(context.Request.Form["marketingEmails"]);
+            try { user = await accounts.RegisterLearnerAsync(form.Email, form.Password, marketingOptIn); }
             catch (InvalidOperationException ex)
             {
                 app.Logger.LogWarning(ex, "Synthetic learner registration rejected.");

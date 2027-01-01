@@ -1,5 +1,6 @@
 .bulk-collection { padding: 12px; margin-bottom: 12px; min-width: 0; overflow-wrap: anywhere; }
 .bulk-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-start; gap: 10px; }
+.sc-assist-status { margin: 6px 0 0; font-size: .85rem; }
 .verification-note { display: block; margin: 6px 0 0; padding: 4px 8px; border-left: 3px solid #f59e0b; border-radius: 4px; background: #fffbeb; color: #78350f; font-size: .72rem; line-height: 1.3; }
 .verification-note b { color: #92400e; }
 .verification-note.pending { border: 1px solid #dc2626; border-left-width: 3px; background: #fef2f2; color: #7f1d1d; animation: verification-note-blink 1s ease-in-out infinite; }

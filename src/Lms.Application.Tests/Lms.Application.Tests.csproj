@@ -14,6 +14,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <None Include="Services\Fixtures\**\*.html" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\Lms.Application\Lms.Application.csproj" />
     <ProjectReference Include="..\Lms.Domain\Lms.Domain.csproj" />
   </ItemGroup>

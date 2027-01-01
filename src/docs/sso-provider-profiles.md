@@ -177,6 +177,25 @@ $env:Authentication__Sso__RoleMapping__LearnerGroupIds__0 = '<okta-learner-group
 $env:Authentication__Sso__TestModeEnabled = 'false'
 ```
 
+## Facebook and Instagram Professional Login
+
+Enable Meta providers only after creating and reviewing a Meta app:
+
+- Facebook callback: `https://<lms-host>/signin-facebook`
+- Instagram callback: `https://<lms-host>/auth/instagram/callback`
+- Facebook permissions: `email`, `public_profile`
+- Instagram scope: `instagram_business_basic`
+- Use `Authentication__Facebook__ClientId` / `ClientSecret` and
+  `Authentication__Instagram__ClientId` / `ClientSecret` environment variables;
+  never commit the secrets.
+- Set the corresponding `Authentication__Facebook__Enabled=true` and/or
+  `Authentication__Instagram__Enabled=true`.
+
+New Facebook and Instagram users are always LMS `Learner` accounts. Existing
+LMS email addresses are never taken over by a social provider. Instagram
+professional login does not reliably provide email, so the LMS asks for an
+email and sends a six-digit verification code before creating the learner.
+
 ## Local Validation Checklist
 
 After applying any profile:

@@ -2,15 +2,20 @@
   "capturedAt": "2026-11-06",
   "collectionReliability": {
     "standardizationUpdatedAt": "2026-11-14",
-    "nativeProviderStates": 37,
-    "statesWithoutNativeProviders": ["Alabama", "Hawaii", "Indiana", "Louisiana", "Maryland", "Massachusetts", "Minnesota", "Nebraska", "North Carolina", "Oklahoma", "Pennsylvania", "South Carolina", "Washington"],
+    "nativeProviderStates": 52,
+    "statesWithoutNativeProviders": [],
     "pageCoverage": "Production database read-only verification found published substantive licensing Q&A for all 50 states. Directory and statistics selectors offer all 50 states plus stored jurisdictions; unsupported states have normalized snapshot review/statistics, not a pretend native collector. Massachusetts November 14 review-import notice is corrected. This is not verified statewide roster coverage.",
     "sharedRequestRecovery": "CollectionRequestRecovery standardizes ordinary transient request recovery to three attempts with 5/10-second backoff. Windows socket 10013/10065 errors in exception chains use 30-second retries within a five-minute recovery window. Parent cancellation interrupts waits, original acquisition deadlines remain in force, long Retry-After pauses propagate, and exhausted per-request recovery cannot be multiplied by coordinator file retries. Native long-running Arkansas, Georgia, Mississippi, Tennessee, North Dakota and South Dakota scrapers use the same request policy; other form/download workflows use shared file recovery. Deterministic South Dakota city HTTP errors retain source-specific failed-city handling.",
     "sharedPowerPolicy": "Native Auto Collect shares persistent independent plugged-in and battery sleep/idle-hibernation policies, five-second reevaluation, per-collection Windows system/execution handles and visible errors. No machine-wide timeouts are changed; manual sleep, critical battery, lid close and Modern Standby restrictions still take precedence. External Indiana session processes and their keep-awake helper are unchanged.",
     "standardizationVerification": "91 focused native recovery/power/checkpoint tests passed, including socket cancellation through all six long-running state scrapers; 41 licensing/statistics tests passed; two isolated browser tests passed for all-state selectors, missing-provider notices, independent manual-only folder import and persistent power policy. A concurrent city cancellation fixture was made independent of whether its first finished city was a deterministic failed query. The broader collector run was not clean: existing Florida imports fail RegulatoryFirms.Industry NOT NULL, and Georgia/Mississippi full-capture fixtures require 5 GiB free disk; about 1.9 GB was available. No current database backup was deleted and no live Indiana process was restarted.",
     "auditedProviders": 30,
     "method": "Source and failure-injection test audit; not a new live reachability check of every commission.",
-    "manualOnlyProviders": ["Alaska", "Kansas", "Montana", "New Hampshire"],
+    "manualOnlyProviders": [
+      "Alaska",
+      "Kansas",
+      "Montana",
+      "New Hampshire"
+    ],
     "acquisition": "Use validated official bulk files where available, or a separately implemented official lookup workflow. No generic scraper or automatic fallback to name-inferred records. Unknown states remain manual normalized imports pending review; human verification is not bypassed.",
     "timeouts": "The shared coordinator enforces each downloader's own acquisition budget instead of a shorter named HttpClient timeout: 20 minutes by default, North Dakota one hour, South Dakota 90 minutes for individual and city-firm acquisition together. South Dakota city requests have 45-second deadlines.",
     "retries": "At most three shared file attempts for transient network failures, HTTP 408/429/5xx, interrupted streams and acquisition timeouts. Parent cancellation, source schema/integrity errors and permanent HTTP errors are not retried. Direct HTTP and city-workflow Retry-After deadlines are respected: waits over one minute stop immediate retries and postpone automatic retry to at least the source's requested time. South Dakota city-specific HTTP 500 is retained as a failed city rather than repeatedly issuing the same deterministic query; the next run retries failed cities. City network requests retry at most three times.",
@@ -33,7 +38,7 @@
       "lookupUrl": "https://license.ncrec.gov/ncrec/oecgi3.exe/O4W_LIC_SEARCH_NEW",
       "firmLookupUrl": "https://license.ncrec.gov/ncrec/oecgi3.exe/O4W_FIRM_SEARCH_NEW",
       "sourceType": "Public broker and firm search; paid roster subscription also advertised",
-      "status": "Standalone A-Z broker listings captured; details in progress; no native collector or statewide capture verified",
+      "status": "Native manual provider configured; 91,253 validated detail rows imported PendingReview as c687a78f-8ff6-df08-f968-a5854cc78fbc; 20,136 listing identities remain held and statewide capture is unverified",
       "checkedAt": "2026-11-15",
       "observations": "The broker search states that it includes Active and Inactive licenses and directs expired-license inquiries to the commission, but the 571 captured Z-prefix detail pages include 443 ACTIVE, 100 INACTIVE and 28 EXPIRED; expired coverage is unverified. The 26 A-Z broker name-prefix responses contained 111323 rows with 111323 unique license numbers and no conflicting-name groups; this is not a verified statewide count. Two bounded Z* queries produced the same 571 identities; A* with no requested limit produced 3834 identities, including the 2000 rows in a separate capped query. An unrestricted wildcard query disconnected before completion. Two A-Z responses advertised UTF-8 but contained Windows-1252 bytes; original bytes remain evidence and mixed decoding is identified as an interpretation. These results do not establish statewide completeness, absence of hidden caps or coverage outside ASCII name prefixes.",
       "existingEvidence": "The September 17 Charlotte firm-linked development capture is limited to 65 firms and 92 active brokers; it is not a statewide roster. A corresponding seed exists, but live publication was not checked during this investigation.",
@@ -46,7 +51,18 @@
       "sourceType": "Public statewide Active individual, company and branch lookup",
       "status": "Complete Active capture validated and published; native incremental on-demand Auto Collect, statistics, folder import and exports verified; schedules disabled",
       "checkedAt": "2026-11-09",
-      "publishedCapture": {"snapshotId": "b7b20aa3-66b1-29c7-19f2-4fdb8b349e1d", "publishedAtUtc": "2026-11-09T02:27:07Z", "salespersons": 6895, "brokers": 3751, "companies": 2151, "branches": 141, "licensedCredentials": 12938, "excludedUnnumberedCompanies": 1, "retainedSourceRecords": 12939, "packageBytes": 105459293},
+      "publishedCapture": {
+        "snapshotId": "b7b20aa3-66b1-29c7-19f2-4fdb8b349e1d",
+        "publishedAtUtc": "2026-11-09T02:27:07Z",
+        "salespersons": 6895,
+        "brokers": 3751,
+        "companies": 2151,
+        "branches": 141,
+        "licensedCredentials": 12938,
+        "excludedUnnumberedCompanies": 1,
+        "retainedSourceRecords": 12939,
+        "packageBytes": 105459293
+      },
       "latestVerification": "24 Python tests, 45 application/statistics tests and 17 native/browser tests passed. Incremental fixtures fetched zero new details for unchanged rows, one for a new license, one for a changed license and two explicit status lookups for departures; the 30-day refresh threshold was tested. Real app Import folder independently validated every compact source/detail/lookup response before publishing Approved, retained one exact unnumbered company exclusion, and persisted a completed export archive usable as the next native baseline. Both Mississippi pages displayed the published totals. No live incremental full-state run was performed after this publication.",
       "unnumberedCompanyExclusion": "User-authorized exclusion applies only to company rows with an empty license number. The original page, exact fields, coordinates and reason are retained and verified. Every advertised source position must reconcile to a detail or a validated exclusion; no numbered company or individual may be silently skipped. Excluded companies are source records, never searchable licensed firms.",
       "incrementalStatusStatistics": "Statistics match separately verified non-Active status observations to prior Active identities and report status transitions using retained prior detail values; those observations are not added to the Active directory. Consequently a status comparison can include a verified departure alongside the current Active roster. Unknown/no-exact-match status remains Not observed, not an invented exit. Unnumbered company source exclusions are included in the statistics excluded-row count.",
@@ -123,7 +139,20 @@
       "acquisition": {
         "directory": "MISSOURI/roster-20261107",
         "method": "Anonymous official MO PRO browser form, Real Estate board, Submit, then every published Download button. Saved actual source-issued Salesforce file distribution URLs; no constructed file identifiers, payment, login or human-verification bypass.",
-        "files": ["individ.zip", "brk.zip", "bra.zip", "bro.zip", "brp.zip", "brs.zip", "pcb.zip", "pcs.zip", "rea.zip", "rec.zip", "rpf.zip", "sal.zip"],
+        "files": [
+          "individ.zip",
+          "brk.zip",
+          "bra.zip",
+          "bro.zip",
+          "brp.zip",
+          "brs.zip",
+          "pcb.zip",
+          "pcs.zip",
+          "rea.zip",
+          "rec.zip",
+          "rpf.zip",
+          "sal.zip"
+        ],
         "manifest": "MISSOURI/roster-20261107/acquisition.json",
         "verification": "MISSOURI/roster-20261107/verification.json",
         "sourcePage": "MISSOURI/roster-20261107/source-page.html",
@@ -195,10 +224,24 @@
         "passes": 2,
         "pages": 390,
         "sourceObservations": 9750,
-        "observedSourceTotals": [4874, 4875],
+        "observedSourceTotals": [
+          4874,
+          4875
+        ],
         "normalizedCredentials": 4463,
-        "statuses": { "Active": 3726, "Inactive": 737 },
-        "types": { "Broker": 1390, "Broker Associate": 2155, "Property Manager": 314, "Res. Rental Agent": 295, "Salesperson": 257, "Auctioneer": 51, "Timeshare Agent": 1 },
+        "statuses": {
+          "Active": 3726,
+          "Inactive": 737
+        },
+        "types": {
+          "Broker": 1390,
+          "Broker Associate": 2155,
+          "Property Manager": 314,
+          "Res. Rental Agent": 295,
+          "Salesperson": 257,
+          "Auctioneer": 51,
+          "Timeshare Agent": 1
+        },
         "conflictingIdentities": 0,
         "firmsCovered": false,
         "bytes": 5804843,
@@ -229,7 +272,9 @@
         "attemptedCities": 1759,
         "completedCities": 1758,
         "emptyCities": 1366,
-        "failedCities": ["Sioux Falls"],
+        "failedCities": [
+          "Sioux Falls"
+        ],
         "failure": "Sioux Falls returned HTTP 500; not an empty result. Statewide firm completeness remains unverified.",
         "sourceObservations": 1476,
         "uniqueFirmLicenses": 678,
@@ -262,9 +307,16 @@
     {
       "state": "Oklahoma",
       "lookupUrl": "https://orec.us.thentiacloud.net/webs/orec/register/",
-      "status": "Current roster acquisition blocked by human verification; no new import",
-      "checkedAt": "2026-11-06",
-      "notes": "The official registry returned HTTP 405 to direct retrieval and displayed a Human Verification security check in a normal browser. No verification bypass was attempted. Existing October 12 captures remain historical and were not republished as current coverage. The temporary source browser page was closed. Work continued with another state as authorized."
+      "status": "Native JSON collection in progress 2026-11-26: 88,038 registrants (individuals first) then 8,682 facilities, full details per record; no import yet.",
+      "checkedAt": "2026-11-26",
+      "api": {
+        "registrantSearch": "/rest/public/registrant/search/?keyword=&skip={skip}&take={take}&statusQuery=(*) (take up to 1000; stable alphabetical order; resultCount is authoritative)",
+        "registrantDetail": "/rest/public/registrant/get/?id={id} (placesOfPractice with employerName embedding facility license number, registrationRecords, registrationHistory, certification, educationDetails, publicNotices)",
+        "facilitySearch": "/rest/public/facility/search/?keyword=&skip={skip}&take={take}&statusQuery=(*) (8,682 entities; address, manager, owner, tradeNames, teamNames, parentFacility)",
+        "facilityDetail": "/rest/public/facility/get/?id={id} (result.facility plus employees, tradeNames, teamNames)",
+        "verification": "WAF human verification gates everything (direct HTTP is 405). The collector can display an ordinary CAPTCHA/security verification at browser-session startup and again whenever the AWS WAF clearance expires or the browser session must be restored. A human must complete the site's normal check; the collector does not bypass it. After clearance is restored, collection resumes the same saved category/page/detail checkpoint. Do not assume one verification per entire multi-day campaign."
+      },
+      "notes": "The official registry returned HTTP 405 to direct retrieval and displayed a Human Verification security check in a normal browser. A CAPTCHA may recur when a collector browser is reopened or its WAF clearance expires, so unattended overnight runs can pause for human verification. The dashboard reports this state and retains checkpoints; the collection does not bypass the challenge and resumes at the same point after normal completion. Existing October 12 captures remain historical. Affiliations come from placesOfPractice employerName, which embeds the facility license number explicitly - no name inference."
     },
     {
       "state": "Iowa",
@@ -350,9 +402,17 @@
         ],
         "sourceRows": 33775,
         "uniqueRealEstateLicensees": 23868,
-        "licenseStatuses": { "Active": 22928, "Active On Probation": 182, "Expired": 758 },
+        "licenseStatuses": {
+          "Active": 22928,
+          "Active On Probation": 182,
+          "Expired": 758
+        },
         "uniqueCompanyLicenses": 3093,
-        "companyTypes": { "Real Estate Company": 2397, "Branch Office": 438, "Property Management Company": 258 },
+        "companyTypes": {
+          "Real Estate Company": 2397,
+          "Branch Office": 438,
+          "Property Management Company": 258
+        },
         "currentAffiliations": 23629,
         "affiliationsWithAmbiguousBrokerMappings": 4624,
         "unmatchedCurrentCompanyNumbers": 399,
@@ -404,8 +464,10 @@
       "state": "Minnesota",
       "lookupUrl": "https://www.pulseportal.com/Inquiry/searchEntityForProducerInfoSimple.do?method=menuInit&criteriaNextAction=producerInformationSimple&moduleCode=PRDCR_LIC&serviceCode=RQST_CNSMR&accessCode=MN&functionCode=RE",
       "sourceType": "PULSE public lookup; official Mailing List Service for bulk-list inquiries",
-      "status": "Crawl stopped at user request; partial sample preserved pending official roster request",
-      "sampleIntegration": "Development startup idempotently stages repository file Minnesota_Pulse_Partial_Sample_20261106.json as PendingReview (269 license/type records: 57 Active, 212 Inactive). Regulatory directory links to statistics comparison against the unchanged approved Saint Paul sample (9 licensees, 5 firms). Both pages explicitly label partial/different coverage, not statewide totals or confirmed issuance/removal. No firms or affiliations inferred; Auto Collect unavailable, normalized Import folder available. Crawl remains stopped; official request deferred.",
+      "status": "Sircon native collector implemented and live-validated for real-estate individuals and firms; adaptive prefix listing and exact-license detail acquisition replace the retired PULSE route",
+      "sourceTransitionNote": "As of Monday, December 7, 2026, all Minnesota Department of Commerce licensing services previously available through the PULSE Portal have transitioned to Sircon.",
+      "sirconResumeNote": "The collector saves confirmed capped-prefix splits as well as complete leaf partitions. A pending campaign keeps the same checkpoint eligibility cutoff across retries and does not rewrite validated detail checkpoints. Sircon unavailability backs off with the scope, prefix, and page size in the error; a failed prefix is not counted as complete.",
+      "sampleIntegration": "The historical Minnesota_Pulse_Partial_Sample_20261106.json remains a separately staged PendingReview sample (269 license/type records: 57 Active, 212 Inactive). The Sircon native collector writes Minnesota_Pulse_Statewide_Details.json for archive compatibility, discovers all exposed real-estate individual and agency categories, splits 200-row name-prefix caps, and retains exact-license profile tables in durable detail checkpoints. Live probes confirmed Closing Agent, Resident/Non-Resident Real Estate Salesperson, Resident/Non-Resident Real Estate Broker, Limited Broker, Real Estate Company and Real Estate Individual Proprietor categories. Sircon's single-result auto-open and grouped multi-license listing behavior are handled; every captured profile is revalidated through an exact-license detail search. Any full snapshot and manifest still requires admin review.",
       "stoppedSample": {
         "date": "2026-11-06",
         "savedListingPages": 23,
@@ -423,7 +485,10 @@
         "sourceRows": 50,
         "distinctDetailProfiles": 50,
         "distinctLicenseTypeIdentities": 59,
-        "licenseStatuses": { "Active": 6, "Inactive": 53 },
+        "licenseStatuses": {
+          "Active": 6,
+          "Inactive": 53
+        },
         "validation": "Fresh-search batch identity/total revalidation, actual restart/resume without duplicate profiles, exact per-license status parsing, SQLite integrity check and all 55 saved HTML evidence hashes passed.",
         "limitations": "Partial source capture only. Includes other licenses found on the RSP profiles; not statewide coverage of any category. No LMS import or publication. Initial collector capped at five pages; no ongoing crawl. Full multi-day crawling needs additional consistency/freshness work."
       },
@@ -442,7 +507,7 @@
         "questions": "Confirm statewide category/status coverage, resident and nonresident licenses, businesses and separate Abstracters, exact license identities, per-license status/dates, public firm associations and Primary Broker fields, data dictionary/sample, as-of date/counts, machine-readable format, cost, turnaround, recurring refreshes and permitted reuse. Mailing list completeness and regulatory fields are unconfirmed.",
         "alternateRoute": "If necessary, reconfirm Commerce's public-data request instructions and indexed contact DataRequests.Commerce@state.mn.us before sending. Copy charges and delivery terms are unconfirmed."
       },
-      "notes": "Verified 2026-11-06 using existing Minnesota lookup notes: selecting Resident Real Est Salesperson alone, with all name/city/province fields blank, returned 123,782 matching rows at 10 per page over 12,379 pages. This is one type, includes inactive and alias rows, and is not a unique-license count. Some entity rows show multiple license types/numbers with one status; detail verification is required before assigning per-license status. Wildcard-only %% names are rejected. No export control was observed in the checked results. Commerce's Data Practices page directs licensee-list requests to the official Minnesota Department of Administration Mailing List Service, https://mn.gov/admin/government/data-info/mls.jsp. That live page says lists are sold at market value and directs inquiries to mls.adm@state.mn.us. Specific real-estate export coverage, format, fields and price have not been confirmed. No full crawl, request or purchase was started. Existing Saint Paul/Minneapolis records remain historical samples, not a statewide baseline. Auto Collect is unavailable; manual normalized snapshot folder import remains available independently."
+      "notes": "Verified 2026-11-06 using existing Minnesota lookup notes: selecting Resident Real Est Salesperson alone, with all name/city/province fields blank, returned 123,782 matching rows at 10 per page over 12,379 pages. On 2026-12-06, PULSE announced Minnesota's transition to Sircon and redirected real-estate inquiries to serviceNotAvailable.jsp. On 2026-12-13 Sircon exposed the expected real-estate categories for individuals and agencies. The replacement collector uses adaptive name prefixes because Sircon requires a name/license/city and caps searches at 200 results; it preserves multiple listed license numbers, handles single-result automatic detail pages, retries exact-license details with and without the category filter, and checkpoints listing/detail evidence. The Abstracter source remains separate. Commerce's Mailing List Service remains an alternate paid route; export coverage, fields and price have not been confirmed."
     },
     {
       "state": "North Dakota",
@@ -469,8 +534,27 @@
         "sourceRows": 18676,
         "uniqueLicenses": 18674,
         "exactDuplicateRows": 2,
-        "statuses": { "Active": 14398, "Expired": 1369, "Inactive": 2752, "Void": 132, "Deceased": 6, "Pending": 4, "Pending Missing Items": 8, "Pending Noncompliance": 1, "Suspended": 2, "Revoked": 1, "Cancelled": 1 },
-        "licensePrefixes": { "AB": 541, "EB": 2076, "IB": 449, "PB": 2292, "SA": 13173, "TB": 143 },
+        "statuses": {
+          "Active": 14398,
+          "Expired": 1369,
+          "Inactive": 2752,
+          "Void": 132,
+          "Deceased": 6,
+          "Pending": 4,
+          "Pending Missing Items": 8,
+          "Pending Noncompliance": 1,
+          "Suspended": 2,
+          "Revoked": 1,
+          "Cancelled": 1
+        },
+        "licensePrefixes": {
+          "AB": 541,
+          "EB": 2076,
+          "IB": 449,
+          "PB": 2292,
+          "SA": 13173,
+          "TB": 143
+        },
         "evidence": "arkansas-source-evidence.json retains exact response text, query URLs, offsets, acquisition timestamps, SHA-256 and byte counts. Independently checked every response hash, page width, total and concatenated roster equality before Import folder. Nineteen rows omit expiration; IB/TB remain unclassified. Company labels do not establish numbered firm licenses or affiliations.",
         "captureSha256": "9254b268ebb691bda4d6ab87803ebbc5d9e72a00ee7de0fe5977852caba2ca39",
         "comparison": "Compared with the November 6 published baseline: 20 added licenses, 6 not observed, 99 changed matched licenses including 28 status changes, and 18555 unchanged. Absence is not interpreted as revocation.",
@@ -492,8 +576,21 @@
       "state": "South Carolina",
       "lookupUrl": "https://verify.llronline.com/LicLookup/Rec/Rec.aspx?div=19",
       "sourceType": "Licensee lookup",
-      "status": "Troublesome",
-      "notes": "reCAPTCHA challenges and per-search session expiry interrupted bulk crawling. Use official roster request for bulk data; retain lookup for spot verification only."
+      "status": "Native manual provider configured; 11-office/102-license Columbia sample pending review; official complete roster request remains required.",
+      "notes": "reCAPTCHA challenges and per-search session expiry interrupted bulk crawling. Use official roster request for bulk data; retain lookup for spot verification only.",
+      "checkedAt": "2026-11-26",
+      "collectorDeficiencies": [
+        "Current verification host (167.7.126.249:443) times out from the collection network and the source previously imposed reCAPTCHA quota lockouts and per-search session expiry.",
+        "Saved evidence is Columbia-only: 11 office records and 102 distinct related license numbers; it is not a statewide baseline.",
+        "The LLR Licensee List Request is required for complete bulk data; the lookup should be retained for spot verification only."
+      ],
+      "officialRosterRequest": {
+        "costUsd": 10,
+        "costBasis": "per board roster/request",
+        "delivery": "Email or mail; submit signed compliance statement with check payable to the respective board.",
+        "coverage": "POL boards provide active-licensee rosters; confirm Real Estate Commission scope, fields, format and inclusion of firms/property managers before ordering.",
+        "purchaseStatus": "No request or payment initiated."
+      }
     },
     {
       "state": "Georgia",
@@ -580,7 +677,7 @@
       "state": "New Jersey",
       "lookupUrl": "https://www-dobi.nj.gov/DOBI_LicSearch/recSearch.jsp",
       "sourceType": "New Jersey Department of Banking and Insurance real estate licensee lookup",
-      "status": "Candidate for further investigation; no statewide collection or import",
+      "status": "NJ native full-detail campaign configured: adaptive partitions are reconciled from retained listing checkpoints, then each exact profile is verified and atomically checkpointed. New/changed listing fingerprints fetch details; unchanged profiles reuse a valid 30-day detail checkpoint; removed identities are excluded from the next snapshot. Persistent isolated failures are retained as ProfileError for admin review rather than stopping the campaign. Full statewide completeness is not yet established.",
       "pilot20261121": {
         "activeSalespersonA": "An active-salesperson search for surname prefix A returned 2,284 records, displayed as pages of 50 with a visible result range and Next links.",
         "activeSalespersonAAPrefix": "An active-salesperson search for AA returned six rows in the first pass: AGNES F AARON, CHARLES AARON, FRANCES AARON, ANIKA S AARONS, GLENN AARONSON and MADIHA AAYED.",
@@ -595,13 +692,26 @@
         "warnings": "The form warns that names under three characters may significantly increase processing time and results. The A pilot did not establish statewide completeness, and the page has not been fully paginated or independently repeated.",
         "access": "The HTTPS search form submits to the public lookup and displayed results successfully. Mixed-content warnings remain for a legacy sub-resource; automated or unattended collection is not established."
       },
-      "notes": "The public lookup accepts a name, seven-digit reference number, or license type, with an optional status. A narrow salesperson name query and an active referral-salesperson type query returned results. A repeated request received an automated-access interstitial requiring cookies and JavaScript; unattended access is not established. The form warns that short names can return large result sets. Result limits, pagination, source completeness, details, and safe statewide acquisition remain unverified. The separate Division of Consumer Affairs free professional-license download must not be assumed to include Real Estate Commission records."
+      "notes": "The public lookup accepts a name, seven-digit reference number, or license type, with an optional status. A narrow salesperson name query and an active referral-salesperson type query returned results. A repeated request received an automated-access interstitial requiring cookies and JavaScript; unattended access is not established. The form warns that short names can return large result sets. Result limits, pagination, source completeness, details, and safe statewide acquisition remain unverified. The separate Division of Consumer Affairs free professional-license download must not be assumed to include Real Estate Commission records.",
+      "checkedAt": "2026-11-28",
+      "collectorRecovery20261128": {
+        "pacing": "HTTP 403/405/429 and NJDOBI access-interstitial responses add 500ms pacing; every 100 clean requests removes 200ms down to 800ms. Ordinary rate limits do not navigate or reload a healthy browser. Default cooldowns cap at 3 minutes; an explicit longer Retry-After is honored.",
+        "resume": "Closed browser sessions are recreated and the current surname partition is replayed before paging. Each usable profile is atomically saved; incomplete partitions reuse saved profiles, and persistent invalid details are logged and deferred without counting them as verified. NJDOBI omits count/range headers on unpaginated small result tables; these are counted from valid source rows instead of silently treated as zero. Legacy zero-count checkpoints are re-queried.",
+        "gaps": "The detail phase verifies the exact seven-digit reference, license type, active status and required status/expiration/first-licensed dates, retaining raw profile HTML and deferring only persistent isolated failures. The A-Z adaptive splitter still requires a separate completeness audit for short names, punctuation and nonalphabetic names. Source row totals may include duplicate license references; reconcile raw page rows before deduplicating. Normal source verification may still require user intervention; no challenge bypass is used."
+      },
+      "investigation20261126": {
+        "directHttp": "403 Forbidden to public search",
+        "browser": "Search for AARON / SALESPERSON / ACTIVELY LICENSED returned 5 verified rows; first profile detail loaded successfully.",
+        "detailEndpoint": "POST /DOBI_LicSearch/licSearchResult?&callFunc=getRECEmployeeList with refNum, empRefnum, licStatus, licType; no public JSON API.",
+        "gap": "Existing provider must run through the verified normal browser/CDP and reuse ScrapingCollectorKit; 30-minute DownloadTimeout is incompatible with a statewide adaptive campaign.",
+        "decision": "Refactor completed and 21 collector tests plus 1 importer test passed. No full campaign launched while Oklahoma remains active."
+      }
     },
     {
       "state": "Indiana",
       "lookupUrl": "https://mylicense.in.gov/EVerification/Search.aspx",
       "sourceType": "Indiana Professional Licensing Agency public verification search",
-      "status": "November 15 incomplete broker and instructor capture imported PendingReview; statewide completeness unverified",
+      "status": "Native manual provider configured; November 15 incomplete broker and instructor capture imported PendingReview as 2659e671-ea05-005c-15e9-a6206d34e6e6; statewide completeness unverified",
       "checkedAt": "2026-11-12",
       "activeBrokerCapture": {
         "archive": "INDIANA/roster-archive/20261112-active-brokers/capture-manifest.json",
@@ -665,7 +775,7 @@
       "state": "Pennsylvania",
       "lookupUrl": "https://www.pals.pa.gov/#!/page/search",
       "sourceType": "Pennsylvania Licensing System public license verification search",
-      "status": "Partial individual search results captured locally; not imported or approved",
+      "status": "Partial individual search results captured locally; not imported or approved. 2026-11-26: pals.pa.gov closes TLS connections from this machine's IP (PowerShell, curl and clean Edge all refused) while the site is reachable from external crawlers - an IP/geo-level firewall refusal, so no collection is possible from this network until access is restored.",
       "sourceCheck20261121": "A normal browser search for Real Estate Salesperson-Standard with surname AG displayed 190 matched records and an initial results page. During the next-records attempt the page entered a busy state and did not finish within the observed timeout; the full query was not captured or independently repeated. The cause was not established. Prior 500-result caps, inconsistent searches and unresolved partitions remain; no collection or import was completed.",
       "countyPartitionPilot20261121": {
         "archive": "PENNSYLVANIA/roster-archive/20261121-fulton-salesperson-county-pilot/capture.json",
@@ -682,7 +792,15 @@
         "salespersonARedoArchive": "PENNSYLVANIA/roster-archive/20261112-salesperson-a-redo/capture-manifest.json",
         "salespersonARedoRows": 2390,
         "salespersonARedoActiveRows": 500,
-        "salespersonAUnresolvedPrefixes": ["AD", "AG", "AL", "AM", "AN", "AP", "AR"],
+        "salespersonAUnresolvedPrefixes": [
+          "AD",
+          "AG",
+          "AL",
+          "AM",
+          "AN",
+          "AP",
+          "AR"
+        ],
         "salespersonARedoStatus": "Partial surname partitions only; seven prefixes failed or were capped. The A parent cross-check could not be completed because totals changed and a subsequent diagnostic connection was reset by the remote host. No statewide completeness established.",
         "instructorArchive": "PENNSYLVANIA/roster-archive/20261112-instructor-alpha/capture-manifest.json",
         "instructorRows": 3236,
@@ -693,8 +811,19 @@
         "instructorBRedoActiveRows": 132,
         "distinctInstructorRowsAcrossOldAndBRedo": 3893,
         "instructorBRedoValidation": "Surname BA-BZ and independent first-name A-Z partitions each returned the same 657 source IDs and listing fields on repeated complete searches. All 500 unique IDs from a capped B parent sample were found in the surname partitions. This is not a completeness proof: exceptional and missing names remain unresolved.",
-        "instructorCappedPrefixes": ["B", "M", "S"],
-        "instructorFailedPrefixes": ["H", "P", "R", "V", "W", "Y"],
+        "instructorCappedPrefixes": [
+          "B",
+          "M",
+          "S"
+        ],
+        "instructorFailedPrefixes": [
+          "H",
+          "P",
+          "R",
+          "V",
+          "W",
+          "Y"
+        ],
         "validation": "Both reciprocal search totals were below the 500-result cap; saved pages matched reported counts, contained unique source license IDs, and their first and last pages repeated exactly."
       },
       "licenseNumberInvestigation": {
@@ -784,22 +913,23 @@
       "state": "Louisiana",
       "lookupUrl": "https://portal.lrec.gov/public/search",
       "sourceType": "Louisiana Real Estate Commission public verification and roster request",
-      "status": "No native collector; statewide individual roster and unattended acquisition not established",
-      "checkedAt": "2026-11-21",
-      "observations": "The official commission website links to the verification and roster-request portal. During this check the browser reported ERR_CONNECTION_CLOSED, curl reported a TLS handshake failure, and a separate web fetch also failed; the hostname resolved. This does not establish a state-wide outage or its cause. No live search, roster quote, collection or purchase could be verified during this check.",
+      "status": "Native live collector implemented (louisiana-lrec-live-v1): ZIP-directory \"near me\" searches, account-number cluster scan and full profiles with IP rotation; a full live campaign has not been run yet. The Baton Rouge bounded 561-record capture remains imported PendingReview as db984a62-ab03-72f3-58ad-b889a2ecbc87",
+      "checkedAt": "2026-12-24",
+      "observations": "The portal is reachable. The ZIP lookup (/home/__CityStateForZip/{zip}) and \"license near me\" search (/Public/_FindLicense/) are not rate-limited; a sweep of all 739 Louisiana ZIPs (70001-71499) across Salesperson, Broker, Associate Broker and Broker Company plus statewide Broker Branch and Time Share Developer made 2,958 searches, never hit the 500-row cap and found 17,315 licenses, all active. Exact account-number searches (/Public/_Search/) and profiles (/Public/_ShowAccountDetails/) are refused with HTTP 400 after about 30 requests per IP regardless of pace, for 35-100 minutes. Known account numbers form six clusters (3-59,929; 68,996-78,370; 793,636-793,637; 99,561,796-99,568,094; 912,121,898-912,125,092; 995,680,029-995,721,295).",
       "existingEvidence": "On October 12 two Baton Rouge searches with the same visible criteria each returned 300 displayed entries but different sets, with 559 distinct grid account IDs across 600 source observations. No total or result-cap semantics were established. The saved development capture contains 492 individual accounts and is not statewide; preserve explicit inactive markers and do not infer exact status from license suffixes.",
       "paidAlternative": "The October 12 official roster quote for active Associate Broker, Broker, Broker Branch, Broker Company and Salesperson entries, with parish blank, displayed 20,728 entries for $103.75. This historical combined individual-and-firm quote is not a verified count of unique credentials. Current price, individual-only scope, file schema, status coverage and reuse terms are unverified. No purchase was made.",
-      "remainingWork": "When the official portal is reachable, validate whether lawful public searches can enumerate individual licenses completely and stably, including results limits, independent counts and out-of-state or missing locations. Test exact identity and status fields, preserve unresolved detail failures, and collect individuals before firms. Do not treat the limited older captures as a statewide roster or infer a reliable incremental feed."
+      "remainingWork": "Run the live collector alone (IP rotation is machine-wide): about 147,000 padded cluster numbers need roughly 5,250 rotations and 4-5 days. Then confirm the scan reaches inactive and expired licenses, review deferred profiles, and import PendingReview. Inactive licenses outside the known number clusters cannot be found by this strategy."
     },
     {
       "state": "Maryland",
       "lookupUrl": "https://www.dllr.state.md.us/cgi-bin/ElectronicLicensing/OP_search/OP_search.cgi?calling_app=RE::RE_qselect",
       "sourceType": "Maryland Real Estate Commission public query for active licensees",
-      "status": "No native collector; statewide individual roster and unattended acquisition not established",
-      "checkedAt": "2026-11-21",
+      "status": "Live Auto Collect provider configured (maryland-dllr-live-v1): 26 human-verified A-Z last-name searches paged to the end; statewide active roster not yet collected",
+      "checkedAt": "2026-12-28",
       "observations": "The official query offers personal name, business trade name, business location and registration-number searches for active licensees. The personal-name and business-location forms each require reCAPTCHA; the separate universal personal-name form also requires reCAPTCHA. An initial request to the detail endpoint without a registration number returned an application error; this is not evidence that the source is unavailable. The commission states that it regulates approximately 40,000 active licensees, an approximate overall figure rather than a verified individual-roster total.",
       "existingEvidence": "The October 11 Baltimore business-location capture preserved 307 locations, 306 successful linked roster outcomes and one explicit source error. Its linked roster contains 2,434 distinct personal registration numbers; it is geographically bounded, contains no exact per-row status and is not statewide. The separately captured Smith query includes four practice restrictions that must remain visible and distinct from active-query membership.",
       "manualPilot20261121": "After user-completed reCAPTCHA, the statewide Smith personal-name query reported 360 active-query results. All eight result pages yielded 360 rows with 360 distinct registration numbers; 76 published addresses are outside Maryland and seven rows contain a CANNOT PRACTICE restriction. The table-text capture is stored at MARYLAND/roster-archive/20261121-smith-manual-pilot/capture.json, SHA-256 855E23A01B821F3C58CA574D5971129E8AA778CC3A594CB1FB0AE29433D33A0B. This is a surname-limited pilot, not a statewide roster, and does not include inactive licensees or retained original HTML. No import was performed.",
+      "liveCollector": "Single-letter last-name searches are prefix matches with no observed result cap (Q = 134, S = 4,020). The collector waits for the administrator's normal reCAPTCHA in the collector browser for each letter, presses the site's own Search and \"Next 50\" buttons, redacts the verification token and session id, and stores every original results page. Each page must match its results index, row count, paging control and the advertised total; a repeat within a letter restarts that letter. Repeats across letters are collapsed when identical and held when they differ. Categories observed include RECIPROCAL SALESPERSON/BROKER/ASSOCIATE BROKER; unrecognized categories are held. The query publishes active licensees only and has no detail pages; registration-number detail links are not enumerated.",
       "remainingWork": "Establish a permitted statewide individual acquisition route, source scope, authoritative count and treatment of unaffiliated and out-of-state licensees before claiming completeness. Preserve registration identity, exact published category, restrictions and source evidence; retain errors as unresolved rather than empty results. Follow individuals with firms separately. Do not bypass reCAPTCHA or equate business locations with firm licenses.",
       "officialRecordsRequest": "Maryland Labor provides a Maryland Public Information Act records request route at https://www.labor.maryland.gov/aboutdllr/mpia.shtml. Availability, format, fields, coverage, reuse terms and any cost of an individual-license export are unconfirmed. No request or purchase was made."
     },
@@ -815,8 +945,30 @@
         "realEstateBroker": 10887,
         "realEstateBusinessEntity": 3833
       },
-      "detailFields": ["name", "credentialNumber", "profession", "location", "credentialType", "status", "eligibleToPractice", "expirationDate", "grantedDate", "multiState", "orders", "otherNames", "specialities", "individualRelationships", "organizationRelationships"],
-      "relationshipFields": ["name", "licenseNumber", "location", "relationshipType", "startDate"],
+      "detailFields": [
+        "name",
+        "credentialNumber",
+        "profession",
+        "location",
+        "credentialType",
+        "status",
+        "eligibleToPractice",
+        "expirationDate",
+        "grantedDate",
+        "multiState",
+        "orders",
+        "otherNames",
+        "specialities",
+        "individualRelationships",
+        "organizationRelationships"
+      ],
+      "relationshipFields": [
+        "name",
+        "licenseNumber",
+        "location",
+        "relationshipType",
+        "startDate"
+      ],
       "strategy": "Search Business category separately for Real Estate Salesperson, Real Estate Broker and Real Estate Business Entity. Preserve every result row and then fetch each linked credential profile for status, eligibility, dates, orders and individual/organization relationships. Salesperson and broker records are individuals; business entities are firms. Never infer affiliation from matching names or addresses.",
       "recovery": "Cloudflare verification is a required human/browser boundary; do not solve or bypass it. If the browser closes before verification, the collector requests a 3-minute fallback before retrying. After a search, wait for the first-page range and total to match the visible credential links, then derive pagination from the displayed range. Completed credential details are checkpointed; an unverified result count stops the run without import. The browser must be a normally started Edge/Chrome attached over CDP (CollectorBrowser), run outside the IDE at below-normal priority; a Playwright-launched browser carries automation flags and Cloudflare re-challenges it indefinitely.",
       "collectorDeficiencies": [
@@ -830,13 +982,55 @@
         "perThousandRecordsUsd": 4,
         "maximumUsd": 2000,
         "processing": "May need 48 hours; lists expire 30 days after purchase.",
-        "possibleFields": ["credentialNumber", "firstName", "lastName", "address", "city", "zipCode", "email", "grantedDate", "expirationDate", "phone"],
+        "possibleFields": [
+          "credentialNumber",
+          "firstName",
+          "lastName",
+          "address",
+          "city",
+          "zipCode",
+          "email",
+          "grantedDate",
+          "expirationDate",
+          "phone"
+        ],
         "authorization": "No purchase initiated."
       }
     },
     {
       "state": "Massachusetts",
       "lookupUrl": "https://occupationallicensingandpermitting.mass.gov/madol/s/license-search-page",
+      "liveCollector": {
+        "date": "2026-12-24",
+        "parserVersion": "massachusetts-dol-live-v2",
+        "method": "Auto Collect posts the public eLIPSE search (Apex LicenseSearchController.getLicenseLookupData) for each of the 11 real-estate license types. Searches capped at 5,000 rows are split by '<digits>-RE-' license-number prefixes up to 6 digits; every child of a capped node must be present or validation fails. Short numbers the split cannot reach are swept with single-letter lastName/firstName/middleName (individuals) or businessName/dba letters and digits (businesses) and reported as found or unresolved, never assumed. Search rows carry the full license detail, so listing equals detail.",
+        "fieldMatching": "licenseNumber and name fields are case-insensitive substring matches; licenseType, city and zip are exact matches, so city/zip cannot be used for letter sweeps.",
+        "capturedRecords": 407029,
+        "capturedByType": {
+          "Real Estate Salesperson": 260808,
+          "Real Estate Broker": 120492,
+          "Real Estate Attorney Broker": 12067,
+          "Real Estate General Partnership": 5730,
+          "Real Estate Limited Liability Company (LLC)": 3642,
+          "Real Estate Corporation": 2854,
+          "Real Estate School Instructor": 992,
+          "Real Estate School": 390,
+          "Real Estate Salesperson Reciprocal": 28,
+          "Real Estate Limited Partnership": 19,
+          "Real Estate Broker Reciprocal": 7
+        },
+        "databaseImport": {
+          "snapshotId": "ffdb4fba-d567-6d72-143d-540b1bfa8987",
+          "status": "PendingReview",
+          "individuals": 394384,
+          "firms": 12609,
+          "brokerOfRecordLinks": 998,
+          "sourceRecords": 407049,
+          "reviewHeldRecords": 36,
+          "shortNumberSweeps": { "found": 12, "unresolved": 8 }
+        },
+        "notes": "Records sharing a license number are held for review and kept as source records; business types share one number space (e.g. 423194-RE-C is published as both a Corporation and a Null and Void LLC). The source publishes a Broker of Record on 1,036 of 12,635 business records, 999 of which match exactly one individual license. No approval or publication."
+      },
       "zipPartitionPilot": {
         "query": "License Number contains 0-RE-S; State Massachusetts; Zip contains 02116",
         "portalRows": 15,
@@ -853,7 +1047,10 @@
         "duplicateRows": 0,
         "overlapWithExistingTwoDigitSuffixChunks": 247,
         "newUniqueNumbers": 2,
-        "newNumbers": ["133930-RE-RS", "135029-RE-RS"],
+        "newNumbers": [
+          "133930-RE-RS",
+          "135029-RE-RS"
+        ],
         "archiveOnlyExactZipNumbersMissingFromQuery": 5,
         "portalCountVerified": false,
         "archive": "MASSACHUSETTS/roster-archive/20261111-sample/salesperson-zip-02116-RE-S.xls",
@@ -867,7 +1064,12 @@
         "query": "Individual; License Type Real Estate Salesperson; State Massachusetts; exact License Number",
         "resultsWithZip02116": "No Results Found",
         "resultsWithoutZip": "No Results Found",
-        "remainingNumbersNotLiveChecked": ["9028180-RE-S", "9528510-RE-S", "95406-RE-S", "9632187-RE-S"],
+        "remainingNumbersNotLiveChecked": [
+          "9028180-RE-S",
+          "9528510-RE-S",
+          "95406-RE-S",
+          "9632187-RE-S"
+        ],
         "completeCoverage": false,
         "notes": "9021188-RE-S is present in the archived 02116 salesperson suffix exports but did not appear in the ZIP-only export or either live exact-number lookup. This is a source snapshot discrepancy, not proof the archived license record is invalid or absent."
       },
@@ -904,7 +1106,7 @@
         "notes": "Candidates exclude all five duplicate salesperson license numbers and five archive-only 02116 IDs pending reconciliation. Two -RE-RS ZIP-only additions and one older-sample-only broker record are held separately. The import remains pending review; no database import or publication occurred."
       },
       "sourceType": "Division of Occupational Licensure eLIPSE individual and business lookup",
-      "status": "385,101 individual candidates imported PendingReview on 2026-11-14; review holds remain excluded; statewide completeness unproven",
+      "status": "Live eLIPSE collector: 407,029 records (394,384 individuals, 12,609 firms, 998 Broker of Record links) imported PendingReview on 2026-12-24; 36 records held for review and 8 short-number sweeps unresolved",
       "importStatusNote": "Capture-time and preparation notes dated November 11 describe the pre-import state. Current database import status is recorded separately in databaseImport.",
       "databaseImport": {
         "date": "2026-11-14",

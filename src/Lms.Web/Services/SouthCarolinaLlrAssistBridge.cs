@@ -35,13 +35,21 @@ public sealed class SouthCarolinaLlrAssistBridge
     private IReadOnlyList<SouthCarolinaLlrLink>? links;
     private readonly Dictionary<string, SouthCarolinaLlrLinkCapture> linkCaptures = new(StringComparer.Ordinal);
     private const int LinkBatch = 25;
+    private static readonly TimeSpan RecentContactWindow = TimeSpan.FromSeconds(30);
+    private long lastContactUtcTicks;
 
     public static string LinksPath(string session) => Path.Combine(session, SouthCarolinaLlrLiveCapture.LinksFile);
 
-    public DateTime? LastContactUtc { get; private set; }
+    public DateTime? LastContactUtc => Interlocked.Read(ref lastContactUtcTicks) is > 0 and var ticks
+        ? new DateTime(ticks, DateTimeKind.Utc) : null;
     public DateTime? LastPageUtc { get; private set; }
     public int CurrentSavedPages => SavedPages().Length;
     public long SavedRecords => completedRecords + currentRecords;
+
+    public bool HasRecentContact(DateTime utcNow) =>
+        LastContactUtc is { } lastContact && utcNow - lastContact < RecentContactWindow;
+
+    private void RecordContact() => Interlocked.Exchange(ref lastContactUtcTicks, DateTime.UtcNow.Ticks);
 
     // Pages saved before a restart stay valid; ones that no longer pass the checks are discarded and re-fetched.
     private async Task RestoreSavedPagesAsync(CancellationToken ct)
@@ -136,7 +144,7 @@ public sealed class SouthCarolinaLlrAssistBridge
         await gate.WaitAsync(ct);
         try
         {
-            LastContactUtc = DateTime.UtcNow;
+            RecordContact();
             if (session is null || links is null)
                 return new(false, "South Carolina is not opening linked records now.", [], NextPrefix: true);
             var wanted = links.ToDictionary(link => link.LicenseNumber, StringComparer.Ordinal);
@@ -185,7 +193,7 @@ public sealed class SouthCarolinaLlrAssistBridge
         await gate.WaitAsync(ct);
         try
         {
-            LastContactUtc = DateTime.UtcNow;
+            RecordContact();
             var remaining = RemainingLinks();
             return new
             {
@@ -203,7 +211,7 @@ public sealed class SouthCarolinaLlrAssistBridge
         await gate.WaitAsync(ct);
         try
         {
-            LastContactUtc = DateTime.UtcNow;
+            RecordContact();
             if (session is null || prefix is null || page.Prefix != prefix)
                 return new(false, $"South Carolina is not collecting \"{page.Prefix}\" now; waiting for \"{prefix}\".", [],
                     NextPrefix: true);
@@ -262,7 +270,7 @@ public sealed class SouthCarolinaLlrAssistBridge
         await gate.WaitAsync(ct);
         try
         {
-            LastContactUtc = DateTime.UtcNow;
+            RecordContact();
             if (session is null || prefix is null || request.Prefix != prefix)
                 return new(false, $"South Carolina is not collecting \"{request.Prefix}\" now.", [], NextPrefix: true);
             var expected = SouthCarolinaLlrLiveCapture.ExpectedPages(request.Advertised);
@@ -312,7 +320,7 @@ public sealed class SouthCarolinaLlrAssistBridge
 
     public void Event(string message)
     {
-        LastContactUtc = DateTime.UtcNow;
+        RecordContact();
         var text = message.Trim();
         if (text.Length > 400) text = text[..400];
         if (text.Length > 0) Report(text.StartsWith("South Carolina", StringComparison.Ordinal) ? text : "South Carolina: " + text);

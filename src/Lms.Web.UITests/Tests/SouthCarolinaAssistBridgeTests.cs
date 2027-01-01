@@ -1,11 +1,89 @@
+using System.Text.Json;
 using Lms.Application.Services;
 using Lms.Web.Services;
+using Microsoft.Playwright;
 using Xunit;
 
 namespace Lms.Web.UITests.Tests;
 
 public sealed class SouthCarolinaAssistBridgeTests
 {
+    [Fact]
+    public async Task ExtensionContactIsVisibleBeforeACollectionAndExpiresWhenTheLookupGoesQuiet()
+    {
+        var bridge = new SouthCarolinaLlrAssistBridge();
+        Assert.False(bridge.HasRecentContact(DateTime.UtcNow));
+
+        await bridge.NextAsync(CancellationToken.None);
+        var firstContact = Assert.IsType<DateTime>(bridge.LastContactUtc);
+        Assert.True(bridge.HasRecentContact(firstContact.AddSeconds(29)));
+        Assert.False(bridge.HasRecentContact(firstContact.AddSeconds(30)));
+    }
+
+    [Fact]
+    public async Task ReconnectedExtensionAndRestartedAppResumeTheSameSavedPage()
+    {
+        var folder = Path.Combine(Path.GetTempPath(), $"sc-assist-{Guid.NewGuid():N}");
+        var checkpoints = Path.Combine(folder, "checkpoints");
+        var archive = Path.Combine(folder, "capture.zip");
+        using var client = new HttpClient();
+        Directory.CreateDirectory(folder);
+        try
+        {
+            await CollectAsync(resume: false);
+            Assert.False(File.Exists(archive));
+            await CollectAsync(resume: true);
+            Assert.True(File.Exists(archive));
+            Assert.Single(Directory.GetDirectories(checkpoints));
+        }
+        finally { Directory.Delete(folder, true); }
+
+        async Task CollectAsync(bool resume)
+        {
+            using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            var bridge = new SouthCarolinaLlrAssistBridge();
+            var provider = new SouthCarolinaLlrBulkRosterProvider(bridge, checkpoints, ["AB"]);
+            var waiting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var download = provider.DownloadFileAsync(client, archive, provider.Files[0], stop.Token, (_, _) => { },
+                (message, _, _) =>
+                {
+                    if (message.StartsWith("South Carolina: press Find", StringComparison.Ordinal)) waiting.TrySetResult();
+                });
+            try
+            {
+                var ready = await Task.WhenAny(download, waiting.Task).WaitAsync(stop.Token);
+                await ready;
+                if (!resume)
+                    Assert.True((await bridge.SavePageAsync(Page(1, 1), stop.Token)).Ok);
+
+                var state = JsonSerializer.SerializeToElement(await bridge.NextAsync(stop.Token));
+                Assert.Equal("AB", state.GetProperty("prefix").GetString());
+                Assert.Equal(new[] { 1 }, state.GetProperty("savedPages").EnumerateArray().Select(page => page.GetInt32()));
+                Assert.Equal(25, bridge.SavedRecords);
+
+                if (resume)
+                {
+                    Assert.True((await bridge.SavePageAsync(Page(2, 26), stop.Token)).Ok);
+                    Assert.True((await bridge.CompleteAsync(new("AB", 30), stop.Token)).Ok);
+                    await download;
+                }
+                else
+                {
+                    stop.Cancel();
+                    await Assert.ThrowsAnyAsync<OperationCanceledException>(() => download);
+                }
+            }
+            finally
+            {
+                if (!download.IsCompleted)
+                {
+                    stop.Cancel();
+                    await Assert.ThrowsAnyAsync<OperationCanceledException>(() => download);
+                }
+            }
+        }
+    }
+
     [Fact]
     public async Task CompletesOnlyWhenEveryLicenseIsSavedOnceAndRestartsShiftedPrefixes()
     {
@@ -104,5 +182,46 @@ public sealed class SouthCarolinaAssistBridgeTests
             $"""<span id="lbl_name">Ann Abbot</span><span id="lbl_info"><b>License number:</b> {license}<br><b>Status:</b> Active<br></span>""",
             null, null)).ToArray();
         return new("AB", number, 30, searched, html, details);
+    }
+}
+
+public sealed class SouthCarolinaAssistUiTests : IAsyncLifetime
+{
+    private readonly WebHostFixture fixture = new();
+
+    public Task InitializeAsync()
+    {
+        fixture.SkipRegulatoryCapturesBeforeStartup();
+        return fixture.InitializeAsync();
+    }
+
+    public Task DisposeAsync() => fixture.DisposeAsync();
+
+    [UiFact]
+    public async Task SouthCarolinaShowsExtensionControlsAndRecentContact()
+    {
+        await using var context = await fixture.CreateBrowserContextAsync();
+        var page = await context.NewPageAsync();
+        await fixture.SignInAsync(page, "admin@wlr.com", "Admin123!", "/admin/regulatory-statistics");
+        var selection = page.GetByLabel("Statistics state", new() { Exact = true });
+        await Assertions.Expect(selection).ToBeEnabledAsync(new() { Timeout = 10_000 });
+        await selection.SelectOptionAsync("South Carolina");
+
+        var collector = page.GetByRole(AriaRole.Region, new() { Name = "South Carolina bulk collection", Exact = true });
+        var lookup = page.GetByRole(AriaRole.Link, new() { Name = "Open official LLR lookup", Exact = true });
+        var status = collector.GetByRole(AriaRole.Status).Filter(new() { HasText = "extension contact" });
+        await Assertions.Expect(lookup).ToBeVisibleAsync();
+        await Assertions.Expect(lookup).ToHaveAttributeAsync("href", SouthCarolinaLlrLiveCapture.SourcePage);
+        await Assertions.Expect(lookup).ToHaveAttributeAsync("target", "_blank");
+        await Assertions.Expect(status).ToContainTextAsync("No recent extension contact.");
+
+        var contact = await context.APIRequest.GetAsync($"{fixture.BaseUrl}/api/collectors/south-carolina/assist/next",
+            new() { Headers = new Dictionary<string, string> { [SouthCarolinaLlrAssistEndpoints.Header] = SouthCarolinaLlrAssistEndpoints.HeaderValue } });
+        Assert.True(contact.Ok);
+        await Assertions.Expect(status).ToContainTextAsync("Recent extension contact.", new() { Timeout = 10_000 });
+
+        await selection.SelectOptionAsync("Florida");
+        await Assertions.Expect(page.GetByRole(AriaRole.Region, new() { Name = "Florida bulk collection", Exact = true })).ToBeVisibleAsync();
+        await Assertions.Expect(lookup).ToHaveCountAsync(0);
     }
 }

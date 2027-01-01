@@ -108,6 +108,7 @@
 @inject IJSRuntime JS
 @inject AlaskaBulkCollectionService AlaskaCollection
 @inject MontanaBulkCollectionService MontanaCollection
+@inject SouthCarolinaLlrAssistBridge SouthCarolinaAssist
 
 @* Rendered outside the card: its backdrop-filter would otherwise anchor position:fixed to the card instead of the viewport. *@
 @if (IsRunning && Collection.HumanVerification is { } waiting && _status?.VerificationStartedAtUtc is { } waitingSince)
@@ -126,6 +127,10 @@
                 disabled="@(!_interactive || _starting || _stopping || _status?.State == "Stopping" || !Collection.SupportsDownload && !IsRunning)">
             @(_starting ? "Starting..." : _stopping || _status?.State == "Stopping" ? "Cancelling..." : IsRunning ? "Cancel collection" : "Auto Collect")
         </button>
+        @if (State == SouthCarolinaLlrLiveCapture.State)
+        {
+            <a class="secondary-btn" href="@SouthCarolinaLlrLiveCapture.SourcePage" target="_blank" rel="noopener noreferrer">Open official LLR lookup</a>
+        }
         @if (Collection is LouisianaBulkCollectionService && !IsRunning)
         {
             <button type="button" class="secondary-btn" @onclick="() => CollectAsync(nearMeOnly: true)"
@@ -151,6 +156,24 @@
                                     ErrorChanged="SetImportErrorAsync" StatusChanged="RefreshAsync" />
         }
     </div>
+    @if (State == SouthCarolinaLlrLiveCapture.State)
+    {
+        var hasRecentContact = SouthCarolinaAssist.HasRecentContact(DateTime.UtcNow);
+        <p class="muted-text sc-assist-status" role="status">
+            @if (hasRecentContact)
+            {
+                <strong>Recent extension contact.</strong>
+                @(IsRunning
+                    ? "Keep the LLR tab open and follow the extension banner."
+                    : "Use Auto Collect to start or resume, then follow the banner in the LLR tab.")
+            }
+            else
+            {
+                <strong>No recent extension contact.</strong>
+                <span>Return to the existing LLR tab, or open the lookup in Edge or Chrome with LMS South Carolina Collector Assist enabled.</span>
+            }
+        </p>
+    }
     @if (Collection.HumanVerification is { } verification)
     {
         <p class="verification-note @(_status?.VerificationStartedAtUtc is not null ? "pending" : null)" role="note">
@@ -1127,7 +1150,7 @@
             "Retry transient HTTP failures with the source's requested delay. Reject redirects, unstable counts, incomplete pages or changed hashes.",
         "Louisiana" => "When LREC refuses an address (HTTP 400, lasting 35-100 minutes) the collector rotates the public IP and retries; every fifth refusal in a row pauses 20 minutes, and without rotation it waits 40 minutes. Run Louisiana alone: rotation changes the whole machine's IP. Searches and profiles are saved in parts and reused on resume for 14 days; refused profiles are deferred for review and retried at the end.",
         "Maryland" => "Complete the normal reCAPTCHA in the collector browser when asked (once per letter, 26 per campaign; do not press Search). If a page fails, shifts or repeats a registration, the collector reopens the browser and searches that letter again from page 1 (up to 3 attempts). Completed letters are saved and reused on resume for 7 days.",
-        "South Carolina" => "Press Find only until a reCAPTCHA challenge appears; after that, tick it and wait for the results instead of pressing Find again. Captchas are frequent: rotate the public IP manually (VPN) before the next Find when challenges become repetitive, then reload the lookup page so the extension reconnects. Rotation is machine-wide, so avoid it while other collectors run. If the extension is not connected, open the lookup page in Edge or Chrome with it loaded. Saved pages are checkpointed and reused on resume, so a restart or rotation loses nothing.",
+        "South Carolina" => "The app and extension share one LMS checkpoint store for completed searches, saved pages, and linked records. If the tab closes during a run, reopen the lookup with the extension enabled. If the run stops, Auto Collect reuses valid checkpoints from the latest unfinished campaign started within seven days. Follow the extension banner; if reCAPTCHA appears, complete it and wait for results without pressing Find again.",
         "Indiana" => "Reuse hash-verified retained checkpoints. Missing or mismatched source details are held for admin review.",
         "North Carolina" => "Reuse verified details for matching listing identities. Retry unresolved detail lookups before deferring them for admin review.",
         "Minnesota" => "Resume from saved prefix partitions and validated profiles. Retry deferred profiles before finalizing the capture; unresolved results remain reported for review.",
